@@ -2,8 +2,10 @@
 
 Runs `scripts/smoke.py` as a Kubernetes Job inside the cluster, against the public URL.
 The owner API key is read from Key Vault by the Secrets Store CSI driver and mounted as a
-file (`OWNER_API_KEY_FILE`), so it never leaves Azure and no human or agent handles it. The
-only output is the PASS/FAIL lines in the pod log; `smoke.py` never prints the key.
+file (`OWNER_API_KEY_FILE`), so in the normal workflow it never leaves Azure and no human or
+agent handles it. (A cluster admin can still mount it by running a pod as service account
+`smoke` or `api`; see D-030.) The only output is the PASS/FAIL lines in the pod log;
+`smoke.py` never prints the key.
 
 A separate kustomization, **not** part of `deploy/manifests/kustomization.yaml`, so a
 routine app apply never creates these objects.
@@ -91,7 +93,26 @@ traffic from outside the cluster, so the external checks in `deploy/edge/README.
   - The AKS outbound public IP: traffic went out through SNAT and came back through the
     Azure LB (hairpin). Record it in D-030; the 10443 policy rule is then unused.
 - If the run fails on the very first request with a connect timeout while DNS works, suspect
-  the network policy (the translated destination isn't matched), not the app.
+  the network path, not the app:
+  - The smoke network policy (the translated destination isn't matched, e.g. a different
+    container port after an Envoy Gateway upgrade).
+  - Any NetworkPolicy added later in `envoy-gateway-system` (none today, a D-028 known gap):
+    it must admit the smoke pods on 10443.
+  - With more than one node: Cilium may apply `externalTrafficPolicy: Local` to in-cluster
+    traffic to the LoadBalancer IP too, and pick only node-local backends. A smoke pod on a
+    node without an Envoy proxy pod would then get no backend. Check where the pods run
+    (`kubectl get pod -o wide` in both namespaces). Today there is one node, so this can't
+    happen yet.
+
+## If the CSI mount fails (first-run fallback)
+The pod has no `azure.workload.identity/use` label, on the basis that the CSI driver uses the
+kubelet-issued service account token (CSIDriver `tokenRequests`). If the pod stays in
+`ContainerCreating` and `kubectl -n gyazo describe pod` shows an auth error from the Azure
+provider (e.g. a token or federated-credential error, not "SecretProviderClass not found"):
+add `azure.workload.identity/use: "true"` to the pod template labels in `cronjob.yaml` (PR,
+review), and record in D-030 that it was needed. Trade-off: the webhook then also injects a
+federated token into the smoke container, so a compromised smoke process could act as
+`id-gyazo-smoke-<env>` (read Key Vault secrets) for the life of the pod.
 
 ## Remove
 ```sh

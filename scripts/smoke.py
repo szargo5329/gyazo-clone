@@ -29,14 +29,17 @@ def check(cond: bool, msg: str) -> None:
         sys.exit(1)
 
 
+def load_key() -> str:
+    """OWNER_API_KEY_FILE (read and stripped) if set, else OWNER_API_KEY."""
+    key_file = os.environ.get("OWNER_API_KEY_FILE")
+    if key_file:
+        return Path(key_file).read_text(encoding="utf-8").strip()
+    return os.environ["OWNER_API_KEY"]
+
+
 def main() -> None:
     base = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000").rstrip("/")
-    key_file = os.environ.get("OWNER_API_KEY_FILE")
-    key = (
-        Path(key_file).read_text(encoding="utf-8").strip()
-        if key_file
-        else os.environ["OWNER_API_KEY"]
-    )
+    key = load_key()
     buf = io.BytesIO()
     Image.new("RGB", (1200, 600), (37, 99, 235)).save(buf, format="PNG")
     png = buf.getvalue()
