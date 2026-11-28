@@ -9,7 +9,7 @@ updates:
         patterns: ["*"]
   # Base images: Dependabot bumps `FROM image:tag@sha256:...` lines (tag + digest together).
   - package-ecosystem: docker
-    directories: ["/app/api", "/app/worker"]
+    directories: ["/app/api", "/app/worker", "/app/smoke"]
     schedule:
       interval: weekly
     # Digest refreshes and patch bumps only: node majors can be non-LTS and a new Python minor
