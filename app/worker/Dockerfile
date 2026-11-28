@@ -23,4 +23,7 @@ COPY app/worker/gyazo_worker app/worker/gyazo_worker
 RUN uv sync --frozen --no-dev --package gyazo-worker
 RUN useradd --uid 10001 --no-create-home app
 USER 10001
+# Prometheus /metrics, in-cluster scrape only (docs/metrics.md). METRICS_PORT=0 turns it off.
+ENV METRICS_PORT=9100
+EXPOSE 9100
 CMD ["python", "-m", "gyazo_worker.worker"]

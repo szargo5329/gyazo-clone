@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import base64
 import io
+import math
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
+from prometheus_client import REGISTRY, CollectorRegistry
 
+from gyazo_worker.metrics import QueueDepthPoller, WorkerMetrics, start_metrics_server
 from gyazo_worker.processor import THUMB_MAX_PX, InvalidImageError, ThumbnailProcessor
-from gyazo_worker.worker import MAX_ATTEMPTS, Job, handle, parse_message
+from gyazo_worker.worker import MAX_ATTEMPTS, AzureBackend, Job, handle, parse_message, run
 
 
 def image_bytes(fmt: str, size=(800, 400), mode="RGB", frames: int = 1) -> bytes:
@@ -45,6 +49,9 @@ class FakeBackend:
 
     def update_record(self, image_id: str, fields: dict) -> None:
         self.records.setdefault(image_id, {}).update(fields)
+
+    def queue_depth(self) -> int:
+        return 0
 
 
 @pytest.mark.parametrize(
@@ -229,3 +236,159 @@ def test_handle_drops_job_whose_record_was_deleted():
     job = Job("abc", MAX_ATTEMPTS, raw=None)
     assert handle(job, backend, ThumbnailProcessor()) == "failed"
     assert backend.deleted == [job]
+
+
+# --- metrics ---------------------------------------------------------------------
+# Each test gets its own registry, so counts never leak between tests.
+
+
+@pytest.fixture
+def metrics() -> tuple[WorkerMetrics, CollectorRegistry]:
+    registry = CollectorRegistry()
+    return WorkerMetrics(registry), registry
+
+
+def jobs(registry: CollectorRegistry, result: str) -> float | None:
+    return registry.get_sample_value("worker_jobs_total", {"result": result})
+
+
+def test_metrics_all_results_start_at_zero(metrics):
+    _, registry = metrics
+    for result in ("ok", "error", "invalid", "poison", "malformed"):
+        assert jobs(registry, result) == 0
+    assert math.isnan(registry.get_sample_value("worker_queue_depth"))
+
+
+def test_metrics_ok_job_counted_and_timed(metrics):
+    m, registry = metrics
+    backend = FakeBackend({"img/abc": image_bytes("PNG")})
+    assert handle(Job("abc", 1, raw=None), backend, ThumbnailProcessor(), m) == "done"
+    assert jobs(registry, "ok") == 1
+    assert registry.get_sample_value("worker_job_duration_seconds_count") == 1
+    assert registry.get_sample_value("worker_job_duration_seconds_sum") > 0
+
+
+@pytest.mark.parametrize(
+    ("blobs", "fail_download", "dequeue_count", "result"),
+    [
+        ({}, True, 1, "error"),  # transient: left for retry
+        ({"img/abc": b"garbage"}, False, 1, "invalid"),
+        ({}, True, MAX_ATTEMPTS, "poison"),  # gave up after repeated errors
+        ({}, False, MAX_ATTEMPTS + 1, "poison"),  # retired before any work
+    ],
+)
+def test_metrics_failure_results(metrics, blobs, fail_download, dequeue_count, result):
+    m, registry = metrics
+    backend = FakeBackend(blobs)
+    backend.fail_download = fail_download
+    handle(Job("abc", dequeue_count, raw=None), backend, ThumbnailProcessor(), m)
+    assert jobs(registry, result) == 1
+    assert jobs(registry, "ok") == 0
+    assert registry.get_sample_value("worker_job_duration_seconds_count") == 1
+
+
+def test_metrics_labels_never_carry_job_data(metrics):
+    m, registry = metrics
+    backend = FakeBackend({"img/" + VALID_ID: image_bytes("PNG")})
+    handle(Job(VALID_ID, 1, raw=None), backend, ThumbnailProcessor(), m)
+    values = {v for metric in registry.collect() for s in metric.samples for v in s.labels.values()}
+    assert not any(VALID_ID in v for v in values)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_queue_depth_poller_sets_gauge_once_per_interval(metrics):
+    m, registry = metrics
+    calls = []
+
+    def read() -> int:
+        calls.append(1)
+        return 7
+
+    clock = FakeClock()
+    poller = QueueDepthPoller(read, m, interval=15, clock=clock)
+    poller.maybe_refresh()
+    poller.maybe_refresh()  # same instant: no second storage call
+    assert registry.get_sample_value("worker_queue_depth") == 7 and len(calls) == 1
+    clock.now += 15
+    poller.maybe_refresh()
+    assert len(calls) == 2
+
+
+def test_queue_depth_failure_sets_nan_and_does_not_raise(metrics, caplog):
+    m, registry = metrics
+    depth = iter([3])
+
+    def read() -> int:
+        try:
+            return next(depth)
+        except StopIteration:
+            raise PermissionError("403 AuthorizationPermissionMismatch") from None
+
+    clock = FakeClock()
+    poller = QueueDepthPoller(read, m, interval=15, clock=clock)
+    poller.maybe_refresh()
+    assert registry.get_sample_value("worker_queue_depth") == 3
+    for _ in range(3):
+        clock.now += 15
+        poller.maybe_refresh()  # must not raise
+    assert math.isnan(registry.get_sample_value("worker_queue_depth"))
+    failures = [r for r in caplog.records if "queue depth read failed" in r.getMessage()]
+    assert len(failures) == 1  # logged on the transition, not every interval
+
+
+def test_run_survives_queue_depth_failure_and_counts_jobs(metrics):
+    m, registry = metrics
+
+    class Backend(FakeBackend):
+        def queue_depth(self) -> int:
+            raise ConnectionError("queue endpoint down")
+
+        def receive(self, max_messages: int) -> list[Job]:
+            return [Job("abc", 1, raw=None)]
+
+    stopper = SimpleNamespace(stopped=False)
+
+    def delete(job: Job) -> None:
+        stopper.stopped = True  # stop after the first job
+
+    backend = Backend({"img/abc": image_bytes("PNG")})
+    backend.delete = delete
+    run(backend, ThumbnailProcessor(), stopper, idle_sleep=0, metrics=m)
+    assert jobs(registry, "ok") == 1
+    assert math.isnan(registry.get_sample_value("worker_queue_depth"))
+
+
+def test_malformed_messages_are_counted():
+    class Queue:
+        def __init__(self) -> None:
+            self.deleted = []
+
+        def receive_messages(self, **kwargs):
+            return [SimpleNamespace(id="m1", content="not base64 json", dequeue_count=1)]
+
+        def delete_message(self, msg) -> None:
+            self.deleted.append(msg)
+
+    backend = AzureBackend.__new__(AzureBackend)  # skip __init__: no Azure clients
+    backend._queue = Queue()
+    backend._visibility = 60
+    # receive() uses the process-wide registry; compare before/after.
+    before = REGISTRY.get_sample_value("worker_jobs_total", {"result": "malformed"}) or 0
+    assert backend.receive(8) == []
+    assert REGISTRY.get_sample_value("worker_jobs_total", {"result": "malformed"}) == before + 1
+    assert len(backend._queue.deleted) == 1
+
+
+def test_metrics_server_disabled_when_port_is_zero(monkeypatch):
+    def must_not_bind(*args, **kwargs):
+        raise AssertionError("bound a port")
+
+    monkeypatch.setattr("gyazo_worker.metrics._start_http_server", must_not_bind)
+    start_metrics_server(0)
