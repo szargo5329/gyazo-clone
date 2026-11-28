@@ -452,6 +452,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Viewers need Monitoring Data Reader on the workspace. That is an IAM change, and it goes on the ci-apply allowlist if it is codified.
   - It runs as a single process; several uvicorn workers would need prometheus-client multiprocess mode.
 - **Status:**
-  - Instrumentation is **verified locally**: 118 tests, and a compose run scraped both :9100 endpoints with no IDs in labels.
+  - Instrumentation is **verified locally**: 118 tests (123 after the review follow-ups), and a compose run scraped both :9100 endpoints with no IDs in labels.
   - The backend, scraping on AKS and the measured cost are **untested**.
-  - Open: whether the worker's "Storage Queue Data Message Processor" role allows Get Queue Metadata. If it doesn't, `worker_queue_depth` reads NaN on AKS.
+  - **Verified 2026-11-28 (`az role definition list`):** the worker's "Storage Queue Data Message Processor" role lacks `queueServices/queues/read`, so it can't call Get Queue Metadata and `worker_queue_depth` reads NaN on AKS. Fix: give the worker "Storage Queue Data Reader" on the `image-jobs` queue in a separate infra PR (branch `infra/managed-prometheus`; IAM, owner approves). Tracked as an M3 known gap in `docs/spec.md`.
+  - A client disconnect before the response starts (`asyncio.CancelledError`) is recorded as status 499 (`4xx`) and re-raised, so it doesn't inflate the 5xx ratio. Alternative considered: skip recording, which would hide aborted requests and their duration entirely.

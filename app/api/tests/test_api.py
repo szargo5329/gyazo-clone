@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -13,7 +15,14 @@ from prometheus_client import CollectorRegistry
 from gyazo_api.config import Settings
 from gyazo_api.images import ID_LENGTH, is_valid_id, new_image_id, sniff_image_type
 from gyazo_api.main import create_app
-from gyazo_api.metrics import HttpMetrics, start_metrics_server, status_class
+from gyazo_api.metrics import (
+    STATIC,
+    HttpMetrics,
+    MetricsMiddleware,
+    route_label,
+    start_metrics_server,
+    status_class,
+)
 from gyazo_api.storage import ImageRecord
 
 KEY = "fake" * 5  # obviously fake, low entropy: not a secret (and gitleaks agrees)
@@ -552,6 +561,50 @@ def test_metrics_static_ui_is_one_label(store, registry, tmp_path: Path):
     c.get("/")
     c.get("/assets/missing-" + "x" * 30 + ".js")
     assert route_labels(registry) == {"static"}
+
+
+def test_route_label_mount_is_static_never_empty():
+    from starlette.routing import Mount, Route
+
+    async def app(scope, receive, send):  # pragma: no cover - never called
+        pass
+
+    root_mount = Mount("/", app=app)
+    assert root_mount.path == ""  # the case that used to leak an empty label
+    scope = {"type": "http", "path": "/x", "method": "GET", "route": root_mount}
+    assert route_label(scope, []) == STATIC
+    # A route object with an empty path falls back to template matching, not "".
+    scope["route"] = SimpleNamespace(path="")
+    assert route_label(scope, [Route("/x", app)]) == "/x"
+    assert route_label(scope, []) == "unmatched"
+
+
+def test_metrics_client_disconnect_is_4xx_not_5xx(registry):
+    """CancelledError before the response starts = client went away: 499 -> 4xx, re-raised."""
+
+    async def app(scope, receive, send):
+        raise asyncio.CancelledError
+
+    mw = MetricsMiddleware(app, HttpMetrics(registry), routes=[])
+    scope = {"type": "http", "method": "GET", "path": "/x"}
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(mw(scope, None, None))
+    assert requests_count(registry, "GET", "unmatched", "4xx") == 1
+    assert requests_count(registry, "GET", "unmatched", "5xx") is None
+
+
+def test_metrics_cancel_after_response_start_keeps_status(registry):
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise asyncio.CancelledError
+
+    async def send(message):
+        pass
+
+    mw = MetricsMiddleware(app, HttpMetrics(registry), routes=[])
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(mw({"type": "http", "method": "GET", "path": "/x"}, None, send))
+    assert requests_count(registry, "GET", "unmatched", "2xx") == 1
 
 
 def test_metrics_not_served_on_the_app_port(mclient):

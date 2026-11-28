@@ -28,6 +28,7 @@ from .processor import InvalidImageError, Processor, ThumbnailProcessor
 log = logging.getLogger("gyazo_worker")
 
 MAX_ATTEMPTS = 5
+QUEUE_DEPTH_TIMEOUT = 5  # seconds, per Get Queue Metadata call (it runs on the job loop)
 PARTITION_ROW = "meta"
 
 _default_metrics: WorkerMetrics | None = None
@@ -150,12 +151,13 @@ def parse_message(content: str) -> str | None:
 
 
 class AzureBackend:
-    def __init__(self) -> None:
+    def __init__(self, metrics: WorkerMetrics | None = None) -> None:
         from azure.core.credentials import AzureNamedKeyCredential
         from azure.data.tables import TableServiceClient, UpdateMode
         from azure.storage.blob import BlobServiceClient
         from azure.storage.queue import QueueClient, TextBase64EncodePolicy
 
+        self._metrics = metrics or default_metrics()  # same object run() records into
         env = os.environ
         account = env["STORAGE_ACCOUNT_NAME"]
         if env.get("STORAGE_AUTH_MODE", "entra") == "key":
@@ -194,7 +196,7 @@ class AzureBackend:
             if image_id is None:
                 log.warning("dropping malformed message id=%s", msg.id)
                 self._queue.delete_message(msg)
-                default_metrics().jobs.labels("malformed").inc()
+                self._metrics.jobs.labels("malformed").inc()
                 continue
             jobs.append(Job(image_id=image_id, dequeue_count=msg.dequeue_count or 1, raw=msg))
         return jobs
@@ -218,7 +220,16 @@ class AzureBackend:
 
     def queue_depth(self) -> int:
         # Get Queue Metadata: the service's approximate count, not exact (by design).
-        return self._queue.get_queue_properties().approximate_message_count
+        # Blocking call on the job loop, so bound the stall: `timeout` is the server-side
+        # limit; connection/read timeouts bound the client side; no retries (the poller
+        # tries again next interval). Any failure raises and QueueDepthPoller sets NaN.
+        props = self._queue.get_queue_properties(
+            timeout=QUEUE_DEPTH_TIMEOUT,
+            connection_timeout=QUEUE_DEPTH_TIMEOUT,
+            read_timeout=QUEUE_DEPTH_TIMEOUT,
+            retry_total=0,
+        )
+        return props.approximate_message_count
 
 
 class Stopper:
@@ -265,7 +276,8 @@ def main() -> None:
     # The Azure SDK logs every HTTP request/response at INFO; keep only warnings.
     logging.getLogger("azure").setLevel(logging.WARNING)
     start_metrics_server(int(os.environ.get("METRICS_PORT") or "0"))
-    run(AzureBackend(), ThumbnailProcessor(), Stopper())
+    metrics = default_metrics()
+    run(AzureBackend(metrics), ThumbnailProcessor(), Stopper(), metrics=metrics)
 
 
 if __name__ == "__main__":

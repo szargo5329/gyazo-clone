@@ -365,7 +365,9 @@ def test_run_survives_queue_depth_failure_and_counts_jobs(metrics):
     assert math.isnan(registry.get_sample_value("worker_queue_depth"))
 
 
-def test_malformed_messages_are_counted():
+def test_malformed_messages_are_counted_on_the_injected_metrics(metrics):
+    m, registry = metrics
+
     class Queue:
         def __init__(self) -> None:
             self.deleted = []
@@ -379,11 +381,36 @@ def test_malformed_messages_are_counted():
     backend = AzureBackend.__new__(AzureBackend)  # skip __init__: no Azure clients
     backend._queue = Queue()
     backend._visibility = 60
-    # receive() uses the process-wide registry; compare before/after.
-    before = REGISTRY.get_sample_value("worker_jobs_total", {"result": "malformed"}) or 0
+    backend._metrics = m
+    before_global = REGISTRY.get_sample_value("worker_jobs_total", {"result": "malformed"})
     assert backend.receive(8) == []
-    assert REGISTRY.get_sample_value("worker_jobs_total", {"result": "malformed"}) == before + 1
+    assert jobs(registry, "malformed") == 1
+    # Nothing leaks into the process-wide registry.
+    assert REGISTRY.get_sample_value("worker_jobs_total", {"result": "malformed"}) == before_global
     assert len(backend._queue.deleted) == 1
+
+
+def test_azure_backend_uses_injected_metrics(monkeypatch, metrics):
+    m, _ = metrics
+    monkeypatch.setenv("STORAGE_AUTH_MODE", "key")
+    monkeypatch.setenv("STORAGE_ACCOUNT_NAME", "devstoreaccount1")
+    monkeypatch.setenv("STORAGE_ACCOUNT_KEY", "dGVzdA==")
+    assert AzureBackend(m)._metrics is m
+
+
+def test_queue_depth_call_is_bounded():
+    """Runs on the job loop: must carry server and client timeouts and no retries."""
+    calls = []
+
+    class Queue:
+        def get_queue_properties(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(approximate_message_count=4)
+
+    backend = AzureBackend.__new__(AzureBackend)
+    backend._queue = Queue()
+    assert backend.queue_depth() == 4
+    assert calls == [{"timeout": 5, "connection_timeout": 5, "read_timeout": 5, "retry_total": 0}]
 
 
 def test_metrics_server_disabled_when_port_is_zero(monkeypatch):

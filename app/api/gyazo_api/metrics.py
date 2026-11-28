@@ -13,6 +13,7 @@ workers, prometheus_client's multiprocess mode would be needed instead.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Iterable
@@ -33,6 +34,8 @@ EXCLUDED_ROUTES = frozenset({"/healthz", "/readyz"})
 UNMATCHED = "unmatched"  # no route: scanners can't create new label values
 STATIC = "static"  # anything served by the web UI mount (index.html, assets, SPA 404s)
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+# nginx's "client closed request": the client went away before a response started.
+CLIENT_CLOSED = 499
 
 
 class HttpMetrics:
@@ -62,8 +65,10 @@ def route_label(scope: dict[str, Any], routes: Iterable[BaseRoute]) -> str:
     """The matched route template, e.g. ``/i/{image_id}``, never the raw path."""
     # FastAPI sets scope["route"] once the router matched (full match or 405 method mismatch).
     route = scope.get("route")
+    if isinstance(route, Mount):
+        return STATIC  # a Mount("/") has path "": never emit an empty label
     path = getattr(route, "path", None)
-    if isinstance(path, str):
+    if isinstance(path, str) and path:
         return path
     # Not routed: a middleware answered first (upload_guard's 401/411/413) or the request
     # matched no route. Match the templates ourselves; matches() is a pure check.
@@ -97,6 +102,12 @@ class MetricsMiddleware:
 
         try:
             await self.app(scope, receive, send_wrapper)
+        except asyncio.CancelledError:
+            # Client disconnected before the response started: not a server error, so
+            # record 499 (status_class 4xx) instead of the 500 default. Always re-raised.
+            if not response_started:
+                status = CLIENT_CLOSED
+            raise
         except Exception:
             if not response_started:
                 status = 500  # re-raised below: ServerErrorMiddleware still sends the 500

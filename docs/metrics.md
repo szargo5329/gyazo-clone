@@ -38,6 +38,11 @@ Histogram buckets (seconds): 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10.
   - `upload_guard`'s early 401/411/413 still get `route="/upload"`.
 - `status_class` is `2xx`, `3xx`, `4xx` or `5xx`. An unhandled exception counts as `5xx` and is
   re-raised.
+  - A client that disconnects before the response starts (the ASGI task gets
+    `asyncio.CancelledError`) is recorded as status 499, nginx's "client closed request", so it
+    lands in `4xx`, not `5xx`: a client going away is not a server error and must not inflate the
+    error ratio. The `CancelledError` is always re-raised. If the response had already started,
+    its real status is kept.
 - `method` is one of the standard verbs. Anything else becomes `other`, because the client
   controls it.
 - `/healthz` and `/readyz` are **not** recorded. Kubelet probe traffic would inflate the success
@@ -79,9 +84,14 @@ histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_
   thread: no extra thread and no storage call per scrape. When a read fails, the gauge is `NaN`,
   so it can't show a stale number that hides a backlog. The worker logs the failure once and
   keeps running. Before the first successful read it is also `NaN`.
-- **Unverified:** the worker's identity has *Storage Queue Data Message Processor*. That role may
-  not allow Get Queue Metadata, in which case the gauge stays `NaN` in Azure until the role
-  question is settled. It works under Azurite (shared key).
+- **Known gap (verified 2026-11-28 via `az role definition list`):** the worker's identity has
+  *Storage Queue Data Message Processor*, and that role lacks the
+  `Microsoft.Storage/storageAccounts/queueServices/queues/read` data action that Get Queue Metadata
+  needs. So `worker_queue_depth` reads `NaN` on AKS until the worker also gets *Storage Queue Data
+  Reader* on the `image-jobs` queue (separate infra PR, branch `infra/managed-prometheus`; an IAM
+  change the owner approves). It works under Azurite (shared key).
+- The read runs on the job loop, so it is bounded: 5 s server and client timeouts and no SDK
+  retries (the next interval is the retry).
 
 ## Cardinality rules
 
