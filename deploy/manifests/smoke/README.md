@@ -16,14 +16,16 @@ routine app apply never creates these objects.
 | `cronjob.yaml` | Suspended CronJob `smoke`, used only as a Job template (never scheduled). Job: `backoffLimit: 0`, `activeDeadlineSeconds: 300`, `ttlSecondsAfterFinished: 3600`, PSA restricted, read-only root, no workload-identity webhook label (the CSI driver doesn't need it) |
 | `networkpolicy.yaml` | Smoke pods: no ingress; egress DNS, the gateway's Envoy proxy pods on 10443, TCP 443 to outside the cluster |
 | `kustomization.yaml` | The files above, common labels, `images:` digest pin |
-| (missing) SecretProviderClass `smoke-owner-api-key` | See "Blocked" below |
+| `secretproviderclass.yaml` | SecretProviderClass `smoke-owner-api-key`: Key Vault object `owner-api-key`, file mount only (no `secretObjects`, so no Kubernetes Secret), read as the smoke identity |
 
-## Blocked: SecretProviderClass
+## SecretProviderClass
 The CronJob mounts SecretProviderClass `smoke-owner-api-key`: the same Key Vault object as
 `owner-api-key` in `../secretproviderclass.yaml`, but with `clientID` = the smoke identity.
-The `block_secrets` hook allowlists only `deploy/manifests/secretproviderclass.yaml`, so the
-file isn't written yet. The owner decides where it lives (options in the D-030 PR). Until it
-exists, a Job pod stays in `ContainerCreating` with a CSI mount error.
+It names the secret and never holds a value; the owner allowlisted this exact path in the
+`block_secrets` hook (no rename to slip past it, see D-027). Its `clientID` is the all-zero
+placeholder until the Terraform apply and is replaced in the same step as
+`serviceaccount.yaml` (prerequisite 2). Until then a Job pod stays in `ContainerCreating`
+with a CSI mount error.
 
 ## Prerequisites (in order)
 1. **Terraform** (CI apply, owner approves the gate): creates `id-gyazo-smoke-<env>`, its

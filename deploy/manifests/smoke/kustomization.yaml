@@ -14,8 +14,7 @@ resources:
   - serviceaccount.yaml
   - cronjob.yaml
   - networkpolicy.yaml
-  # TODO: SecretProviderClass smoke-owner-api-key is not here yet. The block_secrets hook
-  # allowlists only deploy/manifests/secretproviderclass.yaml; see README.
+  - secretproviderclass.yaml
 
 # TODO(after the first main build): build.yml pushes gyazo-smoke on merge and prints the
 # digest in the push job summary. Then, from this directory:
