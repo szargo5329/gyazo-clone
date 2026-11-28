@@ -1,6 +1,6 @@
 name: build
 
-# Container images for the api and worker (M3, D-024).
+# Container images for the api, worker and in-cluster smoke test (M3, D-024, D-030).
 #   pull_request    -> build + Trivy scan only. No Azure token, nothing pushed.
 #   push to main    -> build + scan, then push to ACR as id-gyazo-ci-push (AcrPush only),
 #                      via the `push` environment (main-only branch policy, no reviewers).
@@ -8,7 +8,8 @@ name: build
 # Images are tagged with the commit SHA (never `latest`). ACR tags are mutable and builds are
 # not byte-reproducible (apt upgrade), so deployments pin the DIGEST, not the tag; the push job
 # prints it in the step summary.
-# Required checks on main: "image build + scan (api)" and "image build + scan (worker)" (D-026).
+# Required checks on main: "image build + scan (api)", "image build + scan (worker)" (D-026) and
+# "image build + scan (smoke)" (D-030; added to the ruleset after its first run).
 on:
   pull_request:
     branches: [main]
@@ -37,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, worker]
+        image: [api, worker, smoke]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, worker]
+        image: [api, worker, smoke]
     env:
       CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }} # `push` environment var = id-gyazo-ci-push
       TENANT_ID: ${{ vars.AZURE_TENANT_ID }}

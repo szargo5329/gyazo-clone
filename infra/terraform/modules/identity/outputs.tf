@@ -27,3 +27,18 @@ output "worker_principal_id" {
   description = "Principal (object) ID of the worker workload identity."
   value       = azurerm_user_assigned_identity.worker.principal_id
 }
+
+output "smoke_identity_id" {
+  description = "Resource ID of the smoke-test workload identity."
+  value       = azurerm_user_assigned_identity.smoke.id
+}
+
+output "smoke_client_id" {
+  description = "Client ID of the smoke-test workload identity (smoke service account and SecretProviderClass, D-030)."
+  value       = azurerm_user_assigned_identity.smoke.client_id
+}
+
+output "smoke_principal_id" {
+  description = "Principal (object) ID of the smoke-test workload identity."
+  value       = azurerm_user_assigned_identity.smoke.principal_id
+}

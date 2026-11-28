@@ -1,0 +1,26 @@
+# In-cluster smoke test (D-030): kubectl apply -k deploy/manifests/smoke
+# Separate from ../kustomization.yaml on purpose, so a routine apply of the app never
+# creates the smoke objects. Needs ../ applied first (namespace, default-deny, allow-dns).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gyazo-clone
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - serviceaccount.yaml
+  - cronjob.yaml
+  - networkpolicy.yaml
+  - secretproviderclass.yaml
+
+# TODO(after the first main build): build.yml pushes gyazo-smoke on merge and prints the
+# digest in the push job summary. Then, from this directory:
+#   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
+# The all-zero digest can't be pulled, so an early run fails visibly (ErrImagePull).
+images:
+  - name: gyazo-smoke
+    newName: acrgyazodevpx0x8.azurecr.io/gyazo-smoke
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

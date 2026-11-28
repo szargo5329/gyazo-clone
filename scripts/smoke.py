@@ -2,6 +2,10 @@
 
     OWNER_API_KEY=... [PUBLIC_BASE_URL=...] uv run python scripts/smoke.py [base_url]
 
+The key can also come from a file: OWNER_API_KEY_FILE=<path> (read and stripped). If both
+are set, the file wins, as in the api's config. The in-cluster smoke Job uses the file, a
+Key Vault CSI mount, so the key never leaves the cluster (deploy/manifests/smoke, D-030).
+
 Checks: auth and validation reject bad uploads; a real PNG uploads; the worker marks it
 ready with a thumbnail; /i/<id> redirects to a read-only SAS that returns the same bytes;
 a tampered SAS is refused; unknown IDs are 404; security headers are present.
@@ -13,6 +17,7 @@ import io
 import os
 import sys
 import time
+from pathlib import Path
 
 import httpx
 from PIL import Image
@@ -24,9 +29,17 @@ def check(cond: bool, msg: str) -> None:
         sys.exit(1)
 
 
+def load_key() -> str:
+    """OWNER_API_KEY_FILE (read and stripped) if set, else OWNER_API_KEY."""
+    key_file = os.environ.get("OWNER_API_KEY_FILE")
+    if key_file:
+        return Path(key_file).read_text(encoding="utf-8").strip()
+    return os.environ["OWNER_API_KEY"]
+
+
 def main() -> None:
     base = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000").rstrip("/")
-    key = os.environ["OWNER_API_KEY"]
+    key = load_key()
     buf = io.BytesIO()
     Image.new("RGB", (1200, 600), (37, 99, 235)).save(buf, format="PNG")
     png = buf.getvalue()

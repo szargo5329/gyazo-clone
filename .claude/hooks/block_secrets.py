@@ -19,6 +19,7 @@ ALLOWED = [
     r"[\\/]envs[\\/][^\\/]+[\\/]terraform\.tfvars$",
     # Names a Key Vault secret, never holds a value (Secrets Store CSI config).
     r"[\\/]deploy[\\/]manifests[\\/]secretproviderclass\.yaml$",
+    r"[\\/]deploy[\\/]manifests[\\/]smoke[\\/]secretproviderclass\.yaml$",
 ]
 
 
