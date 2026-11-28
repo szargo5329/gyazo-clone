@@ -516,9 +516,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     1. Owner registers the providers.
     2. Owner applies `infra/bootstrap` locally (allowlist + owner role), with the plan shown first.
     3. Merge, then CI apply of `envs/dev` (owner approves the `apply` gate): add-on, workspace, DCE/DCR/DCRA, dashboard, worker role.
-    4. `kubectl apply -k deploy/manifests` (ports, NetworkPolicy).
+    4. `kubectl apply -k deploy/manifests` (ports, NetworkPolicy, and the api and worker images built from main e88945a (#28, build run 46191048494), pinned by digest in this PR, so that 9100 actually serves).
     5. `kubectl apply -k deploy/manifests/monitoring`.
-    6. Pin the api and worker images built from main e88945a (#28), so that 9100 actually serves.
     - If step 3 runs before step 2, only the worker's new assignment fails (ABAC 403). If it runs before step 1, the monitor and dashboard resources fail with `MissingSubscriptionRegistration`.
 - **Alternatives:**
   - `az aks update --enable-azure-monitor-metrics`: one command, but the wiring lives outside Terraform and drifts from state.
