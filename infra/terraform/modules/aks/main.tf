@@ -58,7 +58,7 @@ locals {
 resource "azurerm_kubernetes_cluster" "this" {
   #checkov:skip=CKV_AZURE_115:Public API server restricted by authorized IP ranges (D-007); a private cluster needs a jumpbox/VPN (cost).
   #checkov:skip=CKV_AZURE_117:Disks are encrypted at rest with platform-managed keys; a disk encryption set (CMK) adds Key Vault key management for no demo benefit (D-021).
-  #checkov:skip=CKV_AZURE_4:Container Insights/Log Analytics is paid ingestion; observability is self-hosted (D-009).
+  #checkov:skip=CKV_AZURE_4:Container Insights/Log Analytics (logs) is paid per-GB ingestion and not enabled; metrics use the managed Prometheus add-on instead (monitor_metrics, D-032).
   #checkov:skip=CKV_AZURE_116:Azure Policy add-on runs extra pods on a single small node; admission control is out of scope for the demo (D-021).
   #checkov:skip=CKV_AZURE_170:Free control-plane tier by design (cost, no SLA needed, D-021).
   #checkov:skip=CKV_AZURE_226:Standard_D2s_v6 has no ephemeral OS disk support (D-013, D-021).
@@ -97,6 +97,12 @@ resource "azurerm_kubernetes_cluster" "this" {
   key_vault_secrets_provider {
     secret_rotation_enabled = true
   }
+
+  # Managed Prometheus metrics add-on (ama-metrics pods in kube-system, D-031/D-032).
+  # Where it sends is set by the DCR association in modules/monitoring. No extra
+  # Kubernetes labels/annotations exported as kube-state-metrics series (null = default).
+  # In-place update per docs; the read-only plan confirms it is not a replacement.
+  monitor_metrics {}
 
   # Created locked down. "0.0.0.0/32" is AKS's special value for "only the
   # cluster's own outbound IP", so nobody can reach the API server until the owner

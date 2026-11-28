@@ -84,6 +84,22 @@ module "aks" {
   tags                 = local.tags
 }
 
+# Managed Prometheus + Azure Monitor dashboard with Grafana (D-031, D-032). Needs the
+# Microsoft.Monitor, Microsoft.Dashboard and Microsoft.Insights resource providers
+# registered in the subscription first (owner step; azurerm 5.x registers none by default).
+module "monitoring" {
+  source = "../../modules/monitoring"
+
+  env                 = var.env
+  resource_group_name = data.azurerm_resource_group.this.name
+  resource_group_id   = data.azurerm_resource_group.this.id
+  location            = var.location
+  cluster_id          = module.aks.id
+  cluster_name        = module.aks.name
+  dashboard_json      = file("${path.module}/../../../../observability/dashboards/gyazo-red.json")
+  tags                = local.tags
+}
+
 module "identity" {
   source = "../../modules/identity"
 
