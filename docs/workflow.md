@@ -19,6 +19,8 @@ spec + acceptance check → researcher (if a decision) → build on a branch →
 ### Approving a CI apply (owner)
 Actions → the `apply` run → **Review deployments** → tick **apply** → **Approve and deploy**. Ticking the box alone does nothing; check that the apply job leaves "Waiting". Read the plan job's run summary first: approve only if it matches what you expect (normally **No changes** or the reviewed plan).
 
+**If the plan changes `azurerm_kubernetes_cluster`, start the cluster first.** AKS accepts configuration changes only while the cluster is Running; the nightly `aks-power` stop makes such an apply fail partway with `400 OperationNotAllowed` ("not in the Running power state"), leaving everything before the cluster step applied. Run `aks-power` with the start action (owner-approved), wait for it to finish, then merge or approve the apply (D-032 amendment; first seen in apply run 46194847561).
+
 ## MCP servers (proposed, least privilege)
 - **GitHub** — PRs/issues/CI. Needs a fine-grained PAT scoped to this repo only (or reuse `gh` CLI, which already works — preferred, no new credential).
 - **Microsoft Learn docs MCP** — `https://learn.microsoft.com/api/mcp`, read-only, no credentials. Best value.
