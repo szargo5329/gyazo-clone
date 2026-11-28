@@ -18,13 +18,14 @@ resources:
   - worker.yaml
   - networkpolicy.yaml
 
-# Digests from build.yml push run 46086388811 (main commit 24db8af), pinned by hand for
-# now. CI will maintain them later:
+# Digests from build.yml push run 46191048494 (main commit e88945a, #28: metrics on 9100),
+# pinned by hand for now. Each is the image index tagged with the commit SHA.
+# CI will maintain them later:
 #   kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:...
 images:
   - name: gyazo-api
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-api
-    digest: sha256:4d8947bfc662011503c7067ffe5177bc5291031f156b3cdd4a9aa59feecd3610
+    digest: sha256:aa70ad1488d31fd2b833fabcdc7d0821c7def21cc5f833b3f4d266fa700d8568
   - name: gyazo-worker
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-worker
-    digest: sha256:73698bcce8377c4f6b2cc7a4095f4bfb07185af095401ac9cf7c12a684724c36
+    digest: sha256:e893fe906d575a9332dbf59c6ada065fd126cd3de55a87f789bda994ce1ce46b

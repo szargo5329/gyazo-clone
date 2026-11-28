@@ -1,8 +1,10 @@
 # Network policy for the gyazo namespace, enforced by Cilium (D-021).
 #
-# Ingress: default deny. Only the API takes traffic, on 8000, and only from the gateway's
-# Envoy proxy pods. Kubelet probes and kubectl port-forward aren't blocked (they come from the
-# node, which Cilium allows by default).
+# Ingress: default deny. Only the API takes app traffic, on 8000, and only from the
+# gateway's Envoy proxy pods. The api and worker also accept the managed Prometheus
+# collector (kube-system, rsName=ama-metrics) on the metrics port 9100 only. Kubelet
+# probes and kubectl port-forward aren't blocked (they come from the node, which Cilium
+# allows by default).
 #
 # Egress: default deny too, then two allows:
 #   - DNS to CoreDNS (kube-system, k8s-app=kube-dns), UDP and TCP 53;
@@ -43,7 +45,7 @@ spec:
     # so they are stable across proxy restarts and upgrades. This excludes the Envoy
     # Gateway controller, its certgen Job and any other Gateway's proxies.
     # namespaceSelector and podSelector are in the same list item, so both must match.
-    # Prometheus scraping gets its own rule with monitoring.
+    # Prometheus scraping has its own policy (metrics-scrape below).
     - from:
         - namespaceSelector:
             matchLabels:
@@ -58,6 +60,35 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+---
+# Prometheus scrape of api and worker on the metrics port (9100) only, from the managed
+# Prometheus add-on's collector (D-032). PodMonitor targets are scraped by the ama-metrics
+# ReplicaSet in kube-system, whose pods carry rsName=ama-metrics. Same list item, so both
+# the namespace and the pod label must match: other kube-system pods (and the ama-metrics
+# node DaemonSet) can't reach 9100. Port 8000 stays gateway-only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-scrape
+  namespace: gyazo
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["gyazo-api", "gyazo-worker"]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              rsName: ama-metrics
+      ports:
+        - protocol: TCP
+          port: 9100
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

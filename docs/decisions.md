@@ -456,3 +456,80 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - The backend, scraping on AKS and the measured cost are **untested**.
   - **Verified 2026-11-28 (`az role definition list`):** the worker's "Storage Queue Data Message Processor" role lacks `queueServices/queues/read`, so it can't call Get Queue Metadata and `worker_queue_depth` reads NaN on AKS. Fix: give the worker "Storage Queue Data Reader" on the `image-jobs` queue in a separate infra PR (branch `infra/managed-prometheus`; IAM, owner approves). Tracked as an M3 known gap in `docs/spec.md`.
   - A client disconnect before the response starts (`asyncio.CancelledError`) is recorded as status 499 (`4xx`) and re-raised, so it doesn't inflate the 5xx ratio. Alternative considered: skip recording, which would hide aborted requests and their duration entirely.
+
+## D-032 Managed Prometheus infra: explicit DCE/DCR, no recording rules, dashboard via azapi preview, IAM and apply order (M3) — Proposed (implements D-031; owner approves the IAM at apply)
+- **Context:** D-031 (owner decision 2026-11-28, merged in #28) chose the AKS managed Prometheus add-on plus a free Azure Monitor dashboard with Grafana. This entry records how it is built. Researched 2026-11-28 (design-verified) from three sources: Microsoft's add-on Terraform sample (github.com/Azure/prometheus-collector, `AddonTerraformTemplate/main.tf`), the `Microsoft.Dashboard` REST spec `2025-09-01-preview`, and the azurerm v5.14.0 provider docs and source. The AWS equivalent of the whole setup is Amazon Managed Service for Prometheus with the EKS managed scraper, plus a Grafana dashboard. The DCR/DCE pair plays the role of the scraper's remote-write destination config.
+- **Decision:**
+  - **Resources** (new `infra/terraform/modules/monitoring`, wired from `envs/dev`):
+    - `azurerm_monitor_workspace` `amw-gyazo-<env>`: the Prometheus metrics store (AMP also calls it a "workspace").
+    - `azurerm_monitor_data_collection_endpoint` and `azurerm_monitor_data_collection_rule`, both kind Linux. Both are named `MSProm-<location>-<cluster>`, truncated to 44 and 64 characters as in the sample. The DCR says "the add-on's Prometheus stream goes to this workspace"; the DCE is the ingestion URL.
+    - `azurerm_monitor_data_collection_rule_association` from the cluster to the DCR. Deleting it silently stops collection.
+    - `monitor_metrics {}` on the cluster (`modules/aks`) turns the add-on on (`ama-metrics` pods in `kube-system`). `annotations_allowed` and `labels_allowed` are left null, so there are no extra kube-state-metrics label series. The read-only plan shows an **in-place update** (`+ monitor_metrics {}`, no replacement).
+  - **Explicit DCE/DCR, not the workspace defaults:** the workspace creates a default DCE/DCR in its managed resource group, and `az aks update --enable-azure-monitor-metrics` would wire up that pair.
+    - Gain: writing ours out keeps every piece in Terraform state and in `rg-gyazo-<env>`, where it is reviewable, tagged and destroyed with the env.
+    - Cost: an extra, unused default pair sits in the managed RG.
+  - **No recording-rule groups** (`azurerm_monitor_alert_prometheus_rule_group`):
+    - The az CLI onboarding creates Microsoft's default node and Kubernetes recording rules, and so does the sample. We skip them.
+    - The dashboard queries the raw app metrics instead (`rate()` and `histogram_quantile()` at query time), which is cheap at this traffic.
+    - Trade-off: there are no precomputed series for the Kubernetes default dashboards, and every panel recomputes from raw buckets.
+    - Alert rule groups (and the `Microsoft.AlertsManagement` provider they need) come with the SLO work in M4.
+  - **Dashboard as code:**
+    - Source: `observability/dashboards/gyazo-red.json`, a Grafana model (schemaVersion 39) with a `datasource` variable of type prometheus. Every query uses `$__rate_interval`.
+    - API row: request rate by route, 5xx ratio, and p50/p95/p99 latency by route.
+    - Worker row: jobs/s by result, error+poison ratio, p95 duration, and queue depth.
+    - Deployed with `azapi_resource` `Microsoft.Dashboard/dashboards@2025-09-01-preview` (`gyazo-red-<env>`) and its child `dashboardDefinitions` named `default`.
+    - The child's `serializedData` is the file contents as a string; the REST spec types it as a string of "escaped dashboard JSON".
+    - azapi 2.14's embedded schema knows both preview types: the plan ran with `schema_validation_enabled = true`.
+    - **Untested:** whether the service wants the bare Grafana model (as sent) or a wrapper object, and whether the dashboard resource is offered in `centralus`.
+  - **IAM** (each needs owner approval at apply):
+    1. **Worker identity: Storage Queue Data Reader on the `image-jobs` queue** (`modules/identity`, `worker_roles.queue_reader`, queue scope).
+       - Why: `worker_queue_depth` calls Get Queue Metadata, which needs `queueServices/queues/read`. Message Processor lacks it (verified via `az role definition list`, D-031).
+       - No new message access: Reader's only data action, `messages/read` (peek), is already in Message Processor.
+    2. **ci-apply ABAC allowlist: add Storage Queue Data Reader** (`infra/bootstrap/roles.tf`, `delegable_role_names`).
+       - The allowlist is written once, as role names. Their GUIDs are looked up and fed into both the write set (`@Request`) and the delete set (`@Resource`) of the condition, so one entry covers both.
+       - Review rule: assign it only to the worker identity, at queue scope only.
+    3. **Owner: Monitoring Data Reader on `rg-gyazo-<env>`** (`infra/bootstrap/roles.tf`, `human_monitoring_data_reader`, next to the AKS RBAC Cluster Admin grant).
+       - Why: Grafana queries the workspace as the signed-in user, which needs the data action `Microsoft.Monitor/accounts/data/metrics/read`. Subscription Owner has no data actions.
+       - RG scope: the workspace doesn't exist at bootstrap time, and the grant then survives a rebuild. It covers only workspaces in this RG.
+       - In bootstrap because ci-apply can only grant to service principals.
+    - **No role assignment for the add-on:** it authenticates to the DCR with the cluster's own monitoring identity, which AKS sets up. Design-verified from the sample, which has none; untested here.
+  - **Resource providers are an owner step:**
+    - `Microsoft.Monitor`, `Microsoft.Dashboard` and `Microsoft.Insights` are NotRegistered in the subscription (checked 2026-11-28).
+    - azurerm 5.x defaults `resource_provider_registrations` to `none` (v5.14.0 docs: "In version 5.0 and later, the default value ... is `none`"). So Terraform won't try to register them, and ci-apply couldn't anyway with RG-scoped rights.
+    - The owner runs this once, before the main apply:
+    ```sh
+    az provider register --namespace Microsoft.Monitor
+    az provider register --namespace Microsoft.Dashboard
+    az provider register --namespace Microsoft.Insights
+    az provider show -n Microsoft.Monitor --query registrationState   # repeat until Registered
+    ```
+    - `Microsoft.AlertsManagement` is not needed (no rule groups).
+  - **Managed resource group:**
+    - The workspace creates `MA_amw-gyazo-<env>_<location>_managed` outside `rg-gyazo-<env>`. Its name can't be changed after creation, and it is deleted with the workspace.
+    - Untested: whether ci-apply (Contributor on `rg-gyazo-<env>` only) can create a workspace that makes an RG elsewhere. The Monitor resource provider creates that RG, not the caller, so it is expected to work.
+  - **Kubernetes:**
+    - A named port `metrics` (9100) on the api and worker containers.
+    - NetworkPolicy `metrics-scrape` admits only `kube-system` pods labelled `rsName: ama-metrics` (the add-on's ReplicaSet, which scrapes PodMonitors), on 9100 only.
+    - PodMonitors `api` and `worker` (`azmonitoring.coreos.com/v1`, 30 s interval, label limits 63/511/1023) live in their own kustomization, `deploy/manifests/monitoring`. The CRD exists only once the add-on runs, and `kubectl apply -k deploy/manifests` must keep working without it.
+    - kubeconform validates the PodMonitors against the datreeio CRD catalog, which has `azmonitoring.coreos.com/podmonitor_v1`.
+  - **Apply order:**
+    1. Owner registers the providers.
+    2. Owner applies `infra/bootstrap` locally (allowlist + owner role), with the plan shown first.
+    3. Merge, then CI apply of `envs/dev` (owner approves the `apply` gate): add-on, workspace, DCE/DCR/DCRA, dashboard, worker role.
+    4. `kubectl apply -k deploy/manifests` (ports, NetworkPolicy, and the api and worker images built from main e88945a (#28, build run 46191048494), pinned by digest in this PR, so that 9100 actually serves).
+    5. `kubectl apply -k deploy/manifests/monitoring`.
+    - If step 3 runs before step 2, only the worker's new assignment fails (ABAC 403). If it runs before step 1, the monitor and dashboard resources fail with `MissingSubscriptionRegistration`.
+- **Alternatives:**
+  - `az aks update --enable-azure-monitor-metrics`: one command, but the wiring lives outside Terraform and drifts from state.
+  - The workspace's default DCE/DCR via AKS: fewer resources, but they sit in the managed RG and aren't in state.
+  - Microsoft's default recording rules: more resources and more ingestion, for dashboards we don't use yet.
+  - A dashboard built in the portal: not reviewable or reproducible.
+  - Having ci-apply grant the owner's Monitoring Data Reader: impossible by design (the ABAC condition allows only service principals).
+- **Why:** everything that sends, stores or shows metrics is in reviewed code. Each IAM addition is one data-plane read role for one need, at the narrowest scope that survives rebuilds.
+- **Cost:**
+  - Ingestion is the only meter (D-031: about $0.16 per 10M samples).
+  - The add-on's default targets (kubelet, cAdvisor, kube-state-metrics, node-exporter) run with the minimal ingestion profile. They are expected to produce more samples than the two apps.
+  - The estimate stays at D-031's $3–10/month; the measured figure is recorded at M3 close.
+- **Status:** **design-verified**.
+  - Local evidence (2026-11-28): fmt, validate (both roots), tflint, checkov and kubeconform pass. Read-only `terraform plan` of `envs/dev`: 7 to add, 1 to change (AKS in place), 0 to destroy.
+  - **Untested:** provider registration, the apply, managed-RG creation as ci-apply, add-on auth without a role assignment, the dashboard definition format and region, scraping through the NetworkPolicy on AKS, and the measured cost.

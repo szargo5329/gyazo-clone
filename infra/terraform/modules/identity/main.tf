@@ -64,6 +64,14 @@ locals {
       role  = "Storage Queue Data Message Processor"
       scope = var.image_jobs_queue_id
     }
+    # worker_queue_depth metric (D-031, D-032): Get Queue Metadata (approximate message
+    # count) needs queueServices/queues/read, which Message Processor lacks. Its only
+    # data action (messages/read, peek) is already covered by Message Processor, so this
+    # adds no message access. Same queue scope.
+    queue_reader = {
+      role  = "Storage Queue Data Reader"
+      scope = var.image_jobs_queue_id
+    }
     table_contributor = {
       role  = "Storage Table Data Contributor"
       scope = var.images_table_id

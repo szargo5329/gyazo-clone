@@ -11,8 +11,9 @@ M5, and ArgoCD applies it in M6.
 | `secretproviderclass.yaml` | SecretProviderClass `owner-api-key` (names the secret, holds no value; allowlisted in the `block_secrets` hook). Key Vault `owner-api-key` mounted as a file through the Secrets Store CSI add-on, as the api identity. Never synced to a Kubernetes Secret |
 | `api.yaml` | API Deployment (1 replica) + ClusterIP Service `api:80` → 8000 |
 | `worker.yaml` | Worker Deployment (1 replica, no Service, no probes; see the header comment) |
-| `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); egress DNS + TCP 443 |
+| `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); api/worker port 9100 only from the managed Prometheus collector (`kube-system`, `rsName: ama-metrics`); egress DNS + TCP 443 |
 | `kustomization.yaml` | File list, common labels, `images:` pinned by digest (hand-pinned now; CI later) |
+| `monitoring/` | PodMonitors (`azmonitoring.coreos.com/v1`) for api and worker on the named `metrics` port (9100). Its own kustomization because the CRD comes from the AKS metrics add-on (D-032); apply after the add-on is enabled: `kubectl apply -k deploy/manifests/monitoring` |
 | `smoke/` | In-cluster smoke test Job (D-030). Its own kustomization, not included here, so a routine apply doesn't create it; see `smoke/README.md` |
 
 ## Prerequisites
@@ -21,8 +22,9 @@ M5, and ArgoCD applies it in M6.
    `az keyvault secret set --vault-name kv-gyazo-dev-px0x8 --name owner-api-key --value <key>`.
    Without it the api pod stays in `ContainerCreating` with a CSI mount error.
 3. Images pushed to `acrgyazodevpx0x8.azurecr.io/gyazo-api` and `/gyazo-worker` and
-   pinned by digest in `kustomization.yaml` (currently from build.yml run 46086388811,
-   main commit 24db8af). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
+   pinned by digest in `kustomization.yaml` (currently from build.yml run 46191048494,
+   main commit e88945a, the metrics-enabled builds from #28; they take effect at the
+   owner-approved `kubectl apply -k deploy/manifests`). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
    (and the same for `gyazo-worker`).
 4. Your IP is in the API server's authorized ranges (D-021).
 
@@ -52,7 +54,7 @@ when you test through port-forward. Set `PUBLIC_BASE_URL` for the smoke test, or
 
 ## Not here yet
 - Gateway (Envoy Gateway, HTTPRoute, rate limit) and TLS (cert-manager): see `deploy/edge`.
-- Monitoring (ServiceMonitor, scrape network policy): M3 observability.
+- Alert rules and recording rules (managed Prometheus rule groups): later in M3/M4 (D-032).
 - Digest pinning in CI (`kustomize edit set image`) and image scanning.
 - 2 API replicas + PodDisruptionBudget: when the node pool has room.
 - KEDA scaling of the worker on queue length, and worker hang detection: M4.

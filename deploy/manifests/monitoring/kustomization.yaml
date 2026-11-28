@@ -1,0 +1,16 @@
+# Managed Prometheus scrape config (D-032): kubectl apply -k deploy/manifests/monitoring
+# Separate from ../kustomization.yaml on purpose: PodMonitor (azmonitoring.coreos.com/v1)
+# is a CRD the AKS metrics add-on installs, so the main apply must keep working on a
+# cluster without the add-on. Needs ../ applied first (namespace, metrics port, the
+# metrics-scrape NetworkPolicy) and the add-on enabled (Terraform monitor_metrics).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gyazo-clone
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - podmonitors.yaml
