@@ -1,0 +1,50 @@
+# Scrape config for the AKS managed Prometheus add-on (D-031, D-032). The add-on's own
+# CRD group is azmonitoring.coreos.com (not monitoring.coreos.com), so only the add-on's
+# collector picks these up. Scraped by the ama-metrics ReplicaSet in kube-system; the
+# metrics-scrape NetworkPolicy in ../networkpolicy.yaml lets it reach port 9100.
+#
+# The limits are the values Microsoft's PodMonitor examples use; a target that exceeds them
+# fails its scrape instead of flooding the workspace with high-cardinality series.
+# No bearerTokenFile / TLS: /metrics is plain HTTP inside the cluster, reachable only by the
+# collector (NetworkPolicy), and the pods have no service-account token mounted anyway.
+apiVersion: azmonitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: api
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-api
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-api
+  labelLimit: 63
+  labelNameLengthLimit: 511
+  labelValueLengthLimit: 1023
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      scheme: http
+      interval: 30s
+---
+apiVersion: azmonitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: worker
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-worker
+    app.kubernetes.io/component: worker
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-worker
+  labelLimit: 63
+  labelNameLengthLimit: 511
+  labelValueLengthLimit: 1023
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      scheme: http
+      interval: 30s

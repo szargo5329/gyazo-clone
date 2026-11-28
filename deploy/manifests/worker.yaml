@@ -51,6 +51,11 @@ spec:
         - name: worker
           image: gyazo-worker:placeholder-set-by-kustomize # name and digest rewritten by kustomization.yaml images
           imagePullPolicy: IfNotPresent
+          ports:
+            # Prometheus /metrics (D-031); scraped through the PodMonitor in monitoring/.
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
           env:
             - name: STORAGE_AUTH_MODE
               value: entra

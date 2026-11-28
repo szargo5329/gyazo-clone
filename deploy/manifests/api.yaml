@@ -50,6 +50,11 @@ spec:
             - name: http
               containerPort: 8000
               protocol: TCP
+            # Prometheus /metrics (D-031). Not on the Service: only the managed Prometheus
+            # scraper reaches it (PodMonitor in monitoring/, NetworkPolicy metrics-scrape).
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
           env:
             - name: STORAGE_AUTH_MODE
               value: entra # workload identity + user-delegation SAS (D-019)

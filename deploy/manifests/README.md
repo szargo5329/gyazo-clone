@@ -11,8 +11,9 @@ M5, and ArgoCD applies it in M6.
 | `secretproviderclass.yaml` | SecretProviderClass `owner-api-key` (names the secret, holds no value; allowlisted in the `block_secrets` hook). Key Vault `owner-api-key` mounted as a file through the Secrets Store CSI add-on, as the api identity. Never synced to a Kubernetes Secret |
 | `api.yaml` | API Deployment (1 replica) + ClusterIP Service `api:80` → 8000 |
 | `worker.yaml` | Worker Deployment (1 replica, no Service, no probes; see the header comment) |
-| `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); egress DNS + TCP 443 |
+| `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); api/worker port 9100 only from the managed Prometheus collector (`kube-system`, `rsName: ama-metrics`); egress DNS + TCP 443 |
 | `kustomization.yaml` | File list, common labels, `images:` pinned by digest (hand-pinned now; CI later) |
+| `monitoring/` | PodMonitors (`azmonitoring.coreos.com/v1`) for api and worker on the named `metrics` port (9100). Its own kustomization because the CRD comes from the AKS metrics add-on (D-032); apply after the add-on is enabled: `kubectl apply -k deploy/manifests/monitoring` |
 | `smoke/` | In-cluster smoke test Job (D-030). Its own kustomization, not included here, so a routine apply doesn't create it; see `smoke/README.md` |
 
 ## Prerequisites
@@ -52,7 +53,7 @@ when you test through port-forward. Set `PUBLIC_BASE_URL` for the smoke test, or
 
 ## Not here yet
 - Gateway (Envoy Gateway, HTTPRoute, rate limit) and TLS (cert-manager): see `deploy/edge`.
-- Monitoring (ServiceMonitor, scrape network policy): M3 observability.
+- Alert rules and recording rules (managed Prometheus rule groups): later in M3/M4 (D-032).
 - Digest pinning in CI (`kustomize edit set image`) and image scanning.
 - 2 API replicas + PodDisruptionBudget: when the node pool has room.
 - KEDA scaling of the worker on queue length, and worker hang detection: M4.
