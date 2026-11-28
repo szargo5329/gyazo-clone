@@ -34,7 +34,11 @@ ENV STATIC_DIR=/app/static
 # Non-root, numeric UID so Kubernetes runAsNonRoot can verify it.
 RUN useradd --uid 10001 --no-create-home app
 USER 10001
-EXPOSE 8000
+# 8000: public app. 9100: Prometheus /metrics, in-cluster scrape only; never route it
+# through the gateway (docs/metrics.md). METRICS_PORT=0 turns the metrics server off.
+ENV METRICS_PORT=9100 \
+    PROMETHEUS_DISABLE_CREATED_SERIES=True
+EXPOSE 8000 9100
 # --proxy-headers: take the client address and scheme from X-Forwarded-For/-Proto, but only
 # when the TCP peer is in --forwarded-allow-ips. 10.244.0.0/16 is the AKS pod CIDR
 # (infra/terraform/modules/aks, var.pod_cidr), where the Envoy proxy pods connect from

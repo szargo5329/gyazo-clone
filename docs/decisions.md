@@ -423,3 +423,36 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - ~~The `gyazo-smoke` digest goes into `kustomization.yaml` after the first `main` build (all-zero placeholder until then).~~ Done: build run 46189147068 (main e499ddd) pushed `sha256:f2d093c887310fc0cb2ee1a380c63f38cf594b8b002c90825773aaef2bc76f97` (the tagged image index, same convention as api/worker); pinned in `deploy/manifests/smoke/kustomization.yaml`.
   - Needs the production Let's Encrypt certificate: `smoke.py` verifies TLS.
 - **Status:** **design-verified**. Local evidence (2026-11-28): `terraform plan` of envs/dev = 3 to add (identity, federated credential, role assignment), 0 change, 0 destroy; the image builds and Trivy (v0.76.2, CI flags) exits 0; in the image under a read-only root with all capabilities dropped, uid is 10001, pip is absent, and the key is read from a mounted file; kustomize, kubeconform (k8s 1.36, strict) and checkov pass; `scripts/tests/test_smoke_key.py` covers key loading (file wins over env, newline stripped, missing file raises) and runs in CI's `uv run pytest`. **Verified (2026-11-28):** the apply (CI run 46189147028, 3 added) and the first `gyazo-smoke` push (build run 46189147068); both placeholders filled. **Untested:** the CSI mount as the smoke identity, the Job on AKS, the network path described above.
+
+## D-031 Metrics: managed Prometheus + Azure Monitor dashboards with Grafana; `prometheus-client` in the apps (M3) — Accepted (owner decision 2026-11-28)
+- **Context:** M3 needs RED metrics (rate, errors, duration) and one Grafana dashboard for the api and worker. The cluster is one 8 GiB node, and the budget is $50/month. D-009 chose self-hosted kube-prometheus-stack. Researched 2026-11-28 against the Azure retail prices API and Microsoft Learn:
+  - Azure Managed Grafana Essential can no longer be created.
+  - Standard X1 costs about $61/month for its nodes plus $6 per active user, so it is over budget on its own.
+  - "Azure Monitor dashboards with Grafana" is free and can read managed Prometheus.
+- **Decision (metrics only; supersedes D-009 for metrics, while logs and traces stay open for M4):**
+  - **Backend:** the AKS metrics add-on (`monitor_metrics`) sends to an Azure Monitor workspace, with the collection wiring in Terraform. The dashboard is an Azure Monitor dashboard with Grafana, kept as code in `observability/`. Scraping uses a PodMonitor (`azmonitoring.coreos.com/v1`) in `gyazo`, and a NetworkPolicy admits only the scraper to the metrics port.
+  - **Instrumentation:** the apps use `prometheus-client` 0.26.0 directly, not prometheus-fastapi-instrumentator, which pins a starlette major version and had a release gap. OpenTelemetry is deferred to M4: its FastAPI instrumentation is still beta and the OTLP path into the workspace is unverified.
+  - **Port:** metrics are served on a **separate port 9100** (`METRICS_PORT`; unset or 0 means off), never on the public app port. So no gateway route can expose `/metrics`.
+  - **Labels:**
+    - The route label is the route template. When routing never ran (upload_guard's early 4xx), the template is matched directly. Unknown paths get `static` (the web mount) or `unmatched`.
+    - Non-standard methods become `other`, and status is grouped into classes.
+    - `/healthz` and `/readyz` are excluded.
+    - The worker's `result` is one of `ok`, `error`, `invalid`, `poison`, `malformed`.
+  - **Queue depth:** `worker_queue_depth` is polled at most every 15 s on the worker loop. It reads NaN when the read fails, so a backlog is never hidden behind a stale value.
+  - **Images:** both set `PROMETHEUS_DISABLE_CREATED_SERIES=True`, which removes the `*_created` series and roughly halves the counter series that are ingested and billed.
+- **Alternatives:**
+  - (A) Managed Prometheus + Azure Managed Grafana Standard: about $67/month fixed, over budget.
+  - (B) kube-prometheus-stack: no extra cost, but about 1 GiB of RAM on one node, a privileged PSA namespace for node-exporter, and data lost at each nightly stop without a disk.
+  - (AWS: Amazon Managed Service for Prometheus + Amazon Managed Grafana, which is billed per user with no instance fee.)
+- **Why:** CLAUDE.md prefers managed options. This is the cheapest managed Grafana path, at an estimated $3–10/month for ingestion ($0.16 per 10M samples) and negligible queries. The workspace is serverless, so the nightly stop only leaves scrape gaps.
+- **Trade-offs:**
+  - There is no Grafana alerting; Prometheus rule groups in the workspace replace it.
+  - Grafana is portal-only, with each user signing in as themselves.
+  - The dashboard resource uses a preview API (`2025-09-01-preview`).
+  - Viewers need Monitoring Data Reader on the workspace. That is an IAM change, and it goes on the ci-apply allowlist if it is codified.
+  - It runs as a single process; several uvicorn workers would need prometheus-client multiprocess mode.
+- **Status:**
+  - Instrumentation is **verified locally**: 118 tests (123 after the review follow-ups), and a compose run scraped both :9100 endpoints with no IDs in labels.
+  - The backend, scraping on AKS and the measured cost are **untested**.
+  - **Verified 2026-11-28 (`az role definition list`):** the worker's "Storage Queue Data Message Processor" role lacks `queueServices/queues/read`, so it can't call Get Queue Metadata and `worker_queue_depth` reads NaN on AKS. Fix: give the worker "Storage Queue Data Reader" on the `image-jobs` queue in a separate infra PR (branch `infra/managed-prometheus`; IAM, owner approves). Tracked as an M3 known gap in `docs/spec.md`.
+  - A client disconnect before the response starts (`asyncio.CancelledError`) is recorded as status 499 (`4xx`) and re-raised, so it doesn't inflate the 5xx ratio. Alternative considered: skip recording, which would hide aborted requests and their duration entirely.

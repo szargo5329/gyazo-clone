@@ -53,6 +53,7 @@ class Settings:
     sas_ttl_seconds: int
     ensure_resources: bool
     static_dir: Path | None
+    metrics_port: int = 0  # 0 = no metrics server (tests); the image sets 9100
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -88,4 +89,5 @@ class Settings:
             sas_ttl_seconds=ttl,
             ensure_resources=os.environ.get("ENSURE_RESOURCES", "false").lower() == "true",
             static_dir=Path(static) if static else None,
+            metrics_port=int(os.environ.get("METRICS_PORT") or "0"),
         )

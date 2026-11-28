@@ -155,3 +155,9 @@ Lesson (agent-observed from the apply output, 2026-11-25): the first bootstrap a
 - That text is checked by Azure's API at create time, not by Terraform: `terraform plan`, validate, tflint and checkov all passed it.
 - The fix (#16) was a separate reviewed PR, and the re-plan (1 to add) was approved again by the owner rather than reusing the first approval.
 - Rule: no angle brackets in strings Azure receives (descriptions, tags). Comments and Terraform variable descriptions are fine.
+
+Known gaps (M3, new in this milestone; earlier M3-triggered gaps are in the M2 table above):
+
+| Gap | Owner | Close by |
+|---|---|---|
+| `worker_queue_depth` reads NaN on AKS: the worker's Storage Queue Data Message Processor role lacks `queueServices/queues/read` (**verified** 2026-11-28 via `az role definition list`), so Get Queue Metadata fails (D-031). Needs Storage Queue Data Reader on the `image-jobs` queue for the worker identity; separate infra PR, branch `infra/managed-prometheus`. | orchestrator proposes, owner approves (IAM) | Before the dashboard or alerts rely on `worker_queue_depth` |

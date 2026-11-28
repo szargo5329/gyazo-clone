@@ -15,9 +15,20 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
 from .images import blob_name, is_valid_id, new_image_id, sniff_image_type
+from .metrics import HttpMetrics, MetricsMiddleware, start_metrics_server
 from .storage import AzureStore, ImageRecord, Store
 
 log = logging.getLogger("gyazo_api")
+
+_default_metrics: HttpMetrics | None = None
+
+
+def default_metrics() -> HttpMetrics:
+    # Created once per process: the global registry rejects duplicate metric names.
+    global _default_metrics
+    if _default_metrics is None:
+        _default_metrics = HttpMetrics()
+    return _default_metrics
 
 
 def build_csp(blob_public_endpoint: str) -> str:
@@ -42,7 +53,7 @@ def build_csp(blob_public_endpoint: str) -> str:
     )
 
 
-def create_app(settings: Settings, store: Store) -> FastAPI:
+def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = None) -> FastAPI:
     app = FastAPI(title="gyazo-clone API", docs_url=None, redoc_url=None, openapi_url=None)
     csp = build_csp(settings.blob_public_endpoint)
 
@@ -160,6 +171,11 @@ def create_app(settings: Settings, store: Store) -> FastAPI:
         # Mounted last so API routes win; html=True serves index.html at "/".
         app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="web")
 
+    # Added last = outermost user middleware: it times the whole stack, including
+    # upload_guard's early 401/411/413 answers.
+    app.add_middleware(
+        MetricsMiddleware, metrics=metrics or default_metrics(), routes=app.router.routes
+    )
     return app
 
 
@@ -172,4 +188,6 @@ def app_factory() -> FastAPI:
     store = AzureStore(settings)
     if settings.ensure_resources:
         store.ensure_resources()
+    # Here, not in create_app: tests build apps without binding a port.
+    start_metrics_server(settings.metrics_port)
     return create_app(settings, store)
