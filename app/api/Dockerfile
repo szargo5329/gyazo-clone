@@ -36,7 +36,8 @@ RUN useradd --uid 10001 --no-create-home app
 USER 10001
 # 8000: public app. 9100: Prometheus /metrics, in-cluster scrape only; never route it
 # through the gateway (docs/metrics.md). METRICS_PORT=0 turns the metrics server off.
-ENV METRICS_PORT=9100 \n    PROMETHEUS_DISABLE_CREATED_SERIES=True
+ENV METRICS_PORT=9100 \
+    PROMETHEUS_DISABLE_CREATED_SERIES=True
 EXPOSE 8000 9100
 # --proxy-headers: take the client address and scheme from X-Forwarded-For/-Proto, but only
 # when the TCP peer is in --forwarded-allow-ips. 10.244.0.0/16 is the AKS pod CIDR
