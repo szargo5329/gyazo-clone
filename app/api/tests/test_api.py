@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import CollectorRegistry
 
 from gyazo_api.config import Settings
 from gyazo_api.images import ID_LENGTH, is_valid_id, new_image_id, sniff_image_type
 from gyazo_api.main import create_app
+from gyazo_api.metrics import HttpMetrics, start_metrics_server, status_class
 from gyazo_api.storage import ImageRecord
 
 KEY = "fake" * 5  # obviously fake, low entropy: not a secret (and gitleaks agrees)
@@ -423,3 +425,152 @@ def test_queue_messages_are_really_base64_encoded():
     policy.configure(require_encryption=False, key_encryption_key=None, resolver=None)
     wire = policy('{"id": "A1b2C3d4E5f6G7h8I9j0Kl"}')
     assert _json.loads(base64.b64decode(wire)) == {"id": "A1b2C3d4E5f6G7h8I9j0Kl"}
+
+
+# --- metrics (RED) ---------------------------------------------------------------
+# Each test gets its own registry, so counts never leak between tests.
+
+
+@pytest.fixture
+def registry() -> CollectorRegistry:
+    return CollectorRegistry()
+
+
+@pytest.fixture
+def mclient(store: FakeStore, registry: CollectorRegistry) -> TestClient:
+    app = create_app(make_settings(), store, metrics=HttpMetrics(registry))
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def requests_count(registry, method, route, status_cls) -> float | None:
+    return registry.get_sample_value(
+        "http_requests_total", {"method": method, "route": route, "status_class": status_cls}
+    )
+
+
+def route_labels(registry) -> set[str]:
+    return {
+        s.labels["route"]
+        for metric in registry.collect()
+        for s in metric.samples
+        if "route" in s.labels
+    }
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (200, "2xx"),
+        (201, "2xx"),
+        (302, "3xx"),
+        (404, "4xx"),
+        (413, "4xx"),
+        (503, "5xx"),
+        (0, "5xx"),
+    ],
+)
+def test_status_class(status, expected):
+    assert status_class(status) == expected
+
+
+def test_metrics_route_label_is_the_template_not_the_id(mclient, store, registry):
+    image_id = upload(mclient, PNG).json()["id"]
+    assert mclient.get(f"/i/{image_id}", follow_redirects=False).status_code == 302
+    assert mclient.get(f"/api/images/{image_id}").status_code == 200
+    assert requests_count(registry, "GET", "/i/{image_id}", "3xx") == 1
+    assert requests_count(registry, "GET", "/api/images/{image_id}", "2xx") == 1
+    assert requests_count(registry, "POST", "/upload", "2xx") == 1
+    assert not any(image_id in label for label in route_labels(registry))
+
+
+def test_metrics_unknown_path_is_unmatched(mclient, registry):
+    for path in ("/wp-login.php", "/.env", "/a/b/c"):
+        assert mclient.get(path).status_code == 404
+    assert requests_count(registry, "GET", "unmatched", "4xx") == 3
+    assert route_labels(registry) == {"unmatched"}  # scanners can't add label values
+
+
+def test_metrics_404_on_known_route_keeps_the_template(mclient, registry):
+    mclient.get("/i/" + "A" * 22)
+    assert requests_count(registry, "GET", "/i/{image_id}", "4xx") == 1
+
+
+def test_metrics_upload_guard_rejections_are_labelled(mclient, registry):
+    # upload_guard answers before routing; the route label must still be /upload.
+    assert upload(mclient, PNG, key="wrong" * 4).status_code == 401
+    assert requests_count(registry, "POST", "/upload", "4xx") == 1
+
+
+def test_metrics_unhandled_exception_counts_as_5xx(store, registry):
+    def boom(image_id):
+        raise RuntimeError("table down")
+
+    store.get_record = boom
+    app = create_app(make_settings(), store, metrics=HttpMetrics(registry))
+    c = TestClient(app, raise_server_exceptions=False)
+    assert c.get("/api/images/" + "A" * 22).status_code == 500
+    assert requests_count(registry, "GET", "/api/images/{image_id}", "5xx") == 1
+
+
+def test_metrics_exception_is_reraised(store, registry):
+    def boom(image_id):
+        raise RuntimeError("table down")
+
+    store.get_record = boom
+    c = TestClient(create_app(make_settings(), store, metrics=HttpMetrics(registry)))
+    with pytest.raises(RuntimeError, match="table down"):
+        c.get("/api/images/" + "A" * 22)
+    assert requests_count(registry, "GET", "/api/images/{image_id}", "5xx") == 1
+
+
+def test_metrics_histogram_observes_duration(mclient, registry):
+    mclient.get("/api/images/" + "A" * 22)
+    labels = {"method": "GET", "route": "/api/images/{image_id}"}
+    assert registry.get_sample_value("http_request_duration_seconds_count", labels) == 1
+    assert registry.get_sample_value("http_request_duration_seconds_sum", labels) >= 0
+    assert (
+        registry.get_sample_value("http_request_duration_seconds_bucket", labels | {"le": "10.0"})
+        == 1
+    )
+
+
+def test_metrics_probes_are_excluded(mclient, registry):
+    mclient.get("/healthz")
+    mclient.get("/readyz")
+    assert route_labels(registry) == set()
+
+
+def test_metrics_unknown_method_is_bucketed(mclient, registry):
+    mclient.request("BREW", "/api/images/" + "A" * 22)
+    assert requests_count(registry, "other", "/api/images/{image_id}", "4xx") == 1
+
+
+def test_metrics_static_ui_is_one_label(store, registry, tmp_path: Path):
+    (tmp_path / "index.html").write_text("<!doctype html><title>ui</title>")
+    app = create_app(make_settings(static_dir=tmp_path), store, metrics=HttpMetrics(registry))
+    c = TestClient(app)
+    c.get("/")
+    c.get("/assets/missing-" + "x" * 30 + ".js")
+    assert route_labels(registry) == {"static"}
+
+
+def test_metrics_not_served_on_the_app_port(mclient):
+    assert mclient.get("/metrics").status_code == 404
+
+
+def test_metrics_server_disabled_when_port_is_zero(monkeypatch):
+    def must_not_bind(*args, **kwargs):
+        raise AssertionError("bound a port")
+
+    monkeypatch.setattr("gyazo_api.metrics.start_http_server", must_not_bind)
+    start_metrics_server(0)
+
+
+def test_settings_metrics_port(monkeypatch):
+    monkeypatch.setenv("STORAGE_ACCOUNT_NAME", "acct")
+    monkeypatch.setenv("OWNER_API_KEY", "k" * 16)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "http://x")
+    monkeypatch.delenv("METRICS_PORT", raising=False)
+    assert Settings.from_env().metrics_port == 0
+    monkeypatch.setenv("METRICS_PORT", "9100")
+    assert Settings.from_env().metrics_port == 9100
