@@ -160,4 +160,15 @@ Known gaps (M3, new in this milestone; earlier M3-triggered gaps are in the M2 t
 
 | Gap | Owner | Close by |
 |---|---|---|
-| `worker_queue_depth` reads NaN on AKS: the worker's Storage Queue Data Message Processor role lacks `queueServices/queues/read` (**verified** 2026-11-28 via `az role definition list`), so Get Queue Metadata fails (D-031). Needs Storage Queue Data Reader on the `image-jobs` queue for the worker identity; separate infra PR, branch `infra/managed-prometheus`. | orchestrator proposes, owner approves (IAM) | Before the dashboard or alerts rely on `worker_queue_depth` |
+| `worker_queue_depth` reads NaN on AKS: the worker's Storage Queue Data Message Processor role lacks `queueServices/queues/read` (**verified** 2026-11-28 via `az role definition list`), so Get Queue Metadata fails (D-031). Needs Storage Queue Data Reader on the `image-jobs` queue for the worker identity; separate infra PR, this PR (branch `infra/managed-prometheus`) adds it; closes when applied. | orchestrator proposes, owner approves (IAM) | Before the dashboard or alerts rely on `worker_queue_depth` |
+
+Known gaps (M3, managed Prometheus infra, D-032):
+
+| Gap | Owner | Close by |
+|---|---|---|
+| ~~Resource providers `Microsoft.Monitor`, `Microsoft.Dashboard` and `Microsoft.Insights` are NotRegistered (checked 2026-11-28). azurerm 5.x registers none, and ci-apply can't.~~ Closed 2026-11-28. **Verified:** `az provider register` for all three (owner-approved in chat, run by the orchestrator), then `az provider show` reports `Registered` for each. | owner (subscription change) | Closed before the main-env apply |
+| Managed RG creation untested: `azurerm_monitor_workspace` makes `MA_amw-gyazo-dev_centralus_managed` outside `rg-gyazo-dev`, while ci-apply has Contributor on `rg-gyazo-dev` only. Expected to work, since the Monitor resource provider creates that RG. | orchestrator watches the apply | First CI apply with the monitoring module |
+| Add-on auth without a role assignment untested: nothing grants the AKS metrics add-on rights on the DCR or workspace (none in Microsoft's sample). Confirm by checking that `ama-metrics` pods log no ingestion 403s and that `up{job=~".*gyazo.*"}` returns series in the workspace. | orchestrator | First scrape after the apply (M3) |
+| Dashboard `serializedData` untested: the bare Grafana model is sent as the string, but the REST spec example shows only `<escapedDashboardJsonString>`. The service may expect a wrapper object, and the dashboard resource's availability in `centralus` is also unconfirmed (preview API `2025-09-01-preview`). | orchestrator | First CI apply with the monitoring module; fix the format in a reviewed PR if the dashboard is empty or the PUT fails |
+| Scraping through the `metrics-scrape` NetworkPolicy untested: it assumes PodMonitors are scraped by the `ama-metrics` ReplicaSet (`rsName: ama-metrics`, not host-network) in `kube-system`. Until the #28 images (main e88945a) are pinned, 9100 doesn't listen and the targets show down. | orchestrator | M3 close (targets up in the workspace) |
+| Ingestion cost not measured (D-031 estimate: $3–10/month, mostly the add-on's default targets). Record the workspace's ingested samples and cost after a few days. | orchestrator | M3 close |
