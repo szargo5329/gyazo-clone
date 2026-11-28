@@ -38,6 +38,11 @@ output "worker_identity_client_id" {
   value       = module.identity.worker_client_id
 }
 
+output "smoke_identity_client_id" {
+  description = "Client ID of id-gyazo-smoke-<env> (deploy/manifests/smoke, D-030)."
+  value       = module.identity.smoke_client_id
+}
+
 output "aks_cluster_name" {
   description = "AKS cluster name (az aks get-credentials -n)."
   value       = module.aks.name

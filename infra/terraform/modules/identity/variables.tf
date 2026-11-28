@@ -61,6 +61,12 @@ variable "worker_service_account" {
   default     = "worker"
 }
 
+variable "smoke_service_account" {
+  description = "Kubernetes service account name used by the in-cluster smoke-test Job (D-030)."
+  type        = string
+  default     = "smoke"
+}
+
 variable "tags" {
   description = "Tags applied to every taggable resource."
   type        = map(string)
