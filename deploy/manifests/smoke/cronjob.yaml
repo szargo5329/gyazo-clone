@@ -96,5 +96,5 @@ spec:
                 readOnly: true
                 volumeAttributes:
                   # Same Key Vault secret as the api, read as id-gyazo-smoke-<env>.
-                  # Not yet in this kustomization: README "Blocked: SecretProviderClass".
+                  # Defined in secretproviderclass.yaml; its clientID is set after the Terraform apply.
                   secretProviderClass: smoke-owner-api-key
