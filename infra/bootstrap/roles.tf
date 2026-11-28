@@ -25,11 +25,16 @@ locals {
   # ABAC can't pin it to that UAMI (it is created by the main config, so its principal ID
   # isn't known here and changes on rebuild). Review rule: assign it only to the AKS
   # control-plane UAMI, only at rg-<env> scope.
+  #
+  # Storage Queue Data Reader (D-032): queues/read (queue metadata, approximate message
+  # count) plus messages/read (peek). Review rule: worker identity only, image-jobs queue
+  # scope only (ABAC can't enforce scope below the RG).
   delegable_role_names = toset([
     "Network Contributor",
     "Storage Blob Data Contributor",
     "Storage Queue Data Message Sender",
     "Storage Queue Data Message Processor",
+    "Storage Queue Data Reader", # worker queue-depth metric, queue scope (D-032)
     "Storage Table Data Contributor",
     "Storage Blob Delegator",
     "Key Vault Secrets User",
@@ -118,6 +123,19 @@ resource "azurerm_role_assignment" "human_aks_rbac_cluster_admin" {
   role_definition_name = "Azure Kubernetes Service RBAC Cluster Admin"
   principal_id         = data.azurerm_client_config.current.object_id
   description          = "Operator who ran bootstrap: kubectl cluster-admin on AKS clusters in this env resource group (Azure RBAC, local accounts off)."
+}
+
+# Viewing the Grafana dashboard queries the Azure Monitor workspace as the signed-in user,
+# which needs the data action Microsoft.Monitor/accounts/data/metrics/read. Owner on the
+# subscription has no data actions, so it isn't enough (D-032). Monitoring Data Reader is
+# read-only and carries only that data action. RG scope so it survives a workspace rebuild
+# (the workspace is created by the main config, after bootstrap). Granted here because
+# ci-apply can't grant to users.
+resource "azurerm_role_assignment" "human_monitoring_data_reader" {
+  scope                = azurerm_resource_group.env.id
+  role_definition_name = "Monitoring Data Reader"
+  principal_id         = data.azurerm_client_config.current.object_id
+  description          = "Operator who ran bootstrap: query managed Prometheus metrics in this env resource group (Grafana dashboards)."
 }
 
 # ---------------------------------------------------------------------------
