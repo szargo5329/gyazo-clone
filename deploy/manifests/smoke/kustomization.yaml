@@ -16,11 +16,11 @@ resources:
   - networkpolicy.yaml
   - secretproviderclass.yaml
 
-# TODO(after the first main build): build.yml pushes gyazo-smoke on merge and prints the
-# digest in the push job summary. Then, from this directory:
+# Digest from build.yml push run 46189147068 (main commit e499ddd), the image index the tag
+# points to (same convention as ../kustomization.yaml). Pinned by hand for now; to update,
+# from this directory:
 #   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
-# The all-zero digest can't be pulled, so an early run fails visibly (ErrImagePull).
 images:
   - name: gyazo-smoke
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-smoke
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    digest: sha256:f2d093c887310fc0cb2ee1a380c63f38cf594b8b002c90825773aaef2bc76f97

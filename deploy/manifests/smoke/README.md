@@ -22,21 +22,23 @@ routine app apply never creates these objects.
 The CronJob mounts SecretProviderClass `smoke-owner-api-key`: the same Key Vault object as
 `owner-api-key` in `../secretproviderclass.yaml`, but with `clientID` = the smoke identity.
 It names the secret and never holds a value; the owner allowlisted this exact path in the
-`block_secrets` hook (no rename to slip past it, see D-027). Its `clientID` is the all-zero
-placeholder until the Terraform apply and is replaced in the same step as
-`serviceaccount.yaml` (prerequisite 2). Until then a Job pod stays in `ContainerCreating`
-with a CSI mount error.
+`block_secrets` hook (no rename to slip past it, see D-027). Its `clientID` is the smoke
+identity's client ID, the same value as the `serviceaccount.yaml` annotation
+(prerequisite 2).
 
 ## Prerequisites (in order)
 1. **Terraform** (CI apply, owner approves the gate): creates `id-gyazo-smoke-<env>`, its
-   federated credential and the Key Vault Secrets User assignment.
-2. **Client ID:** replace the all-zero `azure.workload.identity/client-id` in
-   `serviceaccount.yaml` (and the SecretProviderClass `clientID`) with
-   `terraform -chdir=infra/terraform/envs/dev output -raw smoke_identity_client_id`. PR, review.
-3. **Image:** after the first `main` build that includes `app/smoke`, take the
-   `gyazo-smoke` digest from the push job summary and run, from this directory,
-   `kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>`.
-   PR, review.
+   federated credential and the Key Vault Secrets User assignment. **Done:** CI apply run
+   46189147028 ("Apply complete! Resources: 3 added").
+2. **Client ID:** `azure.workload.identity/client-id` in `serviceaccount.yaml` and the
+   SecretProviderClass `clientID` =
+   `terraform -chdir=infra/terraform/envs/dev output -raw smoke_identity_client_id`.
+   **Done:** `d8b07c69-354e-4bb1-ba5e-a6d8fafd2176` (`az identity show` on
+   `id-gyazo-smoke-dev`).
+3. **Image:** the `gyazo-smoke` digest from the push job summary, pinned with
+   `kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>`
+   (from this directory). **Done:** build run 46189147068 (main e499ddd) pushed
+   `sha256:f2d093c8...` (the image index the tag points to). Re-pin after image changes.
 4. `deploy/manifests` and `deploy/edge` applied, and the **production** Let's Encrypt
    certificate in place: `smoke.py` verifies TLS, so a staging certificate fails every request.
 5. Your IP is in the API server's authorized ranges (D-021).
