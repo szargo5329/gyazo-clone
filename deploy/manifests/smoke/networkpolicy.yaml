@@ -1,0 +1,61 @@
+# Network policy for the smoke pods. The namespace default-deny (../networkpolicy.yaml)
+# already applies; this file keeps the smoke rules self-contained.
+#
+# Ingress: none (nothing connects to a smoke pod).
+# Egress:
+#   - DNS to CoreDNS (also allowed namespace-wide by allow-dns in ../networkpolicy.yaml).
+#   - The gateway's Envoy proxy pods on TCP 10443. From inside the cluster, Cilium's
+#     kube-proxy replacement translates the LoadBalancer Service's public IP to a proxy pod
+#     before policy is checked, so the policy sees a pod destination on the container port,
+#     not the PIP on 443. Envoy Gateway v1.10.0 maps listener port 443 to container port
+#     10443 (privileged ports + 10000, internal/gatewayapi/listener.go). Same proxy labels
+#     as the api ingress rule (D-028).
+#   - TCP 443 to 0.0.0.0/0: SAS and thumbnail URLs go straight to Blob storage, and the
+#     public IP if traffic ever does leave the node. Under Cilium a CIDR rule matches only
+#     addresses outside the cluster (verified 2026-11-27, D-027), so it opens no pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-smoke
+    app.kubernetes.io/component: smoke-test
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-smoke
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: public
+              gateway.envoyproxy.io/owning-gateway-namespace: edge
+      ports:
+        - protocol: TCP
+          port: 10443
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443

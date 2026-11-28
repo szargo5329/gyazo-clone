@@ -13,6 +13,7 @@ M5, and ArgoCD applies it in M6.
 | `worker.yaml` | Worker Deployment (1 replica, no Service, no probes; see the header comment) |
 | `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); egress DNS + TCP 443 |
 | `kustomization.yaml` | File list, common labels, `images:` pinned by digest (hand-pinned now; CI later) |
+| `smoke/` | In-cluster smoke test Job (D-030). Its own kustomization, not included here, so a routine apply doesn't create it; see `smoke/README.md` |
 
 ## Prerequisites
 1. Terraform applied (cluster, identities, federated credentials, role assignments).

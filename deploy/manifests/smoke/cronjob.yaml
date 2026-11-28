@@ -1,0 +1,100 @@
+# In-cluster post-deploy smoke test (D-030): scripts/smoke.py against the public URL, with
+# the owner API key read from Key Vault through the CSI driver as a file. The key never
+# leaves the cluster, and nobody (human or agent) handles it.
+#
+# A suspended CronJob used as a Job template. It never runs on its schedule; each run is
+#   kubectl -n gyazo create job smoke-$(date +%s) --from=cronjob/smoke
+# A plain Job is immutable and single-use: every run would need a delete + re-apply, and
+# applying the manifests would start a run as a side effect. The CronJob template gives a
+# fresh, uniquely named Job per run from one reviewed spec. M6 (ArgoCD) reuses the
+# jobTemplate as a PostSync hook Job.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: smoke
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-smoke
+    app.kubernetes.io/component: smoke-test
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=Pinned by digest via the kustomization.yaml images transformer; checkov scans the raw file, which carries a placeholder tag
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image
+spec:
+  suspend: true # template only, never scheduled
+  schedule: "0 0 1 1 *" # required field; irrelevant while suspended
+  concurrencyPolicy: Forbid
+  # Jobs from `create job --from` are owned by the CronJob, so these limits can prune them.
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gyazo-smoke
+        app.kubernetes.io/component: smoke-test
+    spec:
+      backoffLimit: 0 # a failed smoke run is a result to read, not something to retry
+      activeDeadlineSeconds: 300 # smoke.py waits at most about 30 s for the worker
+      ttlSecondsAfterFinished: 3600 # logs stay readable for an hour, then Job and pod go
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gyazo-smoke
+            app.kubernetes.io/component: smoke-test
+            # No azure.workload.identity/use label: the container never calls Entra itself.
+            # The CSI driver gets this service account's token from the kubelet (CSIDriver
+            # tokenRequests), so the webhook-injected token would only put a usable
+            # federated credential inside the test process for no benefit.
+        spec:
+          serviceAccountName: smoke
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001 # matches USER 10001 in app/smoke/Dockerfile
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: smoke
+              image: gyazo-smoke:placeholder-set-by-kustomize # name and digest rewritten by kustomization.yaml images
+              imagePullPolicy: IfNotPresent
+              # The public hostname, so DNS, the Let's Encrypt certificate, Envoy routes and
+              # policies, the api, the worker and the storage SAS path are all exercised.
+              # What this does NOT exercise (the Azure LB): README "What this tests".
+              args: ["https://gyazo-dev-px0x8.centralus.cloudapp.azure.com"]
+              env:
+                - name: PUBLIC_BASE_URL
+                  value: https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
+                - name: OWNER_API_KEY_FILE
+                  value: /mnt/secrets-store/owner-api-key
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1" # read-only root filesystem
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: owner-api-key
+                  mountPath: /mnt/secrets-store
+                  readOnly: true
+          volumes:
+            - name: owner-api-key
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  # Same Key Vault secret as the api, read as id-gyazo-smoke-<env>.
+                  # Not yet in this kustomization: README "Blocked: SecretProviderClass".
+                  secretProviderClass: smoke-owner-api-key
