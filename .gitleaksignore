@@ -2,3 +2,6 @@
 # next commit). Fingerprint-scoped: only these exact findings are ignored.
 40757aa0eb0c53d3de16525f29bb34e367884bc9:app/api/tests/test_api.py:generic-api-key:17
 40757aa0eb0c53d3de16525f29bb34e367884bc9:app/api/tests/test_api.py:generic-api-key:307
+
+# Fake test key in an intermediate PR #34 commit (replaced by a low-entropy fake in 4b9268d).
+3e301443bf3db762900ac00b2e6e247ce26d9f7b:scripts/tests/test_load.py:generic-api-key:22

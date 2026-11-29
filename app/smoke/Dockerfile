@@ -1,5 +1,5 @@
 # checkov:skip=CKV_DOCKER_2:Run-to-completion Job, nothing to health-check; Kubernetes ignores Docker HEALTHCHECK anyway
-# Smoke-test image: scripts/smoke.py plus httpx and pillow, run in-cluster as a Job so the
+# Smoke-test image: scripts/smoke.py (and scripts/load.py, D-035) plus httpx and pillow, run in-cluster as a Job so the
 # owner API key stays in Key Vault + the CSI mount (D-030). Build context = repo root:
 #   docker build -f app/smoke/Dockerfile -t gyazo-smoke .
 # Base images are pinned by tag + digest, the same as app/api and app/worker (Dependabot
@@ -20,6 +20,9 @@ WORKDIR /app
 COPY app/smoke/pyproject.toml app/smoke/uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY scripts/smoke.py ./smoke.py
+# Failure-experiment load generator (D-035): same two dependencies, same key handling, so it
+# shares this image. Run with command ["python", "load.py"] (deploy/manifests/experiments).
+COPY scripts/load.py ./load.py
 RUN useradd --uid 10001 --no-create-home app
 USER 10001
 # Arguments are the base URL (see smoke.py); PUBLIC_BASE_URL and OWNER_API_KEY_FILE come

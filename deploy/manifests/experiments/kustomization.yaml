@@ -1,0 +1,27 @@
+# Failure-experiment load generator (D-035): kubectl apply -k deploy/manifests/experiments
+# Separate from ../kustomization.yaml and ../smoke so a routine apply never creates these
+# objects. Needs ../ (namespace, default-deny, allow-dns) and ../smoke (service account
+# `smoke`, SecretProviderClass `smoke-owner-api-key`) applied first. Delete it after the
+# experiments (kubectl delete -k deploy/manifests/experiments): nothing else uses it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gyazo-clone
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - cronjob.yaml
+  - networkpolicy.yaml
+
+# PLACEHOLDER: the current gyazo-smoke digest (../smoke/kustomization.yaml) predates load.py.
+# After this branch merges and build.yml pushes a new gyazo-smoke image, pin its digest here
+# (and in ../smoke, so both run the same image), from this directory:
+#   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
+# Until then the all-zero digest fails to pull (ImagePullBackOff), so nothing can run by mistake.
+images:
+  - name: gyazo-smoke
+    newName: acrgyazodevpx0x8.azurecr.io/gyazo-smoke
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
