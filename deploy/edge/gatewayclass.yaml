@@ -13,6 +13,13 @@ spec:
     kubernetes:
       envoyDeployment:
         replicas: 1 # one node (D-021); a proxy restart is a short outage of the public endpoint
+        pod:
+          annotations:
+            # The proxy pod's only emptyDir is the shutdown-manager's /tmp, which holds
+            # the /tmp/shutdown-ready marker (proxy/resource.go, v1.10.0), so the cluster
+            # autoscaler may evict it to remove a node (D-034). EG merges pod.annotations
+            # into the pod template (resource_provider.go, getPodAnnotations).
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "true"
         # No securityContext overrides. In v1.10.0 the controller starts both containers
         # (envoy, shutdown-manager) from a hardened default and only merges overrides on
         # top: uid/gid 65532, runAsNonRoot, no privilege escalation, all capabilities

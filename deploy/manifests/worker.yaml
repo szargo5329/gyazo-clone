@@ -28,6 +28,11 @@ spec:
       app.kubernetes.io/name: gyazo-worker
   template:
     metadata:
+      annotations:
+        # Lets the cluster autoscaler drain the node despite the /tmp emptyDir, which is
+        # scratch only (see the volume comment); an interrupted job reappears after the
+        # queue visibility timeout (D-034).
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "true"
       labels:
         app.kubernetes.io/name: gyazo-worker
         app.kubernetes.io/component: worker
