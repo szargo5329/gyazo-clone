@@ -224,6 +224,10 @@ failed or repeated one, uses the `azure.com` budget shared with every Azure cust
 ## Operational notes
 - **One proxy replica.** A proxy restart (node image upgrade, eviction) briefly takes the
   public endpoint down. Two replicas + a PodDisruptionBudget when the node pool has room.
+- **Changing requests rolls pods (D-033).** Applying a change to the proxy's or the
+  controller's resources restarts them: the proxy restart is a public blip of seconds, the
+  controller restart only pauses reconciliation. The surge pod needs CPU headroom, so apply
+  while a second node exists if the single node is near full.
 - **Nightly stop (D-025).** cert-manager's webhooks only match cert-manager resources, and
   the Envoy Gateway topology-injector webhook is disabled, so neither should block
   `az aks stop`. Not yet observed across a real stop/start cycle.

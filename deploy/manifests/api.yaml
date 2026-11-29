@@ -2,7 +2,8 @@
 # (Envoy Gateway, deploy/edge, D-028) routes to it; kubectl port-forward also works.
 #
 # Replicas: 1 for now. The system pool runs a single D2s_v6 node, and after managed
-# Prometheus only about 100m CPU stays unrequested once everything is scheduled (D-033).
+# Prometheus and the CPU trim about 208m CPU stays unrequested in steady state (measured,
+# D-033); a second replica of api or proxy would eat most of that.
 # Raise to 2 and add a PodDisruptionBudget (minAvailable 1) when the node pool allows it.
 apiVersion: apps/v1
 kind: Deployment
@@ -94,9 +95,10 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5 # a storage round trip, including the first Entra token fetch
             failureThreshold: 3
-          # Sizing for one 2-vCPU node shared with the system pods (about 750m CPU left
-          # to request): a single uvicorn process idles near 100Mi; one 10 MiB upload is
-          # held in memory once more while it is checked and sent to Blob. The CPU limit
+          # Sizing for one 2-vCPU node shared with the system pods (about 208m CPU left
+          # to request after the D-033 trim): a single uvicorn process idles near 100Mi;
+          # one 10 MiB upload is held in memory once more while it is checked and sent to
+          # Blob. The CPU limit
           # caps a busy pod at half a core so it can't starve the node. The CPU request
           # is 50m so the whole cluster fits on one node (D-033); idle uvicorn uses far
           # less, and the limit still lets a busy pod burst.

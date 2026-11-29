@@ -17,6 +17,7 @@ deployment:
     # Chart default is 100m / 256Mi, limit 1024Mi. CPU is the scarce resource on the
     # single D2s_v6 node (managed Prometheus took most of the headroom, D-033), and the
     # controller is idle between config changes, so request a quarter of the default CPU.
+    # With the D-033 trim the node keeps about 208m CPU unrequested in steady state (measured).
     # Memory stays at the default request; the limit is halved (one Gateway, a handful of
     # routes).
     resources:
