@@ -19,7 +19,7 @@ load = importlib.util.module_from_spec(_spec)
 sys.modules["load"] = load  # dataclasses look the module up while the class is built
 _spec.loader.exec_module(load)
 
-KEY = "test-owner-key-0123456789"
+KEY = "fake" * 5  # obviously fake, low entropy: not a secret (same as app/api/tests/test_api.py)
 IMAGE_ID = "A" * 22
 
 
