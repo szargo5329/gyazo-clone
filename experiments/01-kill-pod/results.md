@@ -11,7 +11,7 @@ in each of three runs (5–6 failed requests out of about 1,008; HTTP 503 plus o
 timeout), with no data loss. The replacement pod was Ready about **13 s** after the
 delete. The outage was much shorter than modelled (12–20 s) because clients recovered
 about 8–9 s **before** the new pod was Ready: Envoy Gateway kept routing to the not-Ready
-pod. The api's own metrics showed no errors at all, so an availability SLO has to be
+pod. The api's own metrics showed no errors at all (run 1a-1 queried), so an availability SLO has to be
 measured at the edge. Deleting the worker mid-batch lost nothing: a stranded message came
 back after the 60 s visibility timeout and was processed once (8/8 images, 0 duplicates).
 
@@ -94,7 +94,7 @@ are compared at about 1 s accuracy (plan section 3). n/r = not recorded.
 
 | Event | 1a-1 | 1a-2 | 1a-3 |
 |---|---|---|---|
-| Load Job started [k8s / csv seed row] | 02:07:35 [k8s] | 02:26:15.5 [csv] | 02:39:30.3 [csv] |
+| First request (seed) [k8s Job start / csv seed row] | 02:07:35 [k8s] | 02:26:15.5 [csv] | 02:39:30.3 [csv] |
 | T_kill [local] | 02:10:53.300 | 02:29:19.302 | 02:42:34.849 |
 | `Killing` event [k8s] | n/r | n/r | n/r |
 | Replacement created [k8s] | 02:10:54 | 02:29:20 | 02:42:36 |
@@ -147,7 +147,7 @@ and times only). Upload times are from the CSV.
 
 | Event | 1b-a | 1b-b | 1b-hard |
 |---|---|---|---|
-| Load Job started [csv seed row] | 02:54:35.1 | 03:05:30.7 | 03:11:54.9 |
+| First request (seed) [csv] | 02:54:35.1 | 03:05:30.7 | 03:11:54.9 |
 | Uploads (seed + 7) answered 201 [csv] | 02:54:35.1 – 02:54:40.96 | 03:05:30.7 – 03:05:36.80 | 03:11:54.9 – 03:12:01.13 |
 | T_kill [local] | 02:54:40.910 | 03:05:33.671 | 03:11:58.156 |
 | Uploads already sent at T_kill [csv vs local] | 7 of 8 (8th at T+0.05 s) | 4 of 8 | 5 of 8 |
@@ -358,7 +358,8 @@ instead of Envoy's 503s.
   at T+1.25 s). Force removed the API object at once, but the container on the node was
   still stopped with a signal it could handle (why exactly: untested, see follow-up 8).
   So the hard kill did **not** interrupt a job mid-processing: the stranded message was
-  received but never started. Idempotency under a mid-job kill is still **untested**.
+  received but never started (timing verified; that attribution is design-verified, as no
+  dequeue count or receive line is logged). Idempotency under a mid-job kill is still **untested**.
 - **The 1b staging did not hold a full batch** (verified from the CSV against T_kill and
   the worker log times, at about 1 s accuracy). Building each 6000×6000 PNG takes about
   0.8 s, so the 8 uploads span about 6 s. In all three runs the worker was already
@@ -366,7 +367,7 @@ instead of Envoy's 503s.
   T−2.5 s, when the CSV shows 5 of 8 uploads; at T_kill 7, 4 and 5 of 8 had been sent.
   So the worker took messages a few at a time instead of one receive of 8, which is the
   main reason 1b-a and 1b-b stranded nothing. The run output's `queued: 8 x 201 at …`
-  lines (02:54:34Z, 03:05:30Z, 03:11:54Z) carry the **first** upload's time (within 1 s),
+  lines (02:54:34Z, 03:05:30Z, 03:11:54Z) carry the **first** upload's time (about 1 s apart, different clocks),
   while the CSV shows the 8th upload about 6 s later, so the "wait for seed + 7 × 201"
   step of plan 5.2 was not met as written. Next time: scale the worker up only after the
   8th upload row.
