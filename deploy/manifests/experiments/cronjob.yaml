@@ -1,0 +1,197 @@
+# In-cluster load generator for failure experiments (D-035): scripts/load.py against the
+# public URL, with the owner API key read from Key Vault through the CSI driver as a file,
+# exactly as the smoke Job does (D-030). The key never leaves the cluster.
+#
+# Two suspended CronJobs used as Job templates (never scheduled), one per experiment variant,
+# because `kubectl create job --from=cronjob/...` can't override args:
+#   load-steady  experiment 1a (kill the api pod): 480 s, 2 GET/s of /i/<seed>, 1 upload/10 s
+#   load-burst   experiment 1b (kill the worker pod): seed + 7 large uploads at once, then
+#                300 s of 2 GET/s; the verify phase waits up to 240 s for every image
+# Each run:
+#   kubectl -n gyazo create job load-steady-$(date +%s) --from=cronjob/load-steady
+#   kubectl -n gyazo logs -f job/load-steady-<ts> > experiments/01-kill-pod/data/<run>.csv
+# The pod log is the CSV (stdout); it holds no key and no image IDs (load.py docstring).
+#
+# Reuses service account `smoke` and SecretProviderClass `smoke-owner-api-key` from
+# ../smoke (id-gyazo-smoke-<env>: Key Vault Secrets User only), so no new identity,
+# federated credential or role assignment (no IAM change). Apply ../smoke first.
+# Reuses the gyazo-smoke image, which carries load.py next to smoke.py (app/smoke/Dockerfile).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: load-steady
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-load
+    app.kubernetes.io/component: experiment-load
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=Pinned by digest via the kustomization.yaml images transformer; checkov scans the raw file, which carries a placeholder tag
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image
+spec:
+  suspend: true # template only, never scheduled
+  schedule: "0 0 1 1 *" # required field; irrelevant while suspended
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gyazo-load
+        app.kubernetes.io/component: experiment-load
+    spec:
+      backoffLimit: 0 # a run is a measurement; a retry would hide what happened
+      activeDeadlineSeconds: 900 # 480 s load + up to 180 s verify + margin
+      ttlSecondsAfterFinished: 3600 # save the log (the CSV) within an hour
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gyazo-load
+            app.kubernetes.io/component: experiment-load
+            # No azure.workload.identity/use label: the CSI driver reads the key with the
+            # kubelet-issued token, the process never calls Entra (as smoke, D-030).
+        spec:
+          serviceAccountName: smoke
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001 # matches USER 10001 in app/smoke/Dockerfile
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: load
+              image: gyazo-smoke:placeholder-set-by-kustomize # name and digest rewritten by kustomization.yaml images
+              imagePullPolicy: IfNotPresent
+              command: ["python", "load.py"]
+              args:
+                - https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
+                - --duration=480
+                - --get-rps=2
+                - --target=view
+                - --upload-interval=10 # 6/min + seed, under the client cap of 8 (gateway: 10)
+                - --verify-timeout=180
+              env:
+                - name: OWNER_API_KEY_FILE
+                  value: /mnt/secrets-store/owner-api-key
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1" # read-only root filesystem
+              resources:
+                requests:
+                  cpu: 25m # small so it schedules on a full node (D-033)
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: owner-api-key
+                  mountPath: /mnt/secrets-store
+                  readOnly: true
+          volumes:
+            - name: owner-api-key
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  secretProviderClass: smoke-owner-api-key # ../smoke/secretproviderclass.yaml
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: load-burst
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-load
+    app.kubernetes.io/component: experiment-load
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=Pinned by digest via the kustomization.yaml images transformer; checkov scans the raw file, which carries a placeholder tag
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gyazo-load
+        app.kubernetes.io/component: experiment-load
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900 # 300 s load + up to 240 s verify + image generation + margin
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gyazo-load
+            app.kubernetes.io/component: experiment-load
+        spec:
+          serviceAccountName: smoke
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: load
+              image: gyazo-smoke:placeholder-set-by-kustomize
+              imagePullPolicy: IfNotPresent
+              command: ["python", "load.py"]
+              args:
+                - https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
+                - --duration=300
+                - --get-rps=2
+                - --target=view
+                - --upload-interval=0
+                # Seed + 7 = 8 jobs, the worker's receive batch size (max_messages=8), all
+                # within the client cap of 8/min. 6000x6000 (36 MP, under the 40 MP cap,
+                # D-020) so each job takes long enough to kill the worker mid-batch.
+                - --burst=7
+                - --image-px=6000
+                - --verify-timeout=240
+              env:
+                - name: OWNER_API_KEY_FILE
+                  value: /mnt/secrets-store/owner-api-key
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  # Building one 36 MP RGB image is about 108 MiB plus the PNG encoder.
+                  cpu: "1"
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: owner-api-key
+                  mountPath: /mnt/secrets-store
+                  readOnly: true
+          volumes:
+            - name: owner-api-key
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  secretProviderClass: smoke-owner-api-key

@@ -1,0 +1,59 @@
+# Network policy for the experiment load pods (D-035). The namespace default-deny
+# (../networkpolicy.yaml) already applies; this keeps the load rules self-contained.
+#
+# Narrower than the smoke policy: load.py never follows the 302 to Blob storage, so it
+# needs no TCP 443 to 0.0.0.0/0.
+# Ingress: none.
+# Egress:
+#   - DNS to CoreDNS.
+#   - The gateway's Envoy proxy pods on TCP 10443 (Cilium translates the public IP to a proxy
+#     pod before policy is checked; same reasoning and labels as ../smoke/networkpolicy.yaml).
+#   - TCP 443 to pip-gyazo-dev only, in case the traffic ever does leave the node
+#     (hairpin through the Azure LB). Under Cilium a CIDR rule matches only addresses
+#     outside the cluster (D-027).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: load
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-load
+    app.kubernetes.io/component: experiment-load
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-load
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: public
+              gateway.envoyproxy.io/owning-gateway-namespace: edge
+      ports:
+        - protocol: TCP
+          port: 10443
+    - to:
+        - ipBlock:
+            cidr: 172.169.202.160/32 # pip-gyazo-dev (Gateway edge/public address)
+      ports:
+        - protocol: TCP
+          port: 443
