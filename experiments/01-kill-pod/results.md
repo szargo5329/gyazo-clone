@@ -36,6 +36,7 @@ gives the run's start instead.
 | 1b-a | 2026-11-29 02:54 | "Yes, run 1b" | f319f89 | same | `load-burst-1795920868` | [1b-20261129T025428Z.csv](data/1b-20261129T025428Z.csv) |
 | 1b-b (repeat) | 2026-11-29 03:05 | "Yes, repeat 1b" | f319f89 | same | `load-burst-1795921523` | [1b-20261129T030523Z.csv](data/1b-20261129T030523Z.csv) |
 | 1b-hard | 2026-11-29 03:11 | "Run hard-kill" | f319f89 | same | `load-burst-1795921908` | [1b-20261129T031148Z.csv](data/1b-20261129T031148Z.csv) |
+| clean-up (5.3) | 2026-11-29 ~03:22 | "Yes, clean up" | f319f89 | — | `kubectl delete -k deploy/manifests/experiments` | — |
 
 Deviation from the plan (verified from the run output): the hard-kill variant used
 `kubectl delete pod --grace-period=0 --force`, not the plan's `--grace-period=1`. The owner
@@ -65,6 +66,18 @@ preflight: free=108m
 1a-1: rows=393 failed=0 429s=0
 1a-2: rows=385 failed=0 429s=0
 1a-3: rows=386 failed=0 429s=0
+```
+
+Clean-up (plan section 5.3; verified, orchestrator-run after the owner's "Yes, clean up",
+2026-11-29 ~03:22 UTC):
+
+```
+kubectl -n gyazo get deploy api worker            -> api 1/1, worker 1/1
+kubectl diff -k deploy/manifests                  -> empty, exit 0 (no drift from the experiment)
+kubectl delete -k deploy/manifests/experiments    -> cronjob load-burst, cronjob load-steady,
+                                                     networkpolicy load deleted
+remaining in gyazo: cronjob smoke + the app's NetworkPolicies; no Pending pods;
+public https /healthz 200; no data deleted (test uploads stay in storage, plan 5.3)
 ```
 
 The nightly `aks-power` stop (06:17 UTC) was never within 60 minutes of a run start (the
@@ -374,4 +387,4 @@ instead of Envoy's 503s.
 | 6 | Reuse `load.py` and the load Job templates for load tests and experiments 2–3; script the PromQL capture (plan section 2 queries over each run) and take dashboard screenshots per run. | orchestrator | Experiments 2–3 (M4) |
 | 7 | `load.py`: poll each upload's status during the run so `ready_after_s` measures processing time, not time to the end-of-run check. | orchestrator (`app/` change, needs `/security-review`) | Before experiment 3 (saturate queue) |
 | 8 | Worker-kill method: scale the worker up only after the 8th upload row; to test idempotency, interrupt a job mid-processing (an uncatchable kill, not a pod delete, since even a force delete sent SIGTERM). Ask the researcher why the force delete still sent SIGTERM. | orchestrator; owner approves the run | Next worker experiment (experiment 3, M4) |
-| 9 | Confirm the plan section 5.3 clean-up (api and worker 1/1, `kubectl diff -k deploy/manifests` empty, `kubectl delete -k deploy/manifests/experiments`) and record its output; it is not in the evidence this write-up was made from. | orchestrator; owner approves the delete | M3 close |
+| 9 | ~~Confirm the plan section 5.3 clean-up and record its output.~~ **Closed 2026-11-29 (verified):** after the owner's "Yes, clean up", api and worker 1/1, `kubectl diff -k deploy/manifests` empty (exit 0), load templates and NetworkPolicy `load` deleted, `/healthz` 200; output in section 1. | orchestrator; owner approves the delete | Closed |
