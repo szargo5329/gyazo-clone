@@ -188,9 +188,10 @@ times, and the worker's log lines (`shutdown requested`, `processed id=`).
 
 Before asking for approval:
 1. This plan reviewed (reviewer subagent) and merged; auditor sign-off.
-2. A `gyazo-smoke` image that contains `load.py` (built by `build.yml` on `main` after this
-   branch merges). Its digest pinned in `deploy/manifests/experiments/kustomization.yaml`
-   (now an all-zero placeholder that can't pull) and in `deploy/manifests/smoke`.
+2. A `gyazo-smoke` image that contains `load.py`: done, built by `build.yml` run 46212944836
+   (main b5698f3) and pinned by digest (`sha256:7612eb03…`) in both
+   `deploy/manifests/experiments/kustomization.yaml` and `deploy/manifests/smoke`. Not yet
+   pulled or run on AKS (untested).
 3. The production Let's Encrypt certificate in place: `load.py` verifies TLS.
 
 Read-only checks right before the run (no changes; output goes in `results.md`):
