@@ -11,9 +11,10 @@ metadata:
   name: public
   namespace: edge
   annotations:
-    # Start on staging (untrusted cert, generous rate limits). Switch to letsencrypt-prod
-    # exactly once, after staging issues cleanly: see README "Staging to production".
-    cert-manager.io/cluster-issuer: letsencrypt-staging
+    # Production issuer. Staging issued cleanly first (2026-11-28, README "Staging to
+    # production (once)"). Every production issuance counts against the azure.com limit
+    # shared with all Azure customers: don't switch back and forth or delete Secret gyazo-tls.
+    cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
   gatewayClassName: eg
   listeners:
