@@ -633,7 +633,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - **Prometheus as primary evidence:** 30 s scrapes and ≥ 2 min rate windows can't size a 15 s outage, and the api metrics don't count Envoy's 503s.
   - **A separate `gyazo-load` image:** cleaner naming, but another Dockerfile, lock file, matrix entry and required check for an identical dependency set.
 - **Trade-offs and risks:**
-  - The in-cluster path skips the Azure LB (Cilium short-circuits the public IP to the Envoy pod, D-030); the outage measured is Envoy + api.
+  - The in-cluster path probably skips the Azure LB (Cilium short-circuits the public IP to the Envoy pod; design-verified, while D-030 lists short-circuit vs hairpin as untested); if so, the outage measured is Envoy + api.
   - The load pod shares the node: 25m CPU request; with a replacement api pod surging while the old one terminates, in the scheduler's view (D-033 correction: about 1790m requested of 1900m, about 110m free) the worst case is about 1790m + 25m + 50m = 1865m, about 35m margin. It fits, but thin: the pre-flight reads `kubectl describe node` "Allocated resources" and requires at least 75m free, and a Pending pod aborts the run (untested).
   - The smoke image now carries a second script with the owner key in reach; its egress policy is the narrower one above, and the image is still digest-pinned and Trivy-scanned. Changes under `app/` need the orchestrator's `/security-review`.
   - Clocks: node, API server and laptop clocks are compared at about 1 s accuracy.
