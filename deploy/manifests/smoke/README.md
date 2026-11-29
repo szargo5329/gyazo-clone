@@ -24,7 +24,7 @@ Job `smoke-20261128194033`, after a server dry run and apply of this kustomizati
   `load_key()` read it, with no workload-identity webhook label (the fallback below was not
   needed).
 - **Verified:** the pod reached the gateway's Envoy proxy through `networkpolicy.yaml`
-  (TLS handshake completed).
+  (reached Envoy and received its staging certificate; verification failed as expected).
 - **Expected failure:** `httpx.ConnectError` with `CERTIFICATE_VERIFY_FAILED`: the
   certificate was still from Let's Encrypt staging, whose CA isn't trusted.
 - **Untested:** the full 15-check run (waits for the production certificate) and which
