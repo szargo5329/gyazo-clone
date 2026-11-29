@@ -12,7 +12,7 @@ timeout), with no data loss. The replacement pod was Ready about **13 s** after 
 delete. The outage was much shorter than modelled (12–20 s) because clients recovered
 about 8–9 s **before** the new pod was Ready: Envoy Gateway kept routing to the not-Ready
 pod. The api's own metrics showed no errors at all (run 1a-1 queried), so an availability SLO has to be
-measured at the edge. Deleting the worker mid-batch lost nothing: a stranded message came
+measured at the edge. Deleting the worker mid-batch lost nothing: a stranded message (attribution inferred) came
 back after the 60 s visibility timeout and was processed once (8/8 images, 0 duplicates).
 
 ## 1. Run log
@@ -241,7 +241,8 @@ nothing to lose; a real client would have to retry it.
 - jobs handled by the old pod: 8 (1b-a), 3 (1b-b), 3 (1b-hard; in 1b-b and 1b-hard the
   last of them was the job in progress at `shutdown requested`);
 - stranded (received by the old pod, never started, processed after the visibility
-  timeout): 0, 0, **1** (processed by the new pod at T+61.4 s);
+  timeout): 0, 0, **1** (processed by the new pod at T+61.4 s; count and time verified,
+  the received-by-the-old-pod / never-started attribution design-verified);
 - every run: 8 `processed id=` lines in total, 8 unique IDs, **0 duplicates**;
 - `ready_after_s` per upload (from the `verify_status` rows): 300.6–306.4 s in all three
   runs. This is **not a recovery measure**: `load.py` checks status only in the verify
@@ -294,7 +295,7 @@ All verified (sources in brackets; cross-clock values at about 1 s accuracy).
 | H1a.5 | Worker unaffected | **Confirmed.** Worker restarts 0 after each run (verified); `worker_jobs_total` non-ok results 0 over run 1a-1 (verified). Not queried for 1a-2 and 1a-3, where the passing data check shows every upload was processed. | run output, PromQL (section 4) |
 | H1a.6 | api RED dashboard shows no 5xx | **Confirmed** (run 1a-1 queried). No 5xx series at all while the client saw five 503s: the api's metrics cannot see this outage. Only `up` showed the change (a new pod series). The dashboard panels themselves were not looked at (untested). | PromQL over 1a-1 (verified) |
 | H1b.1 | All 8 ready ≤ 120 s after the delete | **Confirmed** in all three runs: last image processed at T+0.9 s, T+5.3 s and T+61.4 s; data check PASS 8/8 each. | worker logs (verified, counts and times only), CSV data check (verified) |
-| H1b.2 | Visibility-timeout path exercised | **1b-a inconclusive**: the old pod processed all 8 between T−2.5 s and T+0.9 s. **1b-b inconclusive** for the retry path: the old pod got SIGTERM at T+1.4 s, finished its current job and stopped; the new pod processed the other 5 at T+3.8–5.3 s, so nothing waited for the timeout (graceful shutdown **verified**). **1b-hard confirmed**: one message abandoned by the old pod reappeared and was processed by the new pod at **T+61.4 s**, matching the 60 s visibility timeout. | worker logs (verified) |
+| H1b.2 | Visibility-timeout path exercised | **1b-a inconclusive**: the old pod processed all 8 between T−2.5 s and T+0.9 s. **1b-b inconclusive** for the retry path: the old pod got SIGTERM at T+1.4 s, finished its current job and stopped; the new pod processed the other 5 at T+3.8–5.3 s, so nothing waited for the timeout (graceful shutdown **verified**). **1b-hard confirmed**: one message abandoned by the old pod reappeared and was processed by the new pod at **T+61.4 s**, matching the 60 s visibility timeout. | worker logs: count and T+61.4 s time verified; abandonment by the old pod design-verified (no receive line logged) |
 | H1b.3 | ok = 8, no error/poison/duplicates | **Confirmed** in all three runs from the primary evidence: 8 `processed id=` lines, 8 unique, 0 duplicates, no error or poison lines. The Prometheus cross-check was not captured (untested). | worker logs (verified) |
 | H1b.4 | api unaffected | **Confirmed.** 600/600 views and 7/7 uploads in each run, no failure window. | CSVs (verified) |
 
