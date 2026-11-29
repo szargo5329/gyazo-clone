@@ -73,10 +73,11 @@ spec:
           # to about 160 MiB as RGBA, and the RGB/RGBA conversion briefly holds a second
           # copy, so peak is roughly 320 MiB plus the interpreter. The limit leaves room
           # for that; the request covers normal screenshots. Thumbnailing is CPU-bound,
-          # so the CPU limit is a full core, but the request stays small (shared node).
+          # so the CPU limit is a full core, but the request stays small (shared node):
+          # 50m so the whole cluster fits on one node (D-033).
           resources:
             requests:
-              cpu: 100m
+              cpu: 50m
               memory: 256Mi
             limits:
               cpu: "1"

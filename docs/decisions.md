@@ -551,3 +551,40 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     - **Title:** left as "gyazo RED" in the file. The service forces it to the resource name anyway, and with the body ignored there is nothing to fight; an env-specific title in a shared file would be worse.
     - **Alternatives:** `ignore_changes` alone (clean plan immediately, but edits to the file would never deploy); a `terraform_data` with `triggers_replace` plus `replace_triggered_by` (same effect, one extra resource); `azapi_resource_action` doing the PUT (re-runs on body change as an update rather than a replace, but no read-back and a state move); matching `id`/`title`/`uid` in the file (fails on `version`).
     - **Trade-off:** a dashboard edit is a short delete-then-create of the definition instead of an update. Edits made in the portal are no longer shown as drift; they stay until the next change to the file replaces the definition. The replace path (DELETE then PUT of the fixed-name `default` definition) is **untested** until the first edit of the JSON file.
+
+## D-033 Trim our CPU requests so the cluster fits on one D2s_v6 node again (M3) — Accepted (owner decision 2026-11-28; untested until applied)
+- **Context:** the managed Prometheus add-on (D-031, D-032) adds about 430m of CPU requests (`ama-metrics` 2×170m, `ama-metrics-node` 70m, ksm, targets). Afterwards the single `Standard_D2s_v6` system node (about 1900m allocatable) had 1867m requested (98%) before the Envoy proxy pod existed. The proxy (100m plus a 10m shutdown-manager sidecar) went Pending (`Insufficient cpu`) and the cluster autoscaler added a second node (max_count 2). Most of the requests are managed AKS components we can't change (`ama-metrics`, CoreDNS, the workload identity webhook, metrics-server, CSI drivers and others). Running a second node costs about $0.114/h more (D2s_v6 retail, centralus) whenever the cluster is up. A `Standard_D4s_v6` node costs about double. (AWS equivalent: trimming pod requests so an EKS managed node group stays at one instance instead of scaling out.)
+- **Decision:** lower the CPU *requests* of the pods we own. Limits and memory don't change.
+  - api 100m → 50m, worker 100m → 50m (`deploy/manifests`).
+  - Envoy proxy container 100m → 50m (EnvoyProxy `public-proxy`, `deploy/edge/gatewayclass.yaml`).
+  - Envoy Gateway controller 50m → 25m (`deploy/edge/values/envoy-gateway.yaml`).
+  - smoke Job 50m → 25m.
+  - Not changed: cert-manager (3×10m), the ACME HTTP-01 solver (cert-manager default 10m, transient) and the proxy's shutdown-manager sidecar. The sidecar's 10m/32Mi is hardcoded in EG v1.10.0 (`DefaultShutdownManagerContainerResourceRequirements` in `internal/infrastructure/kubernetes/proxy/resource.go`). Overriding it would need an `envoyDeployment.patch`, which isn't worth 10m.
+  - The autoscaler keeps max_count 2 as a safety valve.
+- **Measured headroom** (measured by the orchestrator with kubectl on 2026-11-28: sum of running pods' container CPU requests; DaemonSet copies on the second node subtracted). State at the time: both nodes running, Envoy proxy running (at the old 100m + 10m), no smoke Job. All running pods together requested 2196m; the DaemonSet pods on node `vmss000003` requested 329m, so the single-node equivalent today is 1867m. The system/managed share is 1867m − (api 100 + worker 100 + EG controller 50 + cert-manager 30 + proxy 110) = 1477m. One node has about 1900m allocatable.
+
+  | | Before | After |
+  |---|---|---|
+  | System/managed pods | 1477m | 1477m |
+  | api + worker | 200m | 100m |
+  | EG controller | 50m | 25m |
+  | cert-manager (3 pods) | 30m | 30m |
+  | Envoy proxy + shutdown-manager | 110m | 60m |
+  | **Steady state** | **1867m (33m headroom)** | **1692m (208m headroom)** |
+  | + smoke Job (transient) | +50m | +25m |
+  | + ACME solver (transient, renewals only) | +10m | +10m |
+  | **Worst case** | **1927m (over by 27m)** | **1727m (173m headroom)** |
+
+  The earlier 1867m reading on node 1 (taken before the proxy existed) doesn't reconcile exactly with this one; pod placement and transient pods changed in between. Re-check with `kubectl describe node` after the apply.
+- **Rollout:** applying restarts the single-replica api, worker and Envoy proxy (a brief public blip, seconds) and the EG controller (reconciliation only; traffic keeps flowing through the running proxy). The rolling update's surge pods need CPU headroom, so apply while the second node still exists.
+- **Scale-down:** `modules/aks` sets no `auto_scaler_profile`, so the cluster autoscaler runs with AKS defaults. Per AKS defaults (not re-verified): `skip-nodes-with-local-storage=true`, `skip-nodes-with-system-pods=true`, `scale-down-delay-after-add` 10m, utilization threshold 0.5. So the autoscaler may *not* remove node 2 if it hosts a pod with an `emptyDir` volume (api, worker and the Envoy proxy all use `emptyDir`) or a kube-system pod without a PodDisruptionBudget. After the apply, check `kubectl -n kube-system get cm cluster-autoscaler-status -o yaml` and the node events. If node 2 stays, the options (each needs owner approval, none implemented here) are: cordon and drain node 2 (a cluster change) and let the autoscaler remove it; or a later infra change (`cluster-autoscaler.kubernetes.io/safe-to-evict: "true"` annotations on our pods, or `auto_scaler_profile` with `skip_nodes_with_local_storage = false`).
+- **Alternatives:**
+  - Keep 2 nodes while the cluster runs: no change and more headroom, but +$0.114/h.
+  - One `Standard_D4s_v6` node: room for M-AI and replicas, at about twice the node cost.
+  - Trim only api and worker: steady 1767m (133m headroom), worst case 1827m. It would fit by the measured figures, but the margin depends on a single reading that doesn't fully reconcile with the earlier one, so the proxy, controller and smoke Job are trimmed too.
+- **Trade-offs:**
+  - A CPU request is a scheduling reservation and the weight for CPU shares under contention. With smaller requests our pods get a smaller share when the node is busy (for example, the worker thumbnailing while `ama-metrics` scrapes).
+  - Limits are unchanged, so idle CPU can still be used in bursts. The Envoy proxy and the EG controller have no CPU limit.
+  - 173m of worst-case headroom (by the measured figures) is enough for today but not for growth. A new managed add-on, a second replica of api or proxy, or an AKS version that raises system requests can put us back on two nodes. That is safe (the autoscaler adds a node), but it costs money.
+  - The M-AI processor will need real CPU and memory: revisit the node size before it lands.
+- **Status:** untested. Closes when the changes are applied, the system pool is back to 1 node (by autoscaler scale-down, or an owner-approved drain, see Scale-down), and every pod is scheduled (no Pending) with the smoke Job passing. The 1477m system figure comes from one kubectl measurement; re-check it with `kubectl describe node` after the apply.

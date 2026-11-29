@@ -73,7 +73,7 @@ spec:
                   value: "1" # read-only root filesystem
               resources:
                 requests:
-                  cpu: 50m
+                  cpu: 25m # one short HTTP run; small so it schedules on a full node (D-033)
                   memory: 64Mi
                 limits:
                   cpu: 500m

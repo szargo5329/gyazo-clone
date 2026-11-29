@@ -26,9 +26,13 @@ spec:
           # for a few dozen concurrent uploads on top of the idle footprint. With a memory
           # limit set, EG also configures Envoy's overload manager at 80% of it, so Envoy
           # sheds load before the kernel OOM-kills it (proxy/resource.go, v1.10.0).
+          # CPU request 50m (EG default 100m) so the cluster fits on one node (D-033);
+          # no CPU limit, so Envoy can still use idle CPU under load. The shutdown-manager
+          # sidecar's 10m/32Mi request is hardcoded in v1.10.0 (resource.go,
+          # DefaultShutdownManagerContainerResourceRequirements) and not set here.
           resources:
             requests:
-              cpu: 100m
+              cpu: 50m
               memory: 256Mi
             limits:
               memory: 512Mi
