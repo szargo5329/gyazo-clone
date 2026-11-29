@@ -175,6 +175,13 @@ certificate against `azure.com` as a whole: 50 new certificates per week, shared
 Azure customer using such a name (D-011, D-028). Request production once, then keep the
 Secret.
 
+**Status (2026-11-28):** step 1 done: staging issued on AKS (issuer
+"(STAGING) Ersatz Emmer YR2") and the redirect, rate-limit, body-limit and client-IP checks
+passed from outside the cluster. Step 2's annotation change is made in `gateway.yaml`; the
+owner-approved `kubectl apply -k deploy/edge` after merge starts the one production
+issuance (steps 3–5). Don't repeat this procedure: every production request, including a
+failed or repeated one, uses the `azure.com` budget shared with every Azure customer.
+
 1. Confirm staging works end to end: `kubectl -n edge get certificate gyazo-tls` shows
    `READY=True`, and the redirect, rate limit and body limit checks above pass.
 2. In `gateway.yaml`, change the annotation to `cert-manager.io/cluster-issuer: letsencrypt-prod`
