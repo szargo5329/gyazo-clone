@@ -1,0 +1,55 @@
+# Failure experiments
+
+A failure experiment breaks one thing on purpose, in the dev environment, to check a
+written prediction against what really happens. Each one starts with a falsifiable
+hypothesis (with numbers), runs a fixed method with owner approval, and ends with a
+results write-up: confirmed or refuted, what we learned, and what to change. Success
+criterion 4 in `docs/spec.md` requires five of them. (AWS equivalent: a game day, or an AWS
+Fault Injection Service experiment template; on Azure the managed tool is Chaos Studio.
+Here the fault is a single `kubectl` command, so no tool is needed yet; see D-035.)
+
+## Rules
+- Dev only. The owner approves each fault injection in the session where it runs.
+- No IAM changes and no data deletion as part of an experiment unless that experiment's plan
+  says so and the owner approves that step (experiment 2 removes a role assignment).
+- Write `plan.md` and get it reviewed **before** the run. Do not edit the hypothesis after
+  the run; record surprises in `results.md`.
+- Evidence labels as everywhere else: **verified** (command output, CSV, run ID),
+  **design-verified** or **untested**.
+- Raw data goes in the experiment's `data/` folder. It must hold no keys and no image IDs
+  (`/i/<id>` is a public capability URL).
+
+## Template
+Each experiment has its own folder `NN-short-name/` with:
+
+`plan.md`
+1. Hypothesis (falsifiable, numeric, derived from the config and code)
+2. Steady state and how it is measured (client-side and dashboard, exact queries)
+3. Blind spots of the measurement
+4. Preconditions and pre-flight checks
+5. Method (exact commands, in order)
+6. Abort criteria and rollback
+7. Blast radius, safety and cost
+8. What to record
+
+`results.md`
+1. Run log (who approved, when, which commits and image digests)
+2. Timeline
+3. Client-side numbers
+4. Dashboard and PromQL evidence
+5. Recovery time
+6. Verdict per hypothesis item (confirmed / refuted / inconclusive)
+7. Lessons
+8. Follow-ups (each with an owner and a trigger)
+
+## Index
+
+| # | Experiment | Milestone | Status |
+|---|---|---|---|
+| 1 | [Kill pod](01-kill-pod/plan.md): delete the api pod under load (1a); delete the worker pod mid-batch (1b) | M3 | Plan written (D-035), not run |
+| 2 | Break storage access: remove the api's storage role assignment | M4 | Not planned |
+| 3 | Saturate the queue: backlog beyond KEDA's max replicas | M4 | Not planned |
+| 4 | Bad deploy + rollback | M6 | Not planned |
+| 5 | Model endpoint down: uploads and views still succeed | M-AI | Not planned |
+
+Numbers are the IDs from when each was planned, so 5 runs before 4.
