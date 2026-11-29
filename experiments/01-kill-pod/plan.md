@@ -24,19 +24,27 @@ What happens, step by step (design-verified from the config, not observed):
    not ready at once, and the kubelet sends SIGTERM. uvicorn stops accepting, finishes
    in-flight requests and exits (grace period: the default 30 s; it should take < 1 s).
 2. The ReplicaSet creates the replacement at once. It schedules on the same node (50m CPU
-   request; about 208m unrequested, D-033) and the image is cached (`IfNotPresent`, pinned
-   by digest), so there is no pull.
+   request) and the image is cached (`IfNotPresent`, pinned by digest), so there is no pull.
+   Capacity, in the scheduler's view (`kubectl describe node` "Allocated resources", D-033
+   correction): about 1790m of 1900m requested, so about 110m free. Worst case during a kill
+   is about 1790m + 25m (load Job) + 50m (the replacement pod, while the terminating pod's
+   request is still counted) = about 1865m, leaving about 35m. It fits, but the margin is
+   thin: pre-flight requires at least 75m free (section 4), and a Pending pod aborts the run
+   (section 6).
 3. The Secrets Store CSI driver mounts `owner-api-key` from Key Vault (about 1–5 s), then
    uvicorn imports FastAPI and the Azure SDK under a 500m CPU limit (about 2–5 s).
 4. Readiness probe `/readyz`: no `initialDelaySeconds`, `periodSeconds: 10`,
-   `timeoutSeconds: 5`, `failureThreshold: 3`. The first probe runs right after the
-   container starts, before uvicorn listens, so it fails. The second, 10 s later, pings
-   storage, including the first Entra token fetch. If that takes over 5 s, the third
-   probe 10 s after that is the first success.
+   `timeoutSeconds: 5`, `failureThreshold: 3`. The first probe runs somewhere between 0 and
+   `periodSeconds` (10 s) after the container starts: the kubelet jitters the start of each
+   probe worker (per kubelet behaviour, not re-verified). If it runs before uvicorn listens,
+   it fails, and the next one comes 10 s later. A probe that reaches the app pings storage,
+   including the first Entra token fetch; if that takes over 5 s, the probe after it
+   (another 10 s) is the first success.
 5. Envoy Gateway sees the ready endpoint and pushes it to the proxy (about 1 s).
 
-Expected: Ready about 12–20 s after the delete (worst plausible case about 30 s, when the
-second probe times out). Liveness has the same timing with `failureThreshold: 3`, so it
+Expected: Ready about 12–20 s after the delete (worst plausible case about 30 s: an early
+first probe that fails, then a second that times out on the token fetch, then a third that
+succeeds). Liveness has the same timing with `failureThreshold: 3`, so it
 can't restart the new pod unless startup takes over about 30 s.
 
 | ID | Prediction | Refuted if |
@@ -84,7 +92,7 @@ accepting the result as is.
 |---|---|---|
 | H1b.1 | **All 8 images reach `status=ready` within 120 s of the delete** (60 s visibility + about 10 s new pod + up to about 8 × 2 s processing, with margin). | Any image not ready 120 s after the delete, or `failed` |
 | H1b.2 | **The visibility-timeout path is exercised:** at least one image becomes ready ≥ 60 s after the first receive (its job was stranded). If every image was processed before the kill, the run is **inconclusive**, not confirmed, and is repeated. | (inconclusive, see left) |
-| H1b.3 | **No poison, no errors, no duplicates:** over the run, `increase(worker_jobs_total[...])` is `ok` = 8, `error` = `poison` = `invalid` = `malformed` = 0. The current job finishes on SIGTERM, so no job is processed twice. | Any non-ok result, or `ok` > 8 (a duplicate: harmless because idempotent, but it refutes "the current job finishes") |
+| H1b.3 | **No poison, no errors, no duplicates.** Primary evidence: the worker logs. `processed id=` lines in the old pod's log + the new pod's log = **8**, each image ID once. The current job finishes on SIGTERM, so no job is processed twice. Secondary: `increase(worker_jobs_total[...])` shows `ok` ≤ 8 and `error` = `poison` = `invalid` = `malformed` = 0. `ok` may read below 8 for a harmless reason: the old pod's last counts are lost if it processed jobs after its last scrape (30 s interval) and terminated before the next. | Log count ≠ 8, or an image ID processed twice (a duplicate: harmless because idempotent, but it refutes "the current job finishes"); any non-ok result in the logs or in Prometheus; Prometheus `ok` > 8 |
 | H1b.4 | **The api is unaffected:** no failure window in the `load.py` output; the GET success rate is 100 %. | Any failed GET or upload |
 
 ## 2. Steady state and how it is measured
@@ -190,7 +198,10 @@ Read-only checks right before the run (no changes; output goes in `results.md`):
 ```bash
 kubectl -n gyazo get deploy,pods -o wide                # api 1/1, worker 1/1, all Running
 kubectl get pods -A --field-selector=status.phase=Pending   # none (D-033 capacity)
-kubectl describe node | grep -A8 "Allocated resources"  # CPU requests: 50m + 25m free at least
+kubectl describe node | grep -A8 "Allocated resources"  # scheduler view (incl. init containers
+                                                        # and overhead), not container sums:
+                                                        # allocatable CPU minus requests >= 75m
+                                                        # (25m load Job + 50m surge pod), else stop
 kubectl -n edge get certificate gyazo-tls                # READY=True, production issuer
 kubectl -n gyazo get cronjob smoke load-steady load-burst    # exist, SUSPEND=True
 kubectl -n gyazo get pods -l app.kubernetes.io/name=gyazo-api \
@@ -275,8 +286,10 @@ kubectl -n gyazo logs -f --timestamps "$NEW" > "$SCRATCH/worker-new.log" &
 kubectl -n gyazo wait --for=condition=Complete "job/$JOB" --timeout=900s
 ```
 Count in the logs: jobs processed by the old pod before `shutdown requested`, jobs
-processed by the new pod, and the time of each `processed id=` relative to T_kill. Then
-`sum by (result) (increase(worker_jobs_total[15m]))` for H1b.3.
+processed by the new pod (old + new must be 8, no ID twice; this is the primary evidence
+for H1b.3), and the time of each `processed id=` relative to T_kill. Then cross-check with
+`sum by (result) (increase(worker_jobs_total[15m]))`: `ok` ≤ 8 (it can read low if the old
+pod's final counts were never scraped), all other results 0.
 
 If the old pod processed all 8 before the delete took effect (H1b.2 inconclusive), repeat
 once; the scale-to-0 step makes a repeat cheap.

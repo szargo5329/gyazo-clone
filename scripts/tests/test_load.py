@@ -33,8 +33,9 @@ def fake_api(*, view_status=lambda n: 302, image_state="ready", upload_status=20
         if request.method == "POST" and path == "/upload":
             calls["upload"] += 1
             calls["keys"].add(request.headers.get("x-api-key"))
-            if upload_status != 201:
-                return httpx.Response(upload_status)
+            status = upload_status(calls["upload"]) if callable(upload_status) else upload_status
+            if status != 201:
+                return httpx.Response(status)
             return httpx.Response(201, json={"id": next(ids), "url": "https://h/i/x"})
         if path.startswith("/i/"):
             calls["view"] += 1
@@ -178,6 +179,21 @@ def test_seed_failure_aborts():
     assert code == 2 and "# aborted: seed upload failed" in text
 
 
+@pytest.mark.parametrize("status", [429, 503])
+def test_rejected_upload_is_failed_not_verified(status):
+    # Upload 1 is the seed (201); the two burst uploads are answered 429 / 503.
+    handler, calls = fake_api(upload_status=lambda n: 201 if n == 1 else status)
+    code, text = run(quick_cfg(burst=2, get_rps=0), handler)
+    rows = data_rows(text)
+    uploads = [r for r in rows if r["kind"] == "upload"]
+    assert calls["upload"] == 3
+    assert [(r["status"], r["ok"]) for r in uploads] == [(str(status), "0")] * 2
+    # Only the seed is in the verified set: one status check, one verify view.
+    assert [r["seq"] for r in rows if r["kind"] == "verify_status"] == ["1"]
+    assert sum(r["kind"] == "verify_view" for r in rows) == 1
+    assert code == 0 and "# data check: PASS" in text
+
+
 def test_connection_error_recorded_by_class_name_only():
     def handler(request):
         raise httpx.ConnectError("boom with secret detail", request=request)
@@ -201,3 +217,17 @@ def test_main_rejects_unsafe_rate_before_reading_key(monkeypatch, capsys):
     assert load.main(["https://h", "--upload-interval", "1"]) == 2
     captured = capsys.readouterr()
     assert "uploads/min" in captured.err and KEY not in captured.err + captured.out
+
+
+def test_load_key_file_wins_and_is_stripped(monkeypatch, tmp_path):
+    key_file = tmp_path / "owner-api-key"
+    key_file.write_text(f"  {KEY}\n", encoding="utf-8")
+    monkeypatch.setenv("OWNER_API_KEY_FILE", str(key_file))
+    monkeypatch.setenv("OWNER_API_KEY", "env-key-should-lose")
+    assert load.load_key() == KEY
+
+
+def test_load_key_falls_back_to_env(monkeypatch):
+    monkeypatch.delenv("OWNER_API_KEY_FILE", raising=False)
+    monkeypatch.setenv("OWNER_API_KEY", KEY)
+    assert load.load_key() == KEY

@@ -10,7 +10,9 @@
 #     pod before policy is checked; same reasoning and labels as ../smoke/networkpolicy.yaml).
 #   - TCP 443 to pip-gyazo-dev only, in case the traffic ever does leave the node
 #     (hairpin through the Azure LB). Under Cilium a CIDR rule matches only addresses
-#     outside the cluster (D-027).
+#     outside the cluster (D-027). Expected unused under Cilium: the LB IP is translated to
+#     the Envoy pod on 10443 before policy is checked (design-verified only). The hardcoded
+#     IP goes stale if pip-gyazo-dev is recreated; update it then.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
