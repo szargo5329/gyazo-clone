@@ -16,12 +16,12 @@ resources:
   - cronjob.yaml
   - networkpolicy.yaml
 
-# PLACEHOLDER: the current gyazo-smoke digest (../smoke/kustomization.yaml) predates load.py.
-# After this branch merges and build.yml pushes a new gyazo-smoke image, pin its digest here
-# (and in ../smoke, so both run the same image), from this directory:
+# Digest from build.yml push run 46212944836 (main commit b5698f3, the first gyazo-smoke image
+# with load.py), the image index the tag points to (same convention as ../kustomization.yaml).
+# Keep it equal to ../smoke/kustomization.yaml so both run the same image. To update, from
+# this directory:
 #   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
-# Until then the all-zero digest fails to pull (ImagePullBackOff), so nothing can run by mistake.
 images:
   - name: gyazo-smoke
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-smoke
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    digest: sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70

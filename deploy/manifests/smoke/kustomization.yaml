@@ -16,11 +16,11 @@ resources:
   - networkpolicy.yaml
   - secretproviderclass.yaml
 
-# Digest from build.yml push run 46189147068 (main commit e499ddd), the image index the tag
-# points to (same convention as ../kustomization.yaml). Pinned by hand for now; to update,
-# from this directory:
+# Digest from build.yml push run 46212944836 (main commit b5698f3, includes load.py), the
+# image index the tag points to (same convention as ../kustomization.yaml). Keep it equal to
+# ../experiments/kustomization.yaml. Pinned by hand for now; to update, from this directory:
 #   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
 images:
   - name: gyazo-smoke
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-smoke
-    digest: sha256:f2d093c887310fc0cb2ee1a380c63f38cf594b8b002c90825773aaef2bc76f97
+    digest: sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70

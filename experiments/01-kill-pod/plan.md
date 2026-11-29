@@ -188,10 +188,19 @@ times, and the worker's log lines (`shutdown requested`, `processed id=`).
 
 Before asking for approval:
 1. This plan reviewed (reviewer subagent) and merged; auditor sign-off.
-2. A `gyazo-smoke` image that contains `load.py` (built by `build.yml` on `main` after this
-   branch merges). Its digest pinned in `deploy/manifests/experiments/kustomization.yaml`
-   (now an all-zero placeholder that can't pull) and in `deploy/manifests/smoke`.
+2. A `gyazo-smoke` image that contains `load.py`: done, built by `build.yml` run 46212944836
+   (main b5698f3) and pinned by digest (`sha256:7612eb03…`) in both
+   `deploy/manifests/experiments/kustomization.yaml` and `deploy/manifests/smoke`. Not yet
+   pulled or run on AKS (untested).
 3. The production Let's Encrypt certificate in place: `load.py` verifies TLS.
+4. **Smoke re-run on the new image (approval):** `kubectl apply --dry-run=server -k
+   deploy/manifests/smoke`, then `kubectl apply -k deploy/manifests/smoke` (updates the smoke
+   CronJob to `sha256:7612eb03…`), then one smoke Job (`kubectl -n gyazo create job
+   smoke-<ts> --from=cronjob/smoke`). Pass: the image pulls and the smoke Job passes 15/15.
+   (That `load.py` is in the image is proven when the first load Job starts.) Wait until the
+   smoke Job has finished before any load Job: its 25m request counts against the margin.
+5. `$SCRATCH` = the orchestrator session's scratchpad directory (outside the repo). Worker
+   logs (they contain image IDs) go only there.
 
 Read-only checks right before the run (no changes; output goes in `results.md`):
 
@@ -211,8 +220,13 @@ kubectl -n gyazo get pods -l app.kubernetes.io/name=gyazo-api \
 #    that query and rely on the Kubernetes timestamps).
 ```
 
-Also: the cluster is Running and won't hit the nightly stop (D-025) within the next hour, and
-no other Job (smoke, another load run) is running.
+Also: the cluster is Running, and no other Job (smoke, another load run) is running. Run the
+capacity line before **each** run and record its output each time, not once.
+
+**Time budget:** the nightly `aks-power` stop runs at 06:17 UTC (cron `17 6 * * *`,
+D-025). Rule: do not start a run (or 1b) with less than 60 minutes left before 06:17 UTC.
+A stop mid-run would look like an outage in the CSV; if a run is cut off, discard it and
+re-run on another day. Skipping or moving the nightly stop needs owner approval.
 
 ## 5. Method
 
@@ -348,7 +362,9 @@ In `results.md` (template there):
 - Pre-flight output (section 4).
 - Timeline per run: T_kill, `Killing` event, new pod created, scheduled, containers ready,
   Ready, rollout complete, first and last failed request, first success after.
-- The `load.py` summary lines per run, and the CSV in `data/`.
+- The `load.py` summary lines per run, and the CSV in `data/`. The CSV carries
+  sequence numbers only by design, but before committing any CSV, grep it for `X-API-Key`,
+  `sig=` and 22-character image-ID-like tokens, and run gitleaks on the staged diff.
 - PromQL outputs (values or screenshots) for the queries in section 2.
 - Recovery time per run and the min/median/max over the 1a runs.
 - Verdict for each hypothesis ID.
