@@ -1,6 +1,7 @@
 # Experiment 1: kill pod (M3)
 
-Status: **plan, not run.** Method decision: D-035. Results: [results.md](results.md).
+Status: **run 2026-11-29; results in [results.md](results.md).** Method decision: D-035. The
+hypotheses below are unchanged since the run; surprises are recorded in the results.
 
 Two variants, run separately, each approved by the owner:
 - **1a: delete the api pod** while steady load runs through the public gateway.

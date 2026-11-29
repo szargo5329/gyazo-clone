@@ -46,7 +46,7 @@ Each experiment has its own folder `NN-short-name/` with:
 
 | # | Experiment | Milestone | Status |
 |---|---|---|---|
-| 1 | [Kill pod](01-kill-pod/plan.md): delete the api pod under load (1a); delete the worker pod mid-batch (1b) | M3 | Plan written (D-035), not run |
+| 1 | [Kill pod](01-kill-pod/plan.md): delete the api pod under load (1a); delete the worker pod mid-batch (1b) | M3 | **Done** 2026-11-29: [results](01-kill-pod/results.md) (api outage 2.5 s, Ready in about 13 s, no data loss; visibility-timeout retry verified) |
 | 2 | Break storage access: remove the api's storage role assignment | M4 | Not planned |
 | 3 | Saturate the queue: backlog beyond KEDA's max replicas | M4 | Not planned |
 | 4 | Bad deploy + rollback | M6 | Not planned |
