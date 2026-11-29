@@ -1,10 +1,9 @@
 # API: FastAPI + built React UI (D-002), behind a ClusterIP Service. The public Gateway
 # (Envoy Gateway, deploy/edge, D-028) routes to it; kubectl port-forward also works.
 #
-# Replicas: 1 for now. The system pool runs a single D2s_v6 node with about 750m CPU
-# unrequested after the AKS system pods (kubectl describe node, 2026-11-26), and the
-# gateway and monitoring still need room. Raise to 2 and add a PodDisruptionBudget
-# (minAvailable 1) when the node pool allows it.
+# Replicas: 1 for now. The system pool runs a single D2s_v6 node, and after managed
+# Prometheus only about 100m CPU stays unrequested once everything is scheduled (D-033).
+# Raise to 2 and add a PodDisruptionBudget (minAvailable 1) when the node pool allows it.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -98,10 +97,12 @@ spec:
           # Sizing for one 2-vCPU node shared with the system pods (about 750m CPU left
           # to request): a single uvicorn process idles near 100Mi; one 10 MiB upload is
           # held in memory once more while it is checked and sent to Blob. The CPU limit
-          # caps a busy pod at half a core so it can't starve the node.
+          # caps a busy pod at half a core so it can't starve the node. The CPU request
+          # is 50m so the whole cluster fits on one node (D-033); idle uvicorn uses far
+          # less, and the limit still lets a busy pod burst.
           resources:
             requests:
-              cpu: 100m
+              cpu: 50m
               memory: 192Mi
             limits:
               cpu: 500m

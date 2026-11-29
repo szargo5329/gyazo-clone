@@ -15,12 +15,13 @@ crds:
 deployment:
   envoyGateway:
     # Chart default is 100m / 256Mi, limit 1024Mi. CPU is the scarce resource on the
-    # single D2s_v6 node (about 750m unrequested after the AKS system pods, D-021), and the
-    # controller is idle between config changes, so request half the default CPU. Memory
-    # stays at the default request; the limit is halved (one Gateway, a handful of routes).
+    # single D2s_v6 node (managed Prometheus took most of the headroom, D-033), and the
+    # controller is idle between config changes, so request a quarter of the default CPU.
+    # Memory stays at the default request; the limit is halved (one Gateway, a handful of
+    # routes).
     resources:
       requests:
-        cpu: 50m
+        cpu: 25m
         memory: 256Mi
       limits:
         memory: 512Mi
