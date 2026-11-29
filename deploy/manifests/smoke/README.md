@@ -18,6 +18,19 @@ routine app apply never creates these objects.
 | `kustomization.yaml` | The files above, common labels, `images:` digest pin |
 | `secretproviderclass.yaml` | SecretProviderClass `smoke-owner-api-key`: Key Vault object `owner-api-key`, file mount only (no `secretObjects`, so no Kubernetes Secret), read as the smoke identity |
 
+## First run (2026-11-28)
+Job `smoke-20261128194033`, after a server dry run and apply of this kustomization:
+- **Verified:** the CSI driver mounted `owner-api-key` as `id-gyazo-smoke-dev` and
+  `load_key()` read it, with no workload-identity webhook label (the fallback below was not
+  needed).
+- **Verified:** the pod reached the gateway's Envoy proxy through `networkpolicy.yaml`
+  (reached Envoy and received its staging certificate; verification failed as expected).
+- **Expected failure:** `httpx.ConnectError` with `CERTIFICATE_VERIFY_FAILED`: the
+  certificate was still from Let's Encrypt staging, whose CA isn't trusted.
+- **Untested:** the full 15-check run (waits for the production certificate) and which
+  network path the traffic took (no request reached the api, so there was no log line to
+  read; see "Evidence that settles the path").
+
 ## SecretProviderClass
 The CronJob mounts SecretProviderClass `smoke-owner-api-key`: the same Key Vault object as
 `owner-api-key` in `../secretproviderclass.yaml`, but with `clientID` = the smoke identity.
@@ -40,7 +53,8 @@ identity's client ID, the same value as the `serviceaccount.yaml` annotation
    (from this directory). **Done:** build run 46189147068 (main e499ddd) pushed
    `sha256:f2d093c8...` (the image index the tag points to). Re-pin after image changes.
 4. `deploy/manifests` and `deploy/edge` applied, and the **production** Let's Encrypt
-   certificate in place: `smoke.py` verifies TLS, so a staging certificate fails every request.
+   certificate in place: `smoke.py` verifies TLS, so a staging certificate fails every request
+   (observed on the first run). `deploy/edge` applied 2026-11-28; production certificate pending.
 5. Your IP is in the API server's authorized ranges (D-021).
 
 ## Install (once, owner-approved: it creates cluster objects)
@@ -105,8 +119,8 @@ traffic from outside the cluster, so the external checks in `deploy/edge/README.
   - With more than one node: Cilium may apply `externalTrafficPolicy: Local` to in-cluster
     traffic to the LoadBalancer IP too, and pick only node-local backends. A smoke pod on a
     node without an Envoy proxy pod would then get no backend. Check where the pods run
-    (`kubectl get pod -o wide` in both namespaces). Today there is one node, so this can't
-    happen yet.
+    (`kubectl get pod -o wide` in both namespaces). Since 2026-11-28 the system pool runs
+    two nodes (the autoscaler added one for the Envoy proxy pod), so this can now happen.
 
 ## If the CSI mount fails (first-run fallback)
 The pod has no `azure.workload.identity/use` label, on the basis that the CSI driver uses the

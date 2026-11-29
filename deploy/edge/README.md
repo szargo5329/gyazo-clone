@@ -175,17 +175,31 @@ certificate against `azure.com` as a whole: 50 new certificates per week, shared
 Azure customer using such a name (D-011, D-028). Request production once, then keep the
 Secret.
 
+**Status (2026-11-28):** step 1 done: staging issued on AKS (issuer
+"(STAGING) Ersatz Emmer YR2") and the redirect, rate-limit, body-limit and client-IP checks
+passed from outside the cluster. Step 2's annotation change is made in `gateway.yaml`; the
+owner-approved `kubectl apply -k deploy/edge` after merge starts the one production
+issuance (steps 3–5). Don't repeat this procedure: every production request, including a
+failed or repeated one, uses the `azure.com` budget shared with every Azure customer.
+
 1. Confirm staging works end to end: `kubectl -n edge get certificate gyazo-tls` shows
    `READY=True`, and the redirect, rate limit and body limit checks above pass.
 2. In `gateway.yaml`, change the annotation to `cert-manager.io/cluster-issuer: letsencrypt-prod`
    (PR, review), then `kubectl apply -k deploy/edge`.
-3. cert-manager updates the Certificate's issuer and re-issues. Watch
-   `kubectl -n edge get certificate,order,challenge -w`. If it hasn't re-issued after a few
-   minutes, delete the staging Secret (`kubectl -n edge delete secret gyazo-tls`) to force it.
+3. cert-manager updates the Certificate's issuer and re-issues on its own (the issuer recorded
+   on the Secret no longer matches `spec.issuerRef`). Watch
+   `kubectl -n edge get certificate,certificaterequest,order,challenge -w`. Deleting the Secret
+   to force it should rarely be needed, and is allowed **only if all of these hold**: after
+   about 5 minutes `kubectl -n edge describe certificate gyazo-tls` shows no `Issuing`
+   condition, `kubectl -n edge get certificaterequest,order` shows nothing new, and the
+   Secret's certificate is still the **STAGING** one. **Never delete a Secret whose issuer is
+   already production**: that forces a second production issuance against the shared limit
+   (and takes the https listener down until it completes).
 4. Check: `curl -sv https://$H/healthz 2>&1 | grep issuer` shows a Let's Encrypt
    production issuer (no "STAGING"), and no `-k` is needed.
 5. From now on, don't delete namespace `edge` or Secret `gyazo-tls`: each new issuance
-   counts against the shared limit. If production issuance fails with a rate-limit error,
+   counts against the shared limit. (The "don't switch back and forth" rule in `gateway.yaml`
+   has one exception, below.) If production issuance fails with a rate-limit error,
    switch back to staging and use the D-011 fallback (own domain + Azure DNS zone).
 
 ## Rollback and uninstall
