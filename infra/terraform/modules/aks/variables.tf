@@ -35,7 +35,7 @@ variable "kubernetes_version" {
 }
 
 variable "node_vm_size" {
-  description = "VM size of the system node pool (D-013)."
+  description = "VM size of the system node pool (D-013, D-037)."
   type        = string
   default     = "Standard_D2s_v6"
 }

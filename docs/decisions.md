@@ -83,6 +83,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Decision:** `centralus` with `Standard_D2s_v6` (2 vCPU, 8 GB).
 - **Alternatives:** eastus/westus3 (also available, no advantage); a support ticket for DASv5 in eastus2 (days of delay); a single 4-vCPU node on the trial (no upgrade surge, no room to scale).
 - **Why:** Available today with no ticket. 10 vCPUs covers 2 nodes + upgrade surge + KEDA burst. Latency is irrelevant for a demo.
+- **Superseded in part by D-037** (node size now Standard_D4s_v6).
 
 ## D-014 No dedicated security agent — Accepted
 - **Context:** Security matters across every milestone (IAM, network exposure, secrets, supply chain).
@@ -650,3 +651,24 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Why:** a separate agent gives deeper, repo-specific explanations without bloating the build session, and the explainers become a study guide and interview material. Cost: one subagent run per request or milestone.
 - **Trade-offs:** each run starts cold (re-reads the repo) and doesn't see chat history unless the orchestrator passes it. The agent has the Write tool (Edit dropped after review; a full rewrite of its own file is enough), so the "only `docs/learning/`" limit is an instruction, not enforced. A path-guard hook was considered and not added: hooks are registered in the owner's `.claude/settings.json`, and the tutor's output always goes through a PR, where CLAUDE.md tells reviewers to reject changes outside `docs/learning/`. Revisit if the tutor ever writes outside a PR.
 - **Status:** agent added and M3 explainer written in the same PR (reviewed); untested as a named agent type until the next session loads it (the M3 explainer was produced by a general-purpose agent following `tutor.md`).
+
+## D-037 Resize the system pool to Standard_D4s_v6 (M4) — Accepted (owner decision 2026-12-05)
+- **Context:** the single `Standard_D2s_v6` system node (2 vCPU, 8 GiB) has about 110m CPU unreserved in the scheduler's view (D-033 correction). M4 wants the managed KEDA add-on. Its CPU and memory requests are not documented and not tunable (learn.microsoft.com/azure/aks/keda-about); the upstream KEDA chart defaults to 100m per component, about 300m for its 3 components (**unverified** for the add-on). M4 tracing and the M-AI processor (D-022) also need room. None of these fits in 110m. (AWS equivalent: changing the instance type of an EKS managed node group, e.g. m6i.large → m6i.xlarge.)
+- **Decision:** `module "aks"` in `envs/dev/main.tf` passes `node_vm_size = "Standard_D4s_v6"` (4 vCPU, 16 GiB). The module default stays `Standard_D2s_v6`. Nothing else changes: `node_max_count` stays 2, and `temporary_name_for_rotation` and `max_surge` are unchanged.
+- **How it applies** (**design-verified** from the azurerm docs): with `temporary_name_for_rotation` set, `vm_size` is not ForceNew, so the expected plan is `~ update in-place` on `azurerm_kubernetes_cluster`. The provider rotates the pool through the temporary pool `systemtmp` (per the docs: create the temporary pool, delete and recreate the system pool at the new size, delete the temporary pool; exact step order unconfirmed, see known gaps) and does **not** cordon or drain. With one node, expect a few minutes of full outage (**estimate**). Apply with the cluster Running (M3 rule) and the pool at 1 node, in a quiet window; confirm the plan shows an in-place update and not a replacement of the cluster.
+- **Quota** (**verified** 2026-12-05): `az vm list-skus -l centralus --size Standard_D4s_v6` shows no restrictions; the Dsv6 family quota is 10 vCPU with 2 in use (`az vm list-usage`). Dsv6 is Gen2 only, has no ephemeral OS disk (the pool already uses Managed) and uses NVMe. During rotation the peak is about 8 vCPU (the temporary D4 pool plus the recreated D4 pool, if the steps run as above), which fits in 10. In steady state the pool can reach 2 D4 nodes (8 vCPU); a surge upgrade at 2 nodes would need 12 > 10 and fail (known gap below).
+- **Cost** (**verified**, Azure retail prices API, 2026-12-05, Linux pay-as-you-go, centralus): D2s_v6 $0.114/h, D4s_v6 $0.228/h, so +$0.114/h per node (about +$2.74/day if on 24 h; the nightly stop, D-025, limits the hours). At about 8 h/day the D4s_v6 node alone is about $55/month against about $27 for the D2s_v6. The D-017 budget is $50/month, so it **will be exceeded**; raising the budget is an owner action in the portal (known gap below).
+- **Alternatives:**
+  - **`az aks nodepool update --node-vm-size` in place** (a real surge and drain, so a shorter outage; needs Azure CLI ≥ 2.93): rejected. It is an out-of-band change and Terraform must stay the source of truth; a few minutes' outage on dev is acceptable.
+  - **Self-install a small KEDA via Helm on the D2s_v6:** rejected by the owner. We would own its upgrades, it breaks "prefer managed add-ons" (CLAUDE.md), and it only defers the M-AI capacity gap.
+  - **Add a second (user) node pool:** more cost and a tight quota (10 vCPU).
+- **Why:** one larger node gives room for KEDA, tracing and the M-AI processor with a managed add-on, one Terraform-managed change and no new pool. The cost doubles per node-hour, which the owner accepted.
+- **Known gaps:**
+
+  | Gap | Owner | Close by |
+  |---|---|---|
+  | Raise the D-017 budget above $50/month (portal) | owner | before the resize apply |
+  | KEDA add-on's real requests: measure with `kubectl describe node` (Allocated resources) after enabling it | orchestrator | when the KEDA add-on is enabled |
+  | Rotation step order not read from the azurerm 5.14.0 source; confirm from the plan output | orchestrator | before the resize apply |
+  | Dsv6 quota 10 vCPU: a surge upgrade at 2 D4 nodes needs 12. Request 10 → 16 (free, owner) or keep `node_max_count` 2 and accept that upgrades only succeed at 1 node | owner | before M4 close |
+- **Status:** design-verified (Terraform change only; fmt, validate of both roots and tflint pass; checkov shows no new findings vs main). Untested until applied: the plan output, the rotation, the outage length and the post-resize headroom.
