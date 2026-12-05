@@ -1,5 +1,8 @@
 import importlib.util
+import io
+import json
 import pathlib
+import subprocess
 
 import pytest
 
@@ -53,3 +56,38 @@ def test_state_not_queried_for_non_apply():
         raise AssertionError("power state queried")
 
     assert hook.decide("terraform plan", state_fn=boom) is None
+
+
+def test_main_prints_ask_json(monkeypatch, capsys):
+    monkeypatch.setattr(hook, "power_state", lambda: "Stopped")
+    payload = {"tool_input": {"command": "terraform apply tfplan"}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert hook.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+    assert out["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize("stdin", ["not json", "{}", '{"tool_input": null}'])
+def test_main_silent_on_bad_or_empty_input(monkeypatch, capsys, stdin):
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    assert hook.main() == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_power_state_none_on_timeout(monkeypatch):
+    monkeypatch.setattr(hook.shutil, "which", lambda _: "az")
+
+    def raise_timeout(*a, **k):
+        raise subprocess.TimeoutExpired("az", 1)
+
+    monkeypatch.setattr(hook.subprocess, "run", raise_timeout)
+    assert hook.power_state() is None
+
+
+def test_power_state_none_on_error_exit(monkeypatch):
+    monkeypatch.setattr(hook.shutil, "which", lambda _: "az")
+    monkeypatch.setattr(
+        hook.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "err")
+    )
+    assert hook.power_state() is None

@@ -4,6 +4,11 @@ M3 retro P11. A CI apply that touches AKS fails partway with 400 OperationNotAll
 the nightly stop has the cluster Stopped (run 46194847561); plan and validate can't see power
 state. This hook only adds a confirmation prompt: it never blocks, and it stays silent when it
 can't read the power state (az missing, not logged in, timeout), so it can't break other work.
+
+Limits: it doesn't see `gh pr merge` of an infra PR (apply.yml also runs on push to main),
+applies wrapped in scripts or make, or a workflow dispatched by name/ID; and a commit message
+mentioning "terraform apply" can trigger a needless prompt. Starting the cluster first
+(CLAUDE.md, M3 rules) stays the primary control.
 """
 
 import json
@@ -54,10 +59,10 @@ def power_state() -> str | None:
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def decide(command: str, state_fn=power_state) -> dict | None:
+def decide(command: str, state_fn=None) -> dict | None:
     if not is_apply(command):
         return None
-    if state_fn() != "Stopped":
+    if (state_fn or power_state)() != "Stopped":
         return None
     return {
         "hookSpecificOutput": {
@@ -75,7 +80,7 @@ def decide(command: str, state_fn=power_state) -> dict | None:
 def main() -> int:
     try:
         data = json.load(sys.stdin)
-    except json.JSONDecodeError:
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""
     result = decide(command)

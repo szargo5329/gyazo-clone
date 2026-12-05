@@ -57,8 +57,8 @@ docs/             spec, decisions, diagrams/, runbooks
 - Live verification (apply, drift re-plan, CI OIDC run) is a required step: some bugs only show up there.
 
 ## Orchestration rules (from the M3 lessons)
-- Before merging or applying anything that changes `azurerm_kubernetes_cluster` (or other AKS config), start the cluster (aks-power, owner-approved) and confirm it is Running; plan/validate can't see power state. The `aks_power_check.py` hook asks for confirmation when it sees an apply while the cluster is Stopped.
-- All Kubernetes manifests, kustomizations and Helm/Argo files, including `deploy/manifests/experiments/`, go through `infra-writer`, also when written alongside app code.
+- Before merging or applying anything that changes `azurerm_kubernetes_cluster` (or other AKS config), start the cluster (aks-power, owner-approved) and confirm it is Running; plan/validate can't see power state. This includes merging an infra PR, since `apply.yml` runs on push to `main`. Once the owner registers it in `.claude/settings.json`, the `aks_power_check.py` hook asks for confirmation on `terraform apply` or `gh workflow run apply.yml` while the cluster is Stopped; it doesn't see merges, so this rule stays primary.
+- All Kubernetes manifests, kustomizations and Helm/Argo files, including those under `experiments/` and `deploy/manifests/experiments/`, go through `infra-writer`, also when written alongside app code.
 - Measure CPU headroom with `kubectl describe node` (Allocated resources), never by summing container requests; check it before adding any workload or add-on.
 - Experiments follow the run rules in `experiments/README.md` (scripted evidence capture, gate on the last event).
 
