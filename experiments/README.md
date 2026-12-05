@@ -18,6 +18,12 @@ Here the fault is a single `kubectl` command, so no tool is needed yet; see D-03
   **design-verified** or **untested**.
 - Raw data goes in the experiment's `data/` folder. It must hold no keys and no image IDs
   (`/i/<id>` is a public capability URL).
+- Script the per-run evidence capture (M3 retro P5): the plan's PromQL over each run window,
+  `kubectl get events` (including `Killing`), and a dashboard screenshot, saved next to the CSV.
+- For every pod involved in a fault, record `Killing` events and the pod condition times
+  (`PodScheduled`, `Initialized`, `ContainersReady`, `Ready`) (M3 retro P6).
+- Gate each next step on the **last** event of the previous one (e.g. the 8th upload row), not
+  the first (M3 retro P8).
 
 ## Template
 Each experiment has its own folder `NN-short-name/` with:
