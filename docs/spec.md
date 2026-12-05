@@ -210,7 +210,7 @@ Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables 
 
 | Gap | Closed | Evidence |
 |---|---|---|
-| ~~Sign-off conditions 1 and 2 (outside upload with the key; dashboard in the portal)~~ | 2026-12-05 | Owner ShareX upload and view (owner-reported); owner dashboard screenshot with Worker panels showing that upload (verified from the screenshot) |
+| ~~Sign-off conditions 1 and 2 (outside upload with the key; dashboard in the portal)~~ | 2026-12-05 | Owner ShareX upload and view (owner-reported); owner-shared dashboard screenshot (not archived) with Worker panels showing that upload |
 | ~~`worker_queue_depth` NaN on AKS (worker role lacked `queueServices/queues/read`, D-031)~~ | 2026-11-28 | Apply run 46194847561 created `worker_roles.queue_reader`; PromQL `worker_queue_depth` = 0 (verified) |
 | ~~Let's Encrypt production certificate not issued~~ | 2026-11-28 | CertificateRequest `gyazo-tls-2`, issuer CN=YR1, `curl` with full verification 200 (verified) |
 | ~~Node capacity: second node after managed Prometheus~~ | 2026-11-29 | D-033 trim, drain, autoscaler removed vmss000003, 1792m (94%) on one node, smoke 15/15 (verified; D-033) |

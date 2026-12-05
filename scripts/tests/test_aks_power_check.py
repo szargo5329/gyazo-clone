@@ -35,6 +35,7 @@ def test_apply_commands_match(command):
         "gh workflow run build.yml",
         "git log --grep apply",
         "terraform fmt | grep apply",
+        "terraform plan -out=apply.tfplan",
     ],
 )
 def test_other_commands_do_not_match(command):

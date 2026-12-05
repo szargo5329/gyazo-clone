@@ -42,7 +42,7 @@ enable it, the owner adds this entry to `hooks.PreToolUse` in `.claude/settings.
 
 The hook timeout (20 s) is below the script's own `az` timeout, so a hung `az` call is
 abandoned by Claude Code rather than blocking the session; when the state can't be read, the
-hook stays silent.
+hook stays silent. If `python` isn't on your PATH, use `py` (Windows launcher) or `uv run python` in the command.
 
 ## MCP servers (proposed, least privilege)
 - **GitHub** — PRs/issues/CI. Needs a fine-grained PAT scoped to this repo only (or reuse `gh` CLI, which already works — preferred, no new credential).

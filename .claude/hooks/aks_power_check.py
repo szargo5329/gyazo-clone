@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 APPLY_RE = re.compile(
-    r"\bterraform\b[^|;&]*\bapply\b|\bgh\s+workflow\s+run\b[^|;&]*\bapply\.ya?ml\b"
+    r"\bterraform\b[^|;&]*\bapply(?![\w.-])|\bgh\s+workflow\s+run\b[^|;&]*\bapply\.ya?ml\b"
 )
 RESOURCE_GROUP = os.environ.get("GYAZO_AKS_RG", "rg-gyazo-dev")
 CLUSTER = os.environ.get("GYAZO_AKS_NAME", "aks-gyazo-dev")
