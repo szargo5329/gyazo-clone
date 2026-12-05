@@ -41,12 +41,14 @@ docs/             spec, decisions, diagrams/, runbooks
 - Test keys and tokens are low-entropy fakes (e.g. `"fake" * 5`), never realistic random strings: gitleaks scans every commit on the branch, not only the final tree.
 - Before reporting a PR ready: run the `reviewer` subagent on the diff and fix findings. For changes under `app/` (and the M-AI processor), the orchestrator also runs the built-in `/security-review` (a slash command; subagents can't run it), puts its summary in the PR, and fixes each finding or records it in `docs/decisions.md` or the milestone known-gaps table.
 - After each milestone: retro — propose edits to this file, hooks, or skills; user approves.
+- After each milestone: the `tutor` writes the milestone explainer (`docs/learning/mN.md`) before the milestone is presented as done; the auditor checks it exists. Reviewers reject a tutor PR that touches anything outside `docs/learning/`.
 
 ## Agents (`.claude/agents/`)
 - `researcher` — read-only; verify Azure/K8s facts against current docs before decisions.
 - `infra-writer` — writes Terraform/manifests/Helm per these conventions; runs fmt/validate.
 - `reviewer` — read-only review of a diff for security, IAM, cost, correctness.
 - `auditor` — read-only check of the orchestrator's *process* (delegation, review coverage, evidence behind claims) before anything is presented for approval.
+- `tutor` — teaches the owner: explains concepts, PRs, decisions and dashboards on request (why first, AWS equivalents, repo-anchored, check-yourself questions); writes only under `docs/learning/`. At each milestone close it writes `docs/learning/mN.md`.
 
 ## Orchestration rules (from the M1 lessons)
 - Researcher before any decision or unfamiliar API. Infra-writer makes Terraform/manifest edits; the orchestrator doesn't hand-edit IaC except trivial typos, and those still get reviewed.
