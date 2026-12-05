@@ -1,0 +1,24 @@
+# docs/learning: explainers for the project owner
+
+This folder is for understanding the project, not for operating it. Each file explains what was built and why, in plain language, anchored in this repo's real files, decisions (D-0xx), runs and numbers, with the AWS equivalent of every Azure or platform concept. The goal is that you can explain every part of the system in an interview.
+
+The operational sources of truth stay where they are: `docs/spec.md` (scope, milestone status, known gaps), `docs/decisions.md` (every non-trivial choice), `docs/retro/` (what went well and badly), `experiments/` (failure experiments). The explainers link to those rather than copy them. If an explainer and those files disagree, the source files win, and the explainer should say so under "Gaps noticed".
+
+## How to ask for an explanation
+
+In a Claude Code session in this repo, ask for the `tutor` agent by name, for example:
+
+- "Ask the tutor to explain D-028 (the edge)."
+- "Tutor: what am I looking at on the gyazo-red dashboard?"
+- "Have the tutor explain why experiment 1's outage was 2.5 s and not 15 s."
+- "Tutor: explain this error" (paste the error text, never a key or a `/i/<id>` link).
+
+Short answers come back in chat. Longer ones, and each milestone explainer, are written here. The tutor is read-only on the rest of the repo: it writes only under `docs/learning/`, never runs commands that touch the cloud, and never reads `.env`, `*.sxcu` or other secrets.
+
+Every explanation ends with "Check yourself" (questions, answers below a line) and "Interview angle" (a one or two sentence answer and a likely follow-up). Claims carry the project's labels: **verified** (evidence in the repo), **design-verified** (code or docs read only) or **untested**.
+
+## Explainers
+
+| File | Covers |
+|---|---|
+| [m3.md](m3.md) | M3, the first vertical slice on AKS: a ShareX upload's journey from your PC through DNS, the Azure load balancer, Envoy Gateway, the api, the queue and the worker to the Grafana dashboard; the RED dashboard panel by panel; experiment 1 (kill pod); M3 decisions D-024 to D-035 and known gaps. |
