@@ -37,6 +37,8 @@ docs/             spec, decisions, diagrams/, runbooks
 - Pin provider and chart versions. Prefer AKS add-ons/managed options over self-installed when equivalent.
 - Branch per task, worktree per parallel task: `git worktree add ../gyazo-clone-<task> -b <type>/<task>` (`feat|infra|fix|docs|exp`). One writer per set of files.
 - Commits: conventional (`infra: add network module`). Small PRs; CI must be green.
+- After resolving a rebase/merge conflict, run `git diff main -- <files>` and read it before committing; a conflict resolution is a new change and goes back to the reviewer.
+- Test keys and tokens are low-entropy fakes (e.g. `"fake" * 5`), never realistic random strings: gitleaks scans every commit on the branch, not only the final tree.
 - Before reporting a PR ready: run the `reviewer` subagent on the diff and fix findings. For changes under `app/` (and the M-AI processor), the orchestrator also runs the built-in `/security-review` (a slash command; subagents can't run it), puts its summary in the PR, and fixes each finding or records it in `docs/decisions.md` or the milestone known-gaps table.
 - After each milestone: retro — propose edits to this file, hooks, or skills; user approves.
 
@@ -54,8 +56,16 @@ docs/             spec, decisions, diagrams/, runbooks
 - Auditor sign-off before presenting a plan for apply, a merge, or a milestone as done.
 - Live verification (apply, drift re-plan, CI OIDC run) is a required step: some bugs only show up there.
 
+## Orchestration rules (from the M3 lessons)
+- Before merging or applying anything that changes `azurerm_kubernetes_cluster` (or other AKS config), start the cluster (aks-power, owner-approved) and confirm it is Running; plan/validate can't see power state. This includes merging an infra PR, since `apply.yml` runs on push to `main`. Once the owner registers it in `.claude/settings.json`, the `aks_power_check.py` hook asks for confirmation on `terraform apply` or `gh workflow run apply.yml` while the cluster is Stopped; it doesn't see merges, so this rule stays primary.
+- All Kubernetes manifests, kustomizations and Helm/Argo files, including those under `experiments/` and `deploy/manifests/experiments/`, go through `infra-writer`, also when written alongside app code.
+- Measure CPU headroom with `kubectl describe node` (Allocated resources), never by summing container requests; check it before adding any workload or add-on.
+- Experiments follow the run rules in `experiments/README.md` (scripted evidence capture, gate on the last event).
+
 ## Retro rules (from M1)
 - Label every claim: **verified** (evidence: run ID, command output), **design-verified** (read the code/docs only) or **untested**. A no-op apply proves "no drift", never "CI created it" or "the write path works".
 - Dependabot: major-version action bumps go to the reviewer. Anything touching `apply.yml` also needs one manual `workflow_dispatch` apply run (owner approves the gate) before it counts as proven.
 - New CI job → decide in the same PR whether it is a required check on `main`, and record why. Keep required-check names equal to job `name:` fields.
 - Milestone close: `docs/spec.md` → "Milestone status" gets an evidence list and a known-gaps table (each gap has an owner and a "close by" trigger, e.g. "before M3 creates AKS"). The auditor checks it exists before sign-off.
+- At milestone start, map each acceptance criterion to at least one planned evidence item that tests it end to end as written (e.g. "from internet" means through the public LB with real credentials), not at close.
+- A gap whose trigger is "Mx close" that isn't done by then is re-targeted in the close-out table with a reason, never silently carried.

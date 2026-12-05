@@ -21,6 +21,29 @@ Actions → the `apply` run → **Review deployments** → tick **apply** → **
 
 **If the plan changes `azurerm_kubernetes_cluster`, start the cluster first.** AKS accepts configuration changes only while the cluster is Running; the nightly `aks-power` stop makes such an apply fail partway with `400 OperationNotAllowed` ("not in the Running power state"), leaving everything before the cluster step applied. Run `aks-power` with the start action (owner-approved), wait for it to finish, then merge or approve the apply (D-032 amendment; first seen in apply run 46194847561).
 
+Optional guardrail (M3 retro P11): `.claude/hooks/aks_power_check.py` asks for confirmation
+when a Claude Code session runs `terraform apply` or `gh workflow run apply.yml` while
+`aks-gyazo-dev` is Stopped. It doesn't see `gh pr merge` (which also triggers `apply.yml` for
+infra PRs) or applies wrapped in scripts, so starting the cluster first stays the rule. To
+enable it, the owner adds this entry to `hooks.PreToolUse` in `.claude/settings.json`:
+
+```json
+{
+  "matcher": "Bash",
+  "hooks": [
+    {
+      "type": "command",
+      "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/aks_power_check.py\"",
+      "timeout": 20
+    }
+  ]
+}
+```
+
+The hook timeout (20 s) is below the script's own `az` timeout, so a hung `az` call is
+abandoned by Claude Code rather than blocking the session; when the state can't be read, the
+hook stays silent. If `python` isn't on your PATH, use `py` (Windows launcher) or `uv run python` in the command.
+
 ## MCP servers (proposed, least privilege)
 - **GitHub** — PRs/issues/CI. Needs a fine-grained PAT scoped to this repo only (or reuse `gh` CLI, which already works — preferred, no new credential).
 - **Microsoft Learn docs MCP** — `https://learn.microsoft.com/api/mcp`, read-only, no credentials. Best value.
