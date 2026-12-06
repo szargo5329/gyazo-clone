@@ -706,7 +706,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Decision — SLO and alerts:**
   - The SLI is edge availability from Envoy proxy metrics. A `azmonitoring.coreos.com/v1` PodMonitor scrapes `:19001/stats/prometheus` with a `metricRelabelings` keep-list (cost control), plus a NetworkPolicy admitting the scraper.
   - `azurerm_monitor_alert_prometheus_rule_group` scoped to `amw-gyazo-dev` and the cluster, with multi-window burn-rate rules for a 99.5% SLO and a stuck-job rule.
-  - An `azurerm_monitor_action_group` with an email receiver. The owner's address is supplied as a sensitive variable, never committed.
+  - An `azurerm_monitor_action_group` created with no receivers and `ignore_changes` on `email_receiver`; the owner adds their email in the portal (the D-017 precedent), so the address is never in the repo, the workflows or the state.
+  - The rules live once in `observability/rules/slo.yml`, are unit-tested with `promtool test rules` in a new required CI job, and Terraform reads the same file with `yamldecode`.
   - Prometheus rule groups have no per-rule charge, only query samples.
 - **Alternatives:**
   - Reuse the worker UAMI for KEDA: rejected. It holds blob, table and message-delete rights, and the operator is cluster-wide.
