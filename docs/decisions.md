@@ -697,7 +697,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - `spec.replicas` is removed from the worker Deployment, so the KEDA-created HPA owns the count. There is no separate HPA on the worker.
 - **Decision — tracing:**
   - App Insights instead of Tempo: no in-cluster backend to run on one node, Entra-only ingestion, and 5 GB/month free.
-  - A new Log Analytics workspace (none exists today) and a workspace-based `azurerm_application_insights` with `local_authentication_enabled = false`, `daily_data_cap_in_gb = 0.2` as a hard cost backstop, and 30-day retention on the workspace.
+  - A new Log Analytics workspace (none exists today) and a workspace-based `azurerm_application_insights` with `local_authentication_enabled = false`, a 0.2 GB/day cap on both the workspace (`daily_quota_gb`) and App Insights (`daily_data_cap_in_gb`) as a hard cost backstop (which one binds for workspace-based resources is unverified, so both are set), and 30-day retention on the workspace.
   - Monitoring Metrics Publisher for the api and worker UAMIs on the App Insights resource only. This role is **not** on the ci-apply ABAC allowlist, so a bootstrap PR adds it first (an IAM change, so the owner approves).
   - Python: `azure-monitor-opentelemetry` with `credential=ManagedIdentityCredential(client_id=...)` and sampling via `OTEL_TRACES_SAMPLER`. The newer `microsoft-opentelemetry` distro is revisited once its exporter is GA.
   - The connection string is an identifier once local auth is off. It's still kept out of git and supplied at deploy time.
@@ -710,7 +710,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - The rules live once in `observability/rules/slo.yml`, are unit-tested with `promtool test rules` in a new required CI job, and Terraform reads the same file with `yamldecode`.
   - Prometheus rule groups have no per-rule charge, only query samples.
 - **Alternatives:**
-  - Reuse the worker UAMI for KEDA: rejected. It holds blob, table and message-delete rights, and the operator is cluster-wide.
+  - Reuse the worker UAMI for KEDA: rejected. It holds blob, table and message-delete rights, and the operator is cluster-wide. (Even the dedicated identity is usable by any TriggerAuthentication in any namespace; acceptable on a one-user cluster where only the orchestrator creates them.)
   - Connection-string auth for KEDA: impossible, since shared key is disabled.
   - Tempo in-cluster: rejected for capacity and operations.
   - Span links only: the App Insights view is built on parent/child, so it would likely show disconnected traces (unverified).
@@ -726,5 +726,5 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   | keda-operator SA annotation is outside Terraform and may be reverted by add-on upgrades | orchestrator | M4 close: runbook step plus a post-upgrade check |
   | Envoy proxy container port name (`metrics`?) for the PodMonitor | orchestrator | when the PodMonitor is deployed |
   | App Insights rendering of the queue hop (parent vs link) | orchestrator | A2 evidence |
-  | App Insights per-GB price in centralus | orchestrator | before the App Insights apply |
+  | App Insights per-GB price in centralus, and which daily cap binds (workspace vs App Insights) | orchestrator | before the App Insights apply |
   | KEDA add-on's real resource requests (D-037 gap) | orchestrator | when the add-on is enabled |
