@@ -82,6 +82,7 @@ module "aks" {
   gateway_public_ip_id = module.network.gateway_public_ip_id
   acr_id               = module.registry.id
   node_vm_size         = "Standard_D4s_v6" # D-037: room for KEDA add-on, tracing, M-AI processor
+  keda_enabled         = true              # D-039: managed KEDA add-on
   tags                 = local.tags
 }
 

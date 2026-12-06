@@ -104,6 +104,11 @@ resource "azurerm_kubernetes_cluster" "this" {
   # In-place update per docs; the read-only plan confirms it is not a replacement.
   monitor_metrics {}
 
+  # Managed KEDA add-on (D-039): queue-driven worker scaling. VPA stays off (unset).
+  workload_autoscaler_profile {
+    keda_enabled = var.keda_enabled
+  }
+
   # Created locked down. "0.0.0.0/32" is AKS's special value for "only the
   # cluster's own outbound IP", so nobody can reach the API server until the owner
   # runs, outside Terraform:
