@@ -87,7 +87,10 @@ histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_
   keeps running. Before the first successful read it is also `NaN`.
 - `worker_max_dequeue_count` is the highest `dequeue_count` among the jobs returned by the last
   successful receive (0 when it returned none; malformed messages are deleted at once and don't
-  count). It starts at 0 and keeps its value when a receive fails. A job that keeps failing
+  count), **held for 90 s**: a lower value replaces it only after the peak is 90 s old. A
+  retried job is invisible for the 60 s visibility timeout between attempts, so without the
+  hold the gauge would read 0 most of the time and a 30 s scrape would miss it. It starts at 0
+  and keeps its value when a receive fails. A job that keeps failing
   climbs toward `MAX_ATTEMPTS` (5) here before it is retired as `poison`, which the M4 stuck-job
   alert (A6) uses.
 - **Known gap (verified 2026-11-28 via `az role definition list`):** the worker's identity has

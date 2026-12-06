@@ -22,8 +22,9 @@ What is recorded (privacy; checked by the security review):
   where a processor can no longer rewrite it. The manual spans above replace it.
 - Logs and metrics are not exported by the distro: metrics are Prometheus (D-032), and
   log lines carry image IDs.
-- Not redacted: exception events (type, message, stack trace) recorded on failed spans.
-  Our own messages carry no IDs; Azure SDK errors carry the error code and request ID.
+- Exception events keep only the exception type, and error status descriptions keep
+  only our own short labels (harden_span): azure-core transport errors quote the request
+  URL, i.e. the image ID, in their message.
 """
 
 from __future__ import annotations
@@ -118,12 +119,55 @@ def redact_span(span: Any) -> None:
         log.exception("span redaction failed")
 
 
+# Exception text can carry an image ID: an azure-core transport error quotes the request
+# URL ("... url: /<container>/img/<id>"). So every span gets a record_exception that keeps
+# only the exception type, and a set_status that drops any description that isn't one of
+# our own short labels (use_span would otherwise set "<Type>: <message>"). Patched per
+# span instance at start, so it covers every caller: the ASGI middleware, use_span,
+# Span.__exit__ and our own code.
+_SAFE_DESCRIPTION = re.compile(r"^[a-z_]{1,32}$")
+
+
+def harden_span(span: Any) -> None:
+    """Make exception events and status descriptions of a live span ID-free. Never raises."""
+    try:
+        from opentelemetry.trace import Status, StatusCode
+
+        add_event = span.add_event
+        set_status = span.set_status
+
+        def record_exception(exception, attributes=None, timestamp=None, escaped=False):  # noqa: ANN001, ANN202
+            attrs = {
+                "exception.type": type(exception).__qualname__,
+                "exception.escaped": str(escaped),
+            }
+            add_event("exception", attributes=attrs, timestamp=timestamp)
+
+        def safe_set_status(status, description=None):  # noqa: ANN001, ANN202
+            if isinstance(status, Status):
+                code, description = status.status_code, status.description
+            else:
+                code = status
+            if code is not StatusCode.ERROR or not (
+                description and _SAFE_DESCRIPTION.match(description)
+            ):
+                description = None
+            set_status(Status(code, description))
+
+        span.record_exception = record_exception
+        span.set_status = safe_set_status
+    except Exception:
+        log.exception("span hardening failed")
+
+
 def _server_request_hook(span: Any, scope: dict[str, Any]) -> None:
     redact_span(span)
 
 
 class RedactingSpanProcessor(SpanProcessor):
-    """redact_span at start, for every span: covers attributes set at span creation.
+    """harden_span + redact_span at start, for every span.
+
+    redact_span covers attributes set at span creation.
 
     Not sufficient for FastAPI server spans on its own: the ASGI middleware sets the
     request attributes again right after start, so instrument_app also redacts in its
@@ -131,6 +175,7 @@ class RedactingSpanProcessor(SpanProcessor):
     """
 
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        harden_span(span)
         redact_span(span)
 
 
@@ -159,25 +204,32 @@ def configure_tracing(default_service_name: str = DEFAULT_SERVICE_NAME) -> bool:
         if os.environ.pop(var, None) is not None:
             log.warning("%s is ignored: header capture stays off", var)
 
-    from azure.monitor.opentelemetry import configure_azure_monitor
-    from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+    # Statsbeat (the SDK's own usage telemetry to Microsoft) is off unless set otherwise.
+    os.environ.setdefault("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
+    try:
+        from azure.monitor.opentelemetry import configure_azure_monitor
+        from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 
-    service_name = os.environ.get("OTEL_SERVICE_NAME") or default_service_name
-    configure_azure_monitor(
-        connection_string=connection_string,  # an identifier: local auth is off (D-039)
-        credential=_credential(),  # Entra auth: Monitoring Metrics Publisher on App Insights
-        resource=Resource.create({SERVICE_NAME: service_name}),
-        span_processors=[RedactingSpanProcessor()],  # runs before the exporter's processor
-        instrumentation_options={lib: {"enabled": False} for lib in _DISTRO_INSTRUMENTATIONS},
-        disable_logging=True,
-        disable_metrics=True,
-        enable_live_metrics=False,
-        enable_performance_counters=False,
-        # The retry cache lives under /tmp, which is the pod's 64 Mi upload spool
-        # (deploy/manifests/api.yaml); losing spans in an outage beats failing uploads.
-        disable_offline_storage=True,
-        browser_sdk_loader_config={"enabled": False},  # never inject JS (strict CSP)
-    )
+        service_name = os.environ.get("OTEL_SERVICE_NAME") or default_service_name
+        configure_azure_monitor(
+            connection_string=connection_string,  # an identifier: local auth is off (D-039)
+            credential=_credential(),  # Entra auth: Monitoring Metrics Publisher on App Insights
+            resource=Resource.create({SERVICE_NAME: service_name}),
+            span_processors=[RedactingSpanProcessor()],  # runs before the exporter's processor
+            instrumentation_options={lib: {"enabled": False} for lib in _DISTRO_INSTRUMENTATIONS},
+            disable_logging=True,
+            disable_metrics=True,
+            enable_live_metrics=False,
+            enable_performance_counters=False,
+            # The retry cache lives under /tmp, which is the pod's 64 Mi upload spool
+            # (deploy/manifests/api.yaml); losing spans in an outage beats failing uploads.
+            disable_offline_storage=True,
+            browser_sdk_loader_config={"enabled": False},  # never inject JS (strict CSP)
+        )
+    except Exception:
+        # Tracing is not critical: a bad connection string must not crash-loop the pod.
+        log.exception("tracing setup failed; continuing without tracing")
+        return False
     log.info("tracing enabled (service.name=%s)", service_name)
     return True
 

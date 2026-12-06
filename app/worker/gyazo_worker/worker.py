@@ -20,7 +20,7 @@ import os
 import re
 import signal
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -209,7 +209,7 @@ def decode_message(content: str) -> dict[str, Any] | None:
     """
     try:
         body = json.loads(base64.b64decode(content, validate=True))
-    except (ValueError, TypeError, binascii.Error):
+    except (ValueError, TypeError, binascii.Error, RecursionError):  # deep nesting
         return None
     return body if isinstance(body, dict) else None
 
@@ -351,6 +351,31 @@ class Stopper:
         self.stopped = True
 
 
+class PeakHold:
+    """Feeds worker_max_dequeue_count, holding a peak for ``hold`` seconds.
+
+    A retried job is invisible for JOB_VISIBILITY_TIMEOUT between attempts, so the last
+    poll's value would drop back to 0 within seconds and a 30s scrape would rarely see
+    it. Holding the peak for longer than the visibility timeout keeps a job that keeps
+    coming back visible on every scrape until it stops coming back.
+    """
+
+    def __init__(
+        self,
+        setter: Callable[[float], None],
+        hold: float = 90.0,  # > the 60s default JOB_VISIBILITY_TIMEOUT, plus a margin
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._set, self._hold, self._clock = setter, hold, clock
+        self._peak, self._since = 0, clock()
+
+    def observe(self, value: int) -> None:
+        now = self._clock()
+        if value >= self._peak or now - self._since >= self._hold:
+            self._peak, self._since = value, now
+            self._set(value)
+
+
 def run(
     backend: Backend,
     processor: Processor,
@@ -360,6 +385,7 @@ def run(
 ) -> None:
     m = metrics or default_metrics()
     depth = QueueDepthPoller(backend.queue_depth, m)
+    dequeue_gauge = PeakHold(m.max_dequeue_count.set)
     while not stopper.stopped:
         depth.maybe_refresh()  # cheap no-op except once per interval; never raises
         try:
@@ -369,7 +395,7 @@ def run(
             time.sleep(idle_sleep * 5)
             continue
         # A6: a job that keeps coming back shows here before it is retired as poison.
-        m.max_dequeue_count.set(max((job.dequeue_count for job in jobs), default=0))
+        dequeue_gauge.observe(max((job.dequeue_count for job in jobs), default=0))
         if not jobs:
             time.sleep(idle_sleep)
             continue

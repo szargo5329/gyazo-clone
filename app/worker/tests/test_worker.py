@@ -24,6 +24,7 @@ from gyazo_worker.worker import (
     MAX_ATTEMPTS,
     AzureBackend,
     Job,
+    PeakHold,
     decode_message,
     handle,
     parse_message,
@@ -437,7 +438,7 @@ def test_metrics_server_disabled_when_port_is_zero(monkeypatch):
     start_metrics_server(0)
 
 
-def test_max_dequeue_count_gauge_tracks_the_last_poll(metrics):
+def test_max_dequeue_count_gauge_holds_the_peak_across_polls(metrics):
     m, registry = metrics
     assert registry.get_sample_value("worker_max_dequeue_count") == 0
     seen: list[float | None] = []
@@ -455,7 +456,23 @@ def test_max_dequeue_count_gauge_tracks_the_last_poll(metrics):
 
     blobs = {f"img/{i}": image_bytes("PNG", size=(8, 8)) for i in "abc"}
     run(Backend(blobs), ThumbnailProcessor(), stopper, idle_sleep=0, metrics=m)
-    assert seen == [0, 3, 0]  # before any poll, after the batch, after the empty poll
+    assert seen == [0, 3, 3]  # before any poll, after the batch, held through the empty poll
+
+
+def test_peak_hold_drops_only_after_the_hold_window():
+    now = [0.0]
+    values: list[float] = []
+    hold = PeakHold(values.append, hold=90, clock=lambda: now[0])
+    hold.observe(3)
+    now[0] = 2
+    hold.observe(0)  # retried job invisible: still held
+    now[0] = 60
+    hold.observe(4)  # it came back: new peak
+    now[0] = 149
+    hold.observe(0)
+    now[0] = 150
+    hold.observe(0)  # 90s since the last peak: drops
+    assert values == [3, 4, 0]
 
 
 def test_max_dequeue_count_keeps_value_when_receive_fails(metrics, monkeypatch):
@@ -492,6 +509,7 @@ def spans() -> InMemorySpanExporter:
         if not isinstance(provider, TracerProvider):
             provider = TracerProvider()
             trace.set_tracer_provider(provider)
+        provider.add_span_processor(tracing.HardeningSpanProcessor())  # as in production
         provider.add_span_processor(SimpleSpanProcessor(_GLOBAL_SPANS))
         _global_installed = True
     _GLOBAL_SPANS.clear()
@@ -665,3 +683,32 @@ def test_tracing_configures_entra_auth_and_no_auto_instrumentation(monkeypatch):
     assert all(o == {"enabled": False} for o in kw["instrumentation_options"].values())
     assert "azure_sdk" in kw["instrumentation_options"]
     assert kw["disable_logging"] and kw["disable_metrics"] and kw["disable_offline_storage"]
+
+
+def test_exception_text_never_reaches_spans(spans, metrics):
+    """azure-core transport errors quote the request URL (the image ID) in their message."""
+    from azure.core.exceptions import ServiceRequestError
+
+    m, _ = metrics
+    image_id = "A1b2C3d4E5f6G7h8I9j0Kl"
+
+    class Backend(FakeBackend):
+        def download(self, name: str) -> bytes:
+            raise ServiceRequestError(f"Max retries exceeded with url: /images/{name}")
+
+    assert handle(Job(image_id, 1, raw=None), Backend({}), ThumbnailProcessor(), m) == "retry"
+    span = process_span(spans)
+    (event,) = [e for e in span.events if e.name == "exception"]
+    assert dict(event.attributes)["exception.type"] == "ServiceRequestError"
+    for s in spans.get_finished_spans():
+        dump = json.dumps(
+            {"status": s.status.description, "events": [dict(e.attributes) for e in s.events]},
+            default=str,
+        )
+        assert image_id not in dump and "Max retries" not in dump, dump
+    assert span.status.description == "error"
+
+
+def test_decode_message_drops_deeply_nested_json():
+    deep = "[" * 100_000 + "]" * 100_000
+    assert decode_message(base64.b64encode(deep.encode()).decode()) is None

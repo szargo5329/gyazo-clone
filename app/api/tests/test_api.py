@@ -16,7 +16,7 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import SpanKind, Status, StatusCode
 from prometheus_client import CollectorRegistry
 
 from gyazo_api import tracing
@@ -814,3 +814,65 @@ def test_server_spans_never_carry_ids_queries_keys_or_headers(monkeypatch, distr
             assert span.attributes.get(key, tracing.REDACTED) == tracing.REDACTED
         assert not any(k.startswith("http.request.header.") for k in span.attributes)
         assert not any(k.startswith("http.response.header.") for k in span.attributes)
+
+
+def test_exception_text_never_reaches_spans(monkeypatch, distro_calls, store):
+    """azure-core transport errors quote the request URL (the image ID) in their message:
+    exception events keep only the type, status descriptions drop the message."""
+    from azure.core.exceptions import ServiceRequestError
+
+    tracing.configure_tracing()
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(distro_calls[0]["span_processors"][0])
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    leaked: list[str] = []
+
+    def failing_put(name: str, data: bytes, content_type: str) -> None:
+        leaked.append(name)
+        raise ServiceRequestError(f"Max retries exceeded with url: /images/{name}")
+
+    monkeypatch.setattr(store, "put_image", failing_put)
+    app = create_app(make_settings(), store, metrics=HttpMetrics(CollectorRegistry()))
+    tracing.instrument_app(app, tracer_provider=provider)
+    client = TestClient(app, raise_server_exceptions=False)
+    assert (
+        client.post("/upload", headers={"X-API-Key": KEY}, files={"file": PNG}).status_code == 500
+    )
+    (name,) = leaked
+    image_id = name.rsplit("/", 1)[-1]
+
+    finished = exporter.get_finished_spans()
+    assert finished
+    events = [e for s in finished for e in s.events if e.name == "exception"]
+    assert events, "the failure should still be recorded"
+    for event in events:
+        assert dict(event.attributes)["exception.type"] == "ServiceRequestError"
+        assert "exception.message" not in event.attributes
+        assert "exception.stacktrace" not in event.attributes
+    for span in finished:
+        dump = json.dumps(
+            {
+                "status": span.status.description,
+                "events": [dict(e.attributes) for e in span.events],
+                **dict(span.attributes),
+            },
+            default=str,
+        )
+        assert image_id not in dump and "Max retries" not in dump, dump
+
+
+def test_harden_span_keeps_short_status_labels():
+    provider = TracerProvider()
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(tracing.RedactingSpanProcessor())
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test")
+    with tracer.start_as_current_span("a") as span:
+        span.set_status(Status(StatusCode.ERROR, "poison"))
+    with pytest.raises(ValueError), tracer.start_as_current_span("b"):
+        raise ValueError("id A1b2C3d4E5f6G7h8I9j0Kl")
+    a, b = exporter.get_finished_spans()
+    assert a.status.description == "poison"
+    assert b.status.status_code == StatusCode.ERROR
+    assert b.status.description is None
