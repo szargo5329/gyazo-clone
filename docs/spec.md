@@ -65,7 +65,7 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 | M1 | Azure foundation: bootstrap state, RG, VNet, ACR, storage, Key Vault, identities, GitHub OIDC; budget alert | 1–2 d | `terraform plan` reviewed → apply (approved); CI `plan` runs via OIDC |
 | M2 | Local app: API + web + worker, tests, Azurite, ShareX against localhost | 1–2 d | pytest/ruff/vitest green; ShareX upload → link works locally |
 | M3 | **First vertical slice on AKS:** raw manifests, ingress, workload identity, metrics + 1 Grafana dashboard; experiment 1 (kill pod) | 2 d | Upload/view from internet; dashboard shows RED metrics; experiment write-up |
-| M4 | Queue + KEDA worker, OTel traces (Tempo), SLO + alerts; experiments 2–3 | 2 d | Trace spans API→queue→worker; burn-rate alert fires in experiment |
+| M4 | Queue + KEDA worker, OTel traces (App Insights, D-039; was Tempo), SLO + alerts; experiments 2–3 | 2 d | Trace spans API→queue→worker; burn-rate alert fires in experiment |
 | M-AI | AI screenshot overview: vision model (preferably keyless via workload identity; an API key would live in Key Vault and needs its own decision), eval suite in CI, privacy/retention decisions, cache + cost metric, graceful failure (see "AI overview"). After M4 because it needs the queue worker and traces. | 2–3 d | Eval suite green in CI with pass rate, cost/image and latency recorded; a prompt change that drops below threshold fails the build; model-down experiment (5): upload/view still work |
 | M5 | Helm chart replaces manifests | 1 d | `helm lint`/template diff; redeploy no downtime |
 | M6 | ArgoCD GitOps; CI bumps image tag; experiment 4 (bad deploy + rollback) | 1–2 d | Git commit → synced deploy; rollback documented |
@@ -200,11 +200,31 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | Dashboard: the API request-rate panel renders (owner screenshot 2026-12-05) but showed a 0–100 req/s axis with the series flat on 0 (no `max` is set in `gyazo-red.json`, so the cause is unconfirmed), and the API error-rate and latency panels weren't seen. Data exists (PromQL, 2026-11-28). Find why low traffic isn't visible and check the remaining panels. | orchestrator (dashboard JSON); owner looks | M4 SLO work |
 | P11 hook `.claude/hooks/aks_power_check.py` not registered: hooks are registered in `.claude/settings.json`, which the owner edits. Snippet in `docs/workflow.md` (Approving a CI apply). | owner | Next owner settings edit; before the next AKS apply |
 | Cloud owner key equals the local one: the owner found on 2026-12-05 that `owner-api-key` in Key Vault has the same value as `OWNER_API_KEY` in the local `.env` and the local ShareX `.sxcu` file, so the cloud key also sits in plain-text files on the laptop. Rotate the Key Vault secret to a new value used only by the cloud ShareX entry (the api and smoke Job read it from Key Vault through CSI; check whether pods need a restart to pick it up). | owner (secret change); orchestrator prepares the steps | Before M-AI (screenshots then reach a model) |
-| AKS API server allowlist out of date: `authorizedIpRanges` is the owner's previous public IP (/32); from the current IP (2026-12-03) `kubectl` fails with a TLS handshake timeout. The public site is unaffected. The allowlist is managed out of band by the owner (`ignore_changes` in `modules/aks/main.tf`), so the fix is an owner-run `az aks update --api-server-authorized-ip-ranges`, or another admin path. | owner (network change) |  Next session that needs `kubectl` |
-| Node size and requests before M-AI: about 110m CPU unrequested on the single D2s_v6 node (D-033), likely too little for the M-AI processor. Options: D4s_v6 (about double), 2 nodes while running, further trims. | owner decides (cost); orchestrator proposes | Start of M-AI |
+| ~~AKS API server allowlist out of date: `authorizedIpRanges` is the owner's previous public IP (/32); from the current IP (2026-12-03) `kubectl` fails with a TLS handshake timeout. The public site is unaffected. The allowlist is managed out of band by the owner (`ignore_changes` in `modules/aks/main.tf`), so the fix is an owner-run `az aks update --api-server-authorized-ip-ranges`, or another admin path.~~ **Closed 2026-12-06 UTC:** the owner's public IP is back on the allowlist; `kubectl` works (evidence README, `kubectl describe node`). No allowlist change; if the IP changes again, updating it is a security-posture ask (D-038). | owner (network change) |  Next session that needs `kubectl` |
+| ~~Node size and requests before M-AI: about 110m CPU unrequested on the single D2s_v6 node (D-033), likely too little for the M-AI processor. Options: D4s_v6 (about double), 2 nodes while running, further trims.~~ **Closed 2026-12-06 UTC:** resized to D4s_v6 (D-037, run 47578409196); about 2.07 CPU unreserved (`docs/evidence/2026-12-05-node-resize/`). | owner decides (cost); orchestrator proposes | Start of M-AI |
 | Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
 | Availability SLO blind spot: the api's `http_requests_total` recorded no 5xx while clients got Envoy 503s (verified, H1a.6). Measure the SLI at the edge (Envoy metrics or a synthetic probe). | orchestrator | M4 SLO work |
 | Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | M4 / experiment 3 (per item) |
+
+**M4 re-targeting (decided 2026-12-06 UTC in `docs/m4-plan.md`; reason: pace — the owner wants M4 → M-AI → demo → teardown).** Every open row above, and every M2/M3-table row whose trigger names M4, gets an explicit new trigger:
+
+| Row (short) | New trigger | Why |
+|---|---|---|
+| Egress 443 to any host (D-027); API-server reachable from pods (residual); no default-deny in `envoy-gateway-system`/`cert-manager`/`edge`; XFF trust range; chart images tag-pinned + PSA restricted for `envoy-gateway-system`; Api ingress NetworkPolicy negative test; Key Vault Secrets Officer role drift; one registry per RG; second lock file `app/smoke/uv.lock` | **M9 known gaps** (documented with risk, not fixed) | Defense in depth for a one-user demo; each is reasoned in its D-entry. |
+| Trivy periodic report of unfixed CVEs | M9 known gaps | Needs a scheduled job + alert route; low value for a short-lived demo. |
+| No alerting on stuck jobs | **M4** (criterion A6) | Part of SLO + alerts. |
+| Availability SLO blind spot (edge SLI) | **M4** (criterion A3, Envoy PodMonitor) | The SLO is measured at the edge. |
+| Dashboard API panel axis / unseen panels | **M4** (SLO dashboard work) | Edited with the SLO panels. |
+| Image retention / janitor | **M-AI**, before overviews are stored | Privacy requirement in the AI section. |
+| Upload atomicity (orphan blob) | M4 if time allows, otherwise **M9 known gaps** (orchestrator) | Cheap next to the queue work, not required by an M4 criterion. |
+| Drain-free scale-down (D-034) | Experiment 3 (KEDA scale-in), else M9 | Experiment 3 creates a scale-in. |
+| Experiment method follow-ups | Applied in experiments 2–3 where they apply; rest M9 | |
+| Each api restart ≈ 2.5 s outage | M9 known gaps | Fix needs 2 replicas + PDB or preStop tuning; accepted for the demo. |
+| Bootstrap drift (no clean re-plan) | **M4 step 0** (read-only plan before the bootstrap ABAC change) | M4 makes a bootstrap change. |
+| cert-manager renewal across a stop | M9 (renewal not due before teardown; the certificate is valid to Feb 2027) | |
+| P11 hook not registered; cloud key = local key | unchanged (owner; before M-AI for the key) | |
+
+M7 note: D-039 replaces Tempo with App Insights, so M7's "log → trace link in Grafana" would become a Log Analytics/App Insights correlation if M7 is kept (the owner may cut M5–M8 for pace; pending).
 
 Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables and the D-entries):
 
