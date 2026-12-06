@@ -668,7 +668,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   | Gap | Owner | Close by |
   |---|---|---|
   | D-017 budget may alert (50% = $25) on a busy month; raising it is optional given the short timeline | owner | optional |
-  | ~~~~ **Closed 2026-12-06 UTC:** 420m CPU (D-039, `docs/evidence/2026-12-06-keda-addon/`) | orchestrator | closed |
+  | ~~KEDA add-on's real requests: measure with `kubectl describe node` (Allocated resources) after enabling it~~ **Closed 2026-12-06 UTC:** 420m CPU (D-039, `docs/evidence/2026-12-06-keda-addon/`) | orchestrator | closed |
   | ~~Rotation step order not read from the azurerm 5.14.0 source~~ **Closed 2026-12-06 UTC:** observed at apply (two outage windows, see "Applied" below; evidence in `docs/evidence/2026-12-05-node-resize/`) | orchestrator | closed |
   | Dsv6 quota 10 vCPU: a surge upgrade at 2 D4 nodes needs 12. Request 10 → 16 (free, owner) or keep `node_max_count` 2 and accept that upgrades only succeed at 1 node | owner | before M4 close |
 - **Applied 2026-12-05/06 (verified):** PR #41 merged as 2013eb7; `apply.yml` run 47578409196: plan job 0 add / 1 change / 0 destroy; apply job approved by the owner at 23:56 UTC, `Modifications complete after 8m54s`, `Apply complete! Resources: 0 added, 1 changed, 0 destroyed`, finished 00:05:25 UTC.
