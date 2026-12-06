@@ -729,3 +729,22 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   | App Insights rendering of the queue hop (parent vs link) | orchestrator | A2 evidence |
   | App Insights per-GB price in centralus, and which daily cap binds (workspace vs App Insights) | orchestrator | before the App Insights apply |
   | ~~KEDA add-on's real resource requests (D-037 gap)~~ **Closed 2026-12-06 UTC (verified):** 420m CPU / 420Mi (2 replicas each of operator 100m, metrics-apiserver 100m, webhooks 10m); node at 2212m of 3860m requested, about 1.65 CPU free (`docs/evidence/2026-12-06-keda-addon/`) | orchestrator | closed |
+
+## D-040 Tracing implementation: manual storage spans, redaction, no distro logs/metrics (M4) — Accepted (orchestrator, 2026-12-06 UTC; implements D-039)
+- **Context:** D-039 chose App Insights via `azure-monitor-opentelemetry`. With the distro's defaults, the Azure SDK spans record the storage request URL (`url.full`) after the span has started. That URL contains the image ID (`img/<id>`, `PartitionKey='<id>'`), so a span processor can't redact it. Image IDs are capability links (`/i/<id>` is public and unguessable), so they must not reach telemetry.
+- **Decision:**
+  - All distro auto-instrumentation is **off**, including `azure_sdk`. FastAPI is instrumented explicitly (`FastAPIInstrumentor.instrument_app`) with a `server_request_hook` that redacts. Manual spans with fixed names and no ID attributes cover the storage calls:
+    - api: `blob.upload`, `table.insert`, `queue.publish` (PRODUCER);
+    - worker: `queue.process` (CONSUMER, parent = producer context plus a link), `blob.download`, `blob.upload`, `table.update`, `queue.delete`.
+  - **Redaction:** query strings and fragments are dropped. The segment after `/i/` or `/api/images/`, and any bare 22-character base62 segment, becomes `{id}`. Client and peer address and port, `url.query` and all captured headers are `REDACTED`. The header-capture env vars are cleared at startup (tested: no `X-API-Key` in any span). `/healthz` and `/readyz` produce no spans. Redaction runs in the instrumentation hook (span-start alone is overwritten by the ASGI middleware, which was caught in testing) and in a `RedactingSpanProcessor` as a backstop.
+  - **Distro logs and metrics are not exported:** Prometheus already covers metrics, and log lines contain image IDs. Live metrics, performance counters, offline storage (it would spool to `/tmp`, the api's 64 Mi upload volume) and browser JS injection (strict CSP) are off.
+  - **Sampling:** `OTEL_TRACES_SAMPLER=parentbased_always_on`, so the worker follows the api's decision across the queue hop. The distro's default rate-limited sampler ignores remote parents. Volume is bounded by the 0.2 GB/day caps.
+  - **Statsbeat** (the distro's SDK-usage telemetry to Microsoft) is off: `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL=true`.
+  - **Queue carrier:** only string `traceparent` (≤128 chars) and `tracestate` (≤512) are accepted. Anything else is dropped, and a bad carrier starts a new root trace, never a failed job. The dequeue count is recorded as `messaging.azure_storage_queue.message.dequeue_count` (not a standard OTel name).
+- **Alternatives:**
+  - Keep `azure_sdk` instrumentation and filter at export: the URL is set after start, so this would need a custom exporter. More code, more risk.
+  - Redact only at span start: verified not to work for FastAPI request spans.
+- **Known gaps:**
+  - Exception events (type, message, stack) aren't redacted. Our messages carry no IDs; Azure SDK error text was checked against docs only. **Untested** until real errors are traced.
+  - A real `configure_azure_monitor` run and the Entra token flow are **untested** until the deploy (A2 evidence).
+- **Status:** design-verified, with unit tests (206 pass) covering redaction, carrier handling, parent linkage and header capture.

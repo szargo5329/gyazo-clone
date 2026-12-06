@@ -4,16 +4,32 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import math
 from types import SimpleNamespace
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind, StatusCode
 from PIL import Image
 from prometheus_client import REGISTRY, CollectorRegistry
 
+from gyazo_worker import tracing
 from gyazo_worker.metrics import QueueDepthPoller, WorkerMetrics, start_metrics_server
 from gyazo_worker.processor import THUMB_MAX_PX, InvalidImageError, ThumbnailProcessor
-from gyazo_worker.worker import MAX_ATTEMPTS, AzureBackend, Job, handle, parse_message, run
+from gyazo_worker.worker import (
+    MAX_ATTEMPTS,
+    AzureBackend,
+    Job,
+    decode_message,
+    handle,
+    parse_message,
+    run,
+    trace_carrier,
+)
 
 
 def image_bytes(fmt: str, size=(800, 400), mode="RGB", frames: int = 1) -> bytes:
@@ -419,3 +435,233 @@ def test_metrics_server_disabled_when_port_is_zero(monkeypatch):
 
     monkeypatch.setattr("gyazo_worker.metrics._start_http_server", must_not_bind)
     start_metrics_server(0)
+
+
+def test_max_dequeue_count_gauge_tracks_the_last_poll(metrics):
+    m, registry = metrics
+    assert registry.get_sample_value("worker_max_dequeue_count") == 0
+    seen: list[float | None] = []
+    polls = iter([[Job("a", 1, raw=None), Job("b", 3, raw=None), Job("c", 2, raw=None)], []])
+    stopper = SimpleNamespace(stopped=False)
+
+    class Backend(FakeBackend):
+        def receive(self, max_messages: int) -> list[Job]:
+            seen.append(registry.get_sample_value("worker_max_dequeue_count"))
+            batch = next(polls, None)
+            if batch is None:
+                stopper.stopped = True
+                return []
+            return batch
+
+    blobs = {f"img/{i}": image_bytes("PNG", size=(8, 8)) for i in "abc"}
+    run(Backend(blobs), ThumbnailProcessor(), stopper, idle_sleep=0, metrics=m)
+    assert seen == [0, 3, 0]  # before any poll, after the batch, after the empty poll
+
+
+def test_max_dequeue_count_keeps_value_when_receive_fails(metrics, monkeypatch):
+    m, registry = metrics
+    m.max_dequeue_count.set(4)
+    stopper = SimpleNamespace(stopped=False)
+
+    class Backend(FakeBackend):
+        def receive(self, max_messages: int) -> list[Job]:
+            stopper.stopped = True
+            raise ConnectionError("queue down")
+
+    monkeypatch.setattr("gyazo_worker.worker.time.sleep", lambda s: None)
+    run(Backend({}), ThumbnailProcessor(), stopper, idle_sleep=0, metrics=m)
+    assert registry.get_sample_value("worker_max_dequeue_count") == 4
+
+
+# --- tracing (D-039) -------------------------------------------------------------
+# One SDK tracer provider per process (OTel allows setting the global once); each test
+# module adds its own in-memory exporter and clears it per test.
+
+TRACE_ID = "ab" * 16  # low-entropy fakes
+PARENT_SPAN_ID = "cd" * 8
+TRACEPARENT = f"00-{TRACE_ID}-{PARENT_SPAN_ID}-01"
+_GLOBAL_SPANS = InMemorySpanExporter()
+_global_installed = False
+
+
+@pytest.fixture
+def spans() -> InMemorySpanExporter:
+    global _global_installed
+    if not _global_installed:
+        provider = trace.get_tracer_provider()
+        if not isinstance(provider, TracerProvider):
+            provider = TracerProvider()
+            trace.set_tracer_provider(provider)
+        provider.add_span_processor(SimpleSpanProcessor(_GLOBAL_SPANS))
+        _global_installed = True
+    _GLOBAL_SPANS.clear()
+    return _GLOBAL_SPANS
+
+
+def process_span(spans: InMemorySpanExporter):
+    (span,) = [s for s in spans.get_finished_spans() if s.name == "queue.process"]
+    return span
+
+
+def test_process_span_continues_the_producer_trace(spans, metrics):
+    m, _ = metrics
+    backend = FakeBackend({"img/abc": image_bytes("PNG")})
+    job = Job("abc", 2, raw=None, message_id="msg-1", trace={"traceparent": TRACEPARENT})
+    assert handle(job, backend, ThumbnailProcessor(), m) == "done"
+    span = process_span(spans)
+    assert span.kind == SpanKind.CONSUMER
+    assert span.parent.trace_id == int(TRACE_ID, 16)
+    assert span.parent.span_id == int(PARENT_SPAN_ID, 16)
+    assert span.parent.is_remote
+    assert span.context.trace_id == int(TRACE_ID, 16)  # same trace as the api request
+    (link,) = span.links
+    assert (link.context.trace_id, link.context.span_id) == (
+        int(TRACE_ID, 16),
+        int(PARENT_SPAN_ID, 16),
+    )
+    assert dict(span.attributes) == {
+        "messaging.system": "azure_storage_queue",
+        "messaging.operation.type": "process",
+        "messaging.azure_storage_queue.message.dequeue_count": 2,
+        "messaging.message.id": "msg-1",
+        "gyazo.job.result": "ok",
+    }
+    assert span.status.status_code == StatusCode.UNSET
+    assert "abc" not in json.dumps(dict(span.attributes))
+
+
+@pytest.mark.parametrize(
+    "carrier",
+    [
+        {},
+        {"traceparent": "garbage"},
+        {"traceparent": "00-" + "0" * 32 + "-" + "0" * 16 + "-01"},  # invalid all-zero IDs
+        {"tracestate": "k=v"},
+    ],
+)
+def test_missing_or_bad_carrier_still_processes_as_a_new_trace(spans, metrics, carrier):
+    m, _ = metrics
+    backend = FakeBackend({"img/abc": image_bytes("PNG")})
+    job = Job("abc", 1, raw=None, trace=carrier)
+    assert handle(job, backend, ThumbnailProcessor(), m) == "done"
+    span = process_span(spans)
+    assert span.parent is None and span.links == ()
+    assert "messaging.message.id" not in span.attributes
+
+
+def test_process_span_records_failure_and_keeps_retry_behaviour(spans, metrics):
+    m, _ = metrics
+    backend = FakeBackend({})
+    backend.fail_download = True
+    job = Job("abc", 1, raw=None, trace={"traceparent": TRACEPARENT})
+    assert handle(job, backend, ThumbnailProcessor(), m) == "retry"
+    assert backend.deleted == []  # unchanged: left for the visibility timeout
+    span = process_span(spans)
+    assert span.status.status_code == StatusCode.ERROR
+    assert span.attributes["gyazo.job.result"] == "error"
+    (event,) = [e for e in span.events if e.name == "exception"]
+    assert event.attributes["exception.type"] == "ConnectionError"
+
+
+def test_poison_job_span_is_an_error(spans, metrics):
+    m, _ = metrics
+    job = Job("abc", MAX_ATTEMPTS + 1, raw=None)
+    assert handle(job, FakeBackend({}), ThumbnailProcessor(), m) == "failed"
+    span = process_span(spans)
+    assert span.status.status_code == StatusCode.ERROR
+    assert span.attributes["gyazo.job.result"] == "poison"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (None, {}),
+        ({"id": VALID_ID}, {}),  # pre-tracing message
+        ({"id": VALID_ID, "trace": "00-abc"}, {}),
+        ({"id": VALID_ID, "trace": ["traceparent"]}, {}),
+        ({"id": VALID_ID, "trace": {"traceparent": 5}}, {}),
+        ({"id": VALID_ID, "trace": {"traceparent": ""}}, {}),
+        ({"id": VALID_ID, "trace": {"traceparent": "x" * 129}}, {}),
+        ({"id": VALID_ID, "trace": {"traceparent": TRACEPARENT}}, {"traceparent": TRACEPARENT}),
+        (
+            {"id": VALID_ID, "trace": {"traceparent": TRACEPARENT, "tracestate": "k=v"}},
+            {"traceparent": TRACEPARENT, "tracestate": "k=v"},
+        ),
+        (  # baggage and unknown keys are never passed to the propagator
+            {"id": VALID_ID, "trace": {"traceparent": TRACEPARENT, "baggage": "k=v", "x": "y"}},
+            {"traceparent": TRACEPARENT},
+        ),
+        ({"id": VALID_ID, "trace": {"tracestate": "k=" + "v" * 600}}, {}),
+    ],
+)
+def test_trace_carrier_is_validated(body, expected):
+    assert trace_carrier(body) == expected
+
+
+def test_parse_message_accepts_messages_with_and_without_trace():
+    with_trace = b64(json.dumps({"id": VALID_ID, "trace": {"traceparent": TRACEPARENT}}))
+    assert parse_message(with_trace) == VALID_ID
+    assert parse_message(b64(json.dumps({"id": VALID_ID, "trace": 7}))) == VALID_ID
+    assert decode_message(b64("[1]")) is None
+
+
+def test_receive_attaches_carrier_and_message_id(metrics):
+    m, _ = metrics
+    messages = [
+        SimpleNamespace(
+            id="m1",
+            content=b64(json.dumps({"id": VALID_ID, "trace": {"traceparent": TRACEPARENT}})),
+            dequeue_count=3,
+        ),
+        SimpleNamespace(id="m2", content=b64(json.dumps({"id": VALID_ID})), dequeue_count=1),
+        SimpleNamespace(
+            id="m3", content=b64(json.dumps({"id": VALID_ID, "trace": "junk"})), dequeue_count=1
+        ),
+    ]
+
+    class Queue:
+        def receive_messages(self, **kwargs):
+            return messages
+
+    backend = AzureBackend.__new__(AzureBackend)  # skip __init__: no Azure clients
+    backend._queue = Queue()
+    backend._visibility = 60
+    backend._metrics = m
+    jobs = backend.receive(8)
+    assert [(j.message_id, j.dequeue_count, j.trace) for j in jobs] == [
+        ("m1", 3, {"traceparent": TRACEPARENT}),
+        ("m2", 1, {}),
+        ("m3", 1, {}),
+    ]
+
+
+def test_tracing_is_a_noop_without_connection_string(monkeypatch):
+    import azure.monitor.opentelemetry as distro
+
+    def must_not_configure(**kwargs):
+        raise AssertionError("configured Azure Monitor without a connection string")
+
+    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    monkeypatch.setattr(distro, "configure_azure_monitor", must_not_configure)
+    assert tracing.configure_tracing() is False
+
+
+def test_tracing_configures_entra_auth_and_no_auto_instrumentation(monkeypatch):
+    import azure.monitor.opentelemetry as distro
+    from azure.identity import ManagedIdentityCredential
+
+    calls: list[dict] = []
+    monkeypatch.setattr(distro, "configure_azure_monitor", lambda **kw: calls.append(kw))
+    monkeypatch.setenv(
+        "APPLICATIONINSIGHTS_CONNECTION_STRING",
+        "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+    )
+    monkeypatch.setenv("AZURE_CLIENT_ID", "00000000-0000-0000-0000-000000000001")
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    assert tracing.configure_tracing() is True
+    (kw,) = calls
+    assert isinstance(kw["credential"], ManagedIdentityCredential)
+    assert kw["resource"].attributes["service.name"] == "gyazo-worker"
+    assert all(o == {"enabled": False} for o in kw["instrumentation_options"].values())
+    assert "azure_sdk" in kw["instrumentation_options"]
+    assert kw["disable_logging"] and kw["disable_metrics"] and kw["disable_offline_storage"]

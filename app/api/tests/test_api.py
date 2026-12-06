@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 from prometheus_client import CollectorRegistry
 
+from gyazo_api import tracing
 from gyazo_api.config import Settings
 from gyazo_api.images import ID_LENGTH, is_valid_id, new_image_id, sniff_image_type
 from gyazo_api.main import create_app
@@ -23,7 +31,7 @@ from gyazo_api.metrics import (
     start_metrics_server,
     status_class,
 )
-from gyazo_api.storage import ImageRecord
+from gyazo_api.storage import ImageRecord, job_message
 
 KEY = "fake" * 5  # obviously fake, low entropy: not a secret (and gitleaks agrees)
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -627,3 +635,182 @@ def test_settings_metrics_port(monkeypatch):
     assert Settings.from_env().metrics_port == 0
     monkeypatch.setenv("METRICS_PORT", "9100")
     assert Settings.from_env().metrics_port == 9100
+
+
+# --- tracing (D-039) -------------------------------------------------------------
+# One SDK tracer provider per process (OTel allows setting the global once); each test
+# module adds its own in-memory exporter and clears it per test. No network: the Azure
+# Monitor distro's configure function is replaced by a recorder.
+
+# Flags may be 01 or 03 (sampled + W3C level-2 "random trace id").
+TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+FAKE_CONN = "InstrumentationKey=00000000-0000-0000-0000-000000000000"
+FAKE_CLIENT_ID = "00000000-0000-0000-0000-000000000001"
+_GLOBAL_SPANS = InMemorySpanExporter()
+_global_installed = False
+
+
+@pytest.fixture
+def spans() -> InMemorySpanExporter:
+    global _global_installed
+    if not _global_installed:
+        provider = trace.get_tracer_provider()
+        if not isinstance(provider, TracerProvider):
+            provider = TracerProvider()
+            trace.set_tracer_provider(provider)
+        provider.add_span_processor(SimpleSpanProcessor(_GLOBAL_SPANS))
+        _global_installed = True
+    _GLOBAL_SPANS.clear()
+    return _GLOBAL_SPANS
+
+
+class RecordingQueue:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send_message(self, content: str) -> None:
+        self.sent.append(content)
+
+
+def queue_store():
+    from gyazo_api.storage import AzureStore
+
+    store = AzureStore.__new__(AzureStore)  # skip __init__: no Azure clients
+    store._s = make_settings()
+    store._queue = RecordingQueue()
+    return store
+
+
+def test_enqueue_injects_traceparent_of_the_publish_span(spans):
+    store = queue_store()
+    image_id = new_image_id()
+    with trace.get_tracer("test").start_as_current_span("POST /upload") as request_span:
+        store.enqueue(image_id)
+    body = json.loads(store._queue.sent[0])
+    assert body["id"] == image_id
+    match = TRACEPARENT.match(body["trace"]["traceparent"])
+    assert match, body
+    (publish,) = [s for s in spans.get_finished_spans() if s.name == "queue.publish"]
+    assert publish.kind == SpanKind.PRODUCER
+    assert publish.parent.span_id == request_span.get_span_context().span_id
+    # The carrier is the publish span's own context: the worker becomes its child.
+    assert int(match.group(1), 16) == publish.context.trace_id
+    assert int(match.group(2), 16) == publish.context.span_id
+    assert dict(publish.attributes) == {
+        "messaging.system": "azure_storage_queue",
+        "messaging.destination.name": "image-jobs",
+        "messaging.operation.type": "publish",
+    }
+    assert image_id not in json.dumps(dict(publish.attributes))
+
+
+def test_job_message_without_active_span_is_the_old_format():
+    assert json.loads(job_message("A1b2C3d4E5f6G7h8I9j0Kl")) == {"id": "A1b2C3d4E5f6G7h8I9j0Kl"}
+
+
+def test_tracing_is_a_noop_without_connection_string(monkeypatch):
+    import azure.monitor.opentelemetry as distro
+
+    def must_not_configure(**kwargs):
+        raise AssertionError("configured Azure Monitor without a connection string")
+
+    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    monkeypatch.setattr(distro, "configure_azure_monitor", must_not_configure)
+    assert tracing.configure_tracing() is False
+
+
+@pytest.fixture
+def distro_calls(monkeypatch) -> list[dict]:
+    import azure.monitor.opentelemetry as distro
+
+    calls: list[dict] = []
+    monkeypatch.setattr(distro, "configure_azure_monitor", lambda **kw: calls.append(kw))
+    monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING", FAKE_CONN)
+    monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    return calls
+
+
+def test_tracing_configures_entra_auth_redaction_and_no_auto_instrumentation(
+    monkeypatch, distro_calls
+):
+    from azure.identity import ManagedIdentityCredential
+
+    monkeypatch.setenv("AZURE_CLIENT_ID", FAKE_CLIENT_ID)
+    assert tracing.configure_tracing() is True
+    (kw,) = distro_calls
+    assert kw["connection_string"] == FAKE_CONN
+    assert isinstance(kw["credential"], ManagedIdentityCredential)
+    assert kw["resource"].attributes["service.name"] == "gyazo-api"
+    assert any(isinstance(p, tracing.RedactingSpanProcessor) for p in kw["span_processors"])
+    options = kw["instrumentation_options"]
+    for lib in ("azure_sdk", "fastapi", "requests", "urllib", "urllib3", "httpx"):
+        assert options[lib] == {"enabled": False}
+    assert kw["disable_logging"] and kw["disable_metrics"] and kw["disable_offline_storage"]
+    assert kw["enable_live_metrics"] is False
+    assert "sampling_ratio" not in kw  # sampling comes from OTEL_TRACES_SAMPLER(_ARG)
+
+
+def test_tracing_without_client_id_uses_default_credential(monkeypatch, distro_calls):
+    from azure.identity import DefaultAzureCredential
+
+    monkeypatch.delenv("AZURE_CLIENT_ID", raising=False)
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "gyazo-api-canary")
+    tracing.configure_tracing()
+    assert isinstance(distro_calls[0]["credential"], DefaultAzureCredential)
+    assert distro_calls[0]["resource"].attributes["service.name"] == "gyazo-api-canary"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("/i/A1b2C3d4E5f6G7h8I9j0Kl", "/i/{id}"),
+        ("http://h:8000/i/A1b2C3d4E5f6G7h8I9j0Kl?sig=x", "http://h:8000/i/{id}"),
+        ("/i/not-quite-an-id", "/i/{id}"),
+        ("/api/images/A1b2C3d4E5f6G7h8I9j0Kl", "/api/images/{id}"),
+        ("/upload?x=1#frag", "/upload"),
+        ("/img/A1b2C3d4E5f6G7h8I9j0Kl", "/img/{id}"),
+        ("/assets/index-abc.js", "/assets/index-abc.js"),
+        ("GET /i/{image_id}", "GET /i/{image_id}"),  # a template is not an ID
+    ],
+)
+def test_scrub_url(url, expected):
+    assert tracing.scrub_url(url) == expected
+
+
+def test_server_spans_never_carry_ids_queries_keys_or_headers(monkeypatch, distro_calls, store):
+    """End to end through the real FastAPI instrumentation, with header capture requested
+    by env: configure_tracing must strip that, and the processor must redact URLs."""
+    monkeypatch.setenv("OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST", ".*")
+    monkeypatch.setenv("OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_RESPONSE", ".*")
+    tracing.configure_tracing()
+    assert "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST" not in os.environ
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(distro_calls[0]["span_processors"][0])
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    app = create_app(make_settings(), store, metrics=HttpMetrics(CollectorRegistry()))
+    tracing.instrument_app(app, tracer_provider=provider)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    image_id = client.post("/upload", headers={"X-API-Key": KEY}, files={"file": PNG}).json()["id"]
+    assert client.get(f"/i/{image_id}?sig=leak", follow_redirects=False).status_code == 302
+    assert client.get(f"/api/images/{image_id}").status_code == 200
+    client.get("/healthz")
+    client.get("/readyz")
+
+    finished = exporter.get_finished_spans()
+    by_name = {s.name: s for s in finished}
+    assert set(by_name) == {"POST /upload", "GET /i/{image_id}", "GET /api/images/{image_id}"}
+    view = by_name["GET /i/{image_id}"]
+    assert view.kind == SpanKind.SERVER
+    assert view.attributes["http.route"] == "/i/{image_id}"
+    assert view.attributes.get("http.target", view.attributes.get("url.path")) == "/i/{id}"
+    for span in finished:
+        dump = json.dumps({"name": span.name, **dict(span.attributes)}, default=str)
+        for secret in (image_id, KEY, "leak", "x-api-key"):
+            assert secret.lower() not in dump.lower(), (secret, dump)
+        for key in ("client.address", "net.peer.ip", "url.query"):
+            assert span.attributes.get(key, tracing.REDACTED) == tracing.REDACTED
+        assert not any(k.startswith("http.request.header.") for k in span.attributes)
+        assert not any(k.startswith("http.response.header.") for k in span.attributes)
