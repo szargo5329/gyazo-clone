@@ -363,7 +363,7 @@ class PeakHold:
     def __init__(
         self,
         setter: Callable[[float], None],
-        hold: float = 90.0,  # > the 60s default JOB_VISIBILITY_TIMEOUT, plus a margin
+        hold: float = 90.0,  # run() passes JOB_VISIBILITY_TIMEOUT + 30
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._set, self._hold, self._clock = setter, hold, clock
@@ -385,7 +385,9 @@ def run(
 ) -> None:
     m = metrics or default_metrics()
     depth = QueueDepthPoller(backend.queue_depth, m)
-    dequeue_gauge = PeakHold(m.max_dequeue_count.set)
+    # Hold longer than the time a retried job stays invisible, whatever it is configured to.
+    visibility = int(os.environ.get("JOB_VISIBILITY_TIMEOUT", "60"))
+    dequeue_gauge = PeakHold(m.max_dequeue_count.set, hold=visibility + 30)
     while not stopper.stopped:
         depth.maybe_refresh()  # cheap no-op except once per interval; never raises
         try:
