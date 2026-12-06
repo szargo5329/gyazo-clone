@@ -1,0 +1,62 @@
+# Queue-driven worker scaling with the managed KEDA add-on (D-039, docs/m4-plan.md item 2).
+#
+# Auth: KEDA's operator (kube-system/keda-operator, owned by the add-on) reads the queue
+# length as id-gyazo-keda-<env> through workload identity. That identity has Storage Queue
+# Data Reader on the image-jobs queue only (infra/terraform/modules/identity), federated to
+# system:serviceaccount:kube-system:keda-operator. No connection string or key: shared-key
+# access is disabled on the storage account.
+# Caveat (D-039): the operator is cluster-wide, so any TriggerAuthentication in any
+# namespace that names this identity can use it. Only the orchestrator creates them here.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: worker-queue
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-worker
+    app.kubernetes.io/component: worker
+spec:
+  podIdentity:
+    provider: azure-workload
+    # FILL BEFORE APPLY: client ID of id-gyazo-keda-<env>, from
+    #   terraform -chdir=infra/terraform/envs/dev output -raw keda_identity_client_id
+    # A client ID is an identifier, not a secret (same as serviceaccounts.yaml). The
+    # placeholder is deliberately not a GUID, so an unfilled apply fails visibly (expected:
+    # the ScaledObject reports a token error and the HPA can't scale; untested).
+    identityId: FILL-FROM-TERRAFORM-OUTPUT-keda_identity_client_id
+---
+# Scales Deployment worker on the approximate number of visible messages in image-jobs.
+# KEDA creates and owns an HPA (keda-hpa-worker); the Deployment has no spec.replicas.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-worker
+    app.kubernetes.io/component: worker
+spec:
+  scaleTargetRef:
+    name: worker
+  # Queue checked every 30 s.
+  pollingInterval: 30
+  # cooldownPeriod only governs the last step to 0 replicas, which minReplicaCount 1 rules
+  # out; it's set for when scale-to-zero is tried. Scale-down from 3 to 1 follows the HPA's
+  # default 300 s stabilization window.
+  cooldownPeriod: 300
+  # 1, not 0: no cold start, and the stuck-job alert keeps a worker to report from.
+  minReplicaCount: 1
+  # Abuse cap (spec) and node headroom: 3 x 50m CPU request; must fit one node, since the
+  # cluster autoscaler max is 2 and is not raised for this (docs/m4-plan.md).
+  maxReplicaCount: 3
+  triggers:
+    - type: azure-queue
+      metadata:
+        # Must match the worker's STORAGE_ACCOUNT_NAME / STORAGE_QUEUE (worker.yaml).
+        accountName: stgyazodevpx0x8
+        queueName: image-jobs
+        # Target messages per replica: desired = ceil(queue length / 5), capped at 3.
+        queueLength: "5"
+        cloud: AzurePublicCloud
+      authenticationRef:
+        name: worker-queue

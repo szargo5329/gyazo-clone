@@ -10,10 +10,12 @@ M5, and ArgoCD applies it in M6.
 | `serviceaccounts.yaml` | `api` and `worker` service accounts with their identity client IDs (federated credentials in `infra/terraform/modules/identity`) |
 | `secretproviderclass.yaml` | SecretProviderClass `owner-api-key` (names the secret, holds no value; allowlisted in the `block_secrets` hook). Key Vault `owner-api-key` mounted as a file through the Secrets Store CSI add-on, as the api identity. Never synced to a Kubernetes Secret |
 | `api.yaml` | API Deployment (1 replica) + ClusterIP Service `api:80` → 8000 |
-| `worker.yaml` | Worker Deployment (1 replica, no Service, no probes; see the header comment) |
+| `worker.yaml` | Worker Deployment (no `spec.replicas`: KEDA owns the count; no Service, no probes; see the header comment) |
 | `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); api/worker port 9100 only from the managed Prometheus collector (`kube-system`, `rsName: ama-metrics`); egress DNS + TCP 443 |
 | `kustomization.yaml` | File list, common labels, `images:` pinned by digest (hand-pinned now; CI later) |
-| `monitoring/` | PodMonitors (`azmonitoring.coreos.com/v1`) for api and worker on the named `metrics` port (9100). Its own kustomization because the CRD comes from the AKS metrics add-on (D-032); apply after the add-on is enabled: `kubectl apply -k deploy/manifests/monitoring` |
+| `monitoring/` | PodMonitors (`azmonitoring.coreos.com/v1`) for api and worker on the named `metrics` port (9100), and for the Gateway's Envoy proxies (`:19001/stats/prometheus`, keep-list of the SLI series only, D-039). Its own kustomization because the CRD comes from the AKS metrics add-on (D-032); apply after the add-on is enabled: `kubectl apply -k deploy/manifests/monitoring` |
+| `keda/` | TriggerAuthentication (`azure-workload`, the KEDA identity) and ScaledObject: worker 1..3 replicas on the `image-jobs` queue length (D-039). Own kustomization (add-on CRDs; ships in the IAM batch). Fill `identityId` from `terraform output -raw keda_identity_client_id` first |
+| `../appinsights/` | Not in this directory (kustomize forbids an overlay inside its own base): `deploy/appinsights` overlays this one with a ConfigMap from a git-ignored `deploy/appinsights/.env.appinsights` (App Insights connection string) plus SDK settings, and `envFrom` on api and worker (D-039). Once traces are live, deploy with `kubectl apply -k deploy/appinsights` instead of this directory |
 | `smoke/` | In-cluster smoke test Job (D-030). Its own kustomization, not included here, so a routine apply doesn't create it; see `smoke/README.md` |
 
 ## Prerequisites
@@ -54,9 +56,10 @@ when you test through port-forward. Set `PUBLIC_BASE_URL` for the smoke test, or
 
 ## Not here yet
 - Gateway (Envoy Gateway, HTTPRoute, rate limit) and TLS (cert-manager): see `deploy/edge`.
-- Alert rules and recording rules (managed Prometheus rule groups): later in M3/M4 (D-032).
+- Alert rules live in `observability/rules/slo.yml` (Terraform rule groups, D-039), not here.
 - Digest pinning in CI (`kustomize edit set image`) and image scanning.
 - 2 API replicas + PodDisruptionBudget: when the node pool has room.
-- KEDA scaling of the worker on queue length, and worker hang detection: M4.
+- Worker hang detection: the stuck-job alert (observability/rules/slo.yml) needs the
+  worker's `worker_max_dequeue_count` gauge (M4 app work).
 - Owner key rotation: the CSI add-on refreshes the file, but the API reads it once at
   startup, so a new key needs `kubectl -n gyazo rollout restart deploy/api`.

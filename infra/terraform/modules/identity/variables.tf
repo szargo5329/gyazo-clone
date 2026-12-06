@@ -38,6 +38,11 @@ variable "key_vault_id" {
   type        = string
 }
 
+variable "app_insights_id" {
+  description = "ID of the Application Insights resource (scope of the api/worker Monitoring Metrics Publisher grants)."
+  type        = string
+}
+
 variable "oidc_issuer_url" {
   description = "OIDC issuer URL of the AKS cluster (issuer of the federated credentials)."
   type        = string
@@ -65,6 +70,18 @@ variable "smoke_service_account" {
   description = "Kubernetes service account name used by the in-cluster smoke-test Job (D-030)."
   type        = string
   default     = "smoke"
+}
+
+variable "keda_namespace" {
+  description = "Namespace of the managed KEDA add-on's operator (federated credential subject)."
+  type        = string
+  default     = "kube-system"
+}
+
+variable "keda_service_account" {
+  description = "Service account of the managed KEDA add-on's operator (federated credential subject)."
+  type        = string
+  default     = "keda-operator"
 }
 
 variable "tags" {

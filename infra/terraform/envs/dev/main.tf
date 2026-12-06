@@ -99,7 +99,11 @@ module "monitoring" {
   cluster_id          = module.aks.id
   cluster_name        = module.aks.name
   dashboard_json      = file("${path.module}/../../../../observability/dashboards/gyazo-red.json")
-  tags                = local.tags
+  # D-039: the same file promtool tests in CI, so the deployed rules can't drift from it.
+  alert_rules_yaml = file("${path.module}/../../../../observability/rules/slo.yml")
+  # true only during experiment 2 (short-window rule); false sends no experiment noise.
+  experiment_alerts_enabled = false
+  tags                      = local.tags
 }
 
 module "identity" {
@@ -113,6 +117,7 @@ module "identity" {
   image_jobs_queue_id = module.storage.image_jobs_queue_id
   images_table_id     = module.storage.images_table_id
   key_vault_id        = module.keyvault.id
+  app_insights_id     = module.monitoring.app_insights_id
   oidc_issuer_url     = module.aks.oidc_issuer_url
   tags                = local.tags
 }

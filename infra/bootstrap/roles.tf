@@ -27,14 +27,22 @@ locals {
   # control-plane UAMI, only at rg-<env> scope.
   #
   # Storage Queue Data Reader (D-032): queues/read (queue metadata, approximate message
-  # count) plus messages/read (peek). Review rule: worker identity only, image-jobs queue
-  # scope only (ABAC can't enforce scope below the RG).
+  # count) plus messages/read (peek). Review rule: worker and KEDA (D-039) identities only,
+  # image-jobs queue scope only (ABAC can't enforce scope below the RG).
+  #
+  # Monitoring Metrics Publisher (D-039): data actions Microsoft.Insights/Metrics/Write and
+  # Telemetry/Write (send traces to Application Insights over Entra once local auth is
+  # off); control-plane actions are only Insights/Register/Action, Support/* and
+  # resourceGroups/read (built-in definition, read with az role definition list on
+  # 2026-12-05). No read of telemetry. Review rule: api and worker identities only,
+  # appi-gyazo-<env> scope only (ABAC can't enforce scope below the RG).
   delegable_role_names = toset([
     "Network Contributor",
     "Storage Blob Data Contributor",
     "Storage Queue Data Message Sender",
     "Storage Queue Data Message Processor",
-    "Storage Queue Data Reader", # worker queue-depth metric, queue scope (D-032)
+    "Storage Queue Data Reader",    # worker queue-depth metric + KEDA scaler, queue scope (D-032, D-039)
+    "Monitoring Metrics Publisher", # api/worker trace export, App Insights scope (D-039)
     "Storage Table Data Contributor",
     "Storage Blob Delegator",
     "Key Vault Secrets User",

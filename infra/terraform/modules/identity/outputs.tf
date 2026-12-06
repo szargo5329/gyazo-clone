@@ -42,3 +42,18 @@ output "smoke_principal_id" {
   description = "Principal (object) ID of the smoke-test workload identity."
   value       = azurerm_user_assigned_identity.smoke.principal_id
 }
+
+output "keda_identity_id" {
+  description = "Resource ID of the KEDA operator identity (D-039)."
+  value       = azurerm_user_assigned_identity.keda.id
+}
+
+output "keda_client_id" {
+  description = "Client ID of the KEDA operator identity: keda-operator ServiceAccount annotation and TriggerAuthentication identityId (D-039)."
+  value       = azurerm_user_assigned_identity.keda.client_id
+}
+
+output "keda_principal_id" {
+  description = "Principal (object) ID of the KEDA operator identity."
+  value       = azurerm_user_assigned_identity.keda.principal_id
+}

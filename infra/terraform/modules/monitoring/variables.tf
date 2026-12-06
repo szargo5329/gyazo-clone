@@ -43,6 +43,34 @@ variable "dashboard_json" {
   }
 }
 
+variable "alert_rules_yaml" {
+  description = "Prometheus rule file (YAML string, observability/rules/slo.yml); one alert rule group is created per group in it."
+  type        = string
+
+  validation {
+    condition     = can(yamldecode(var.alert_rules_yaml).groups[0].rules)
+    error_message = "The alert_rules_yaml value must be a Prometheus rule file with at least one group."
+  }
+}
+
+variable "experiment_alerts_enabled" {
+  description = "Enable the alert rules labelled severity=experiment (short-window rules for failure experiments, D-039). Keep false outside an experiment."
+  type        = bool
+  default     = false
+}
+
+variable "log_daily_quota_gb" {
+  description = "Daily ingestion cap of the Log Analytics workspace in GB (cost backstop, D-039)."
+  type        = number
+  default     = 0.2
+}
+
+variable "appinsights_daily_cap_gb" {
+  description = "Daily data cap of Application Insights in GB (cost backstop, D-039)."
+  type        = number
+  default     = 0.2
+}
+
 variable "tags" {
   description = "Tags applied to every taggable resource."
   type        = map(string)

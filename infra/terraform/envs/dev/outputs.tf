@@ -43,6 +43,17 @@ output "smoke_identity_client_id" {
   value       = module.identity.smoke_client_id
 }
 
+output "keda_identity_client_id" {
+  description = "Client ID of id-gyazo-keda-<env>: kube-system/keda-operator ServiceAccount annotation and the TriggerAuthentication identityId in deploy/manifests/keda (D-039)."
+  value       = module.identity.keda_client_id
+}
+
+output "app_insights_connection_string" {
+  description = "Application Insights connection string for deploy/appinsights/.env.appinsights (identifier once local auth is off; not committed). Read with terraform output -raw."
+  value       = module.monitoring.app_insights_connection_string
+  sensitive   = true
+}
+
 output "aks_cluster_name" {
   description = "AKS cluster name (az aks get-credentials -n)."
   value       = module.aks.name

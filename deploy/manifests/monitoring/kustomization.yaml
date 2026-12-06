@@ -14,3 +14,5 @@ labels:
 
 resources:
   - podmonitors.yaml
+  # Edge SLI (D-039). Needs deploy/edge applied (envoy-gateway-system, Gateway edge/public).
+  - envoy-podmonitor.yaml

@@ -1,0 +1,124 @@
+# Alert rules for M4 (D-039, docs/m4-plan.md A3/A4/A6). The single source of truth:
+#   - CI: `promtool check rules` + `promtool test rules observability/rules/slo_test.yml`
+#     (job "promtool rules test" in .github/workflows/pr.yml).
+#   - Terraform: infra/terraform/modules/monitoring reads this file with yamldecode() and
+#     creates one azurerm_monitor_alert_prometheus_rule_group per group below.
+# So the tested PromQL and the deployed PromQL can't drift.
+#
+# Plain Prometheus rule format only (promtool rejects unknown fields). Azure-specific
+# settings are derived in Terraform:
+#   - labels.severity -> Azure alert severity: page = 1 (Error), ticket = 2 (Warning),
+#     experiment = 3 (Informational).
+#   - rules with severity "experiment" are enabled only while the Terraform variable
+#     experiment_alerts_enabled is true (experiment 2), so they don't send noise otherwise.
+#   - `for` must be a whole number of s, m or h (converted to ISO 8601, e.g. 2m -> PT2M).
+#   - every alert notifies the action group ag-gyazo-<env> and auto-resolves.
+#
+# Managed Prometheus adds target labels (cluster, namespace, pod, job, instance) to every
+# series; the expressions aggregate with sum()/max() so the result doesn't depend on them
+# or on how many proxy/worker pods exist.
+groups:
+  # Edge availability SLO: 99.5% of requests on the public HTTPS listener over 30 days are
+  # not 5xx (error budget 0.5%). Defined in observability/slo.md.
+  #
+  # SLI series: envoy_http_downstream_rq_xx, the per-listener response count Envoy reports
+  # by status class (label envoy_response_code_class "1".."5"). Downstream, not upstream
+  # (envoy_cluster_upstream_rq_xx), so Envoy's own 5xx (no healthy upstream, upstream
+  # timeout/reset) count as errors too: this is what clients see.
+  # envoy_http_conn_manager_prefix="https-10443" is the Gateway's https listener (443 on
+  # the Service, 10443 in the pod). That excludes the http listener (redirects, ACME), the
+  # admin listener and Envoy Gateway's own readiness/stats listeners (eg-ready-http,
+  # eg-stats-http), whose probe and scrape requests would otherwise dilute the ratio.
+  # Names and labels verified 2026-12-05 against the live proxy's /stats/prometheus
+  # (read with kubectl get --raw); re-check in the workspace once the PodMonitor is live.
+  # Limitation: listener-level, so every route on the https listener counts, not only
+  # /upload and /i/<id> (Envoy's stats have no per-route status counter without access
+  # logs). 4xx (rate limit 429, body limit 413, bad key 401) are not errors.
+  #
+  # Multi-window, multi-burn-rate (Google SRE workbook, ch. 5): the long window proves the
+  # budget is really burning, the short window makes the alert reset soon after recovery.
+  # Thresholds = burn rate x (1 - 0.995): 14.4 x 0.005 = 0.072, 6 x 0.005 = 0.03.
+  # At 0 req/s both sides are 0/0 = NaN, so nothing fires (a ratio rule is blind without
+  # traffic; experiment 2 runs the load Job for that reason).
+  - name: edge-availability
+    rules:
+      # Page: 2% of the 30-day budget gone in 1 hour.
+      - alert: EdgeAvailabilityBurnRateCritical
+        expr: |
+          (
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5"}[1h]))
+            /
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}[1h]))
+          ) > (14.4 * 0.005)
+          and
+          (
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5"}[5m]))
+            /
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}[5m]))
+          ) > (14.4 * 0.005)
+        labels:
+          severity: page
+          slo: edge-availability
+        annotations:
+          summary: Edge availability SLO is burning error budget at over 14.4x (1h and 5m windows).
+          description: More than 7.2% of HTTPS requests at the Envoy edge returned 5xx over both the last hour and the last 5 minutes. At this rate the 30-day 99.5% budget is gone in about 2 days. Runbook in observability/slo.md.
+
+      # Ticket: 5% of the 30-day budget gone in 6 hours.
+      - alert: EdgeAvailabilityBurnRateHigh
+        expr: |
+          (
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5"}[6h]))
+            /
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}[6h]))
+          ) > (6 * 0.005)
+          and
+          (
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5"}[30m]))
+            /
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}[30m]))
+          ) > (6 * 0.005)
+        labels:
+          severity: ticket
+          slo: edge-availability
+        annotations:
+          summary: Edge availability SLO is burning error budget at over 6x (6h and 30m windows).
+          description: More than 3% of HTTPS requests at the Envoy edge returned 5xx over both the last 6 hours and the last 30 minutes. At this rate the 30-day 99.5% budget is gone in 5 days. Runbook in observability/slo.md.
+
+      # Experiment rule (experiment 2, A4): a short window so a few minutes of failures are
+      # enough to fire. Not an SLO alert; disabled outside experiments by Terraform
+      # (severity "experiment" + experiment_alerts_enabled).
+      - alert: EdgeErrorRatioExperiment
+        expr: |
+          (
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5"}[2m]))
+            /
+            sum(rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}[2m]))
+          ) > 0.10
+        for: 1m
+        labels:
+          severity: experiment
+          slo: edge-availability
+        annotations:
+          summary: Over 10% of edge HTTPS requests returned 5xx for 1 minute (experiment rule).
+          description: Short-window rule for failure experiments (experiments/02-*). Enabled only during an experiment.
+
+  # Stuck jobs (A6, M3 gap). Metric names from app/worker/gyazo_worker/metrics.py:
+  #   worker_jobs_total{result="poison"}: a job given up after MAX_ATTEMPTS (exported at 0
+  #     from start, so increase() works on a fresh pod).
+  #   worker_max_dequeue_count: the highest dequeue_count seen in the last poll. NOT in
+  #     metrics.py yet; added with the M4 app work (docs/m4-plan.md A6). Until then this
+  #     branch is simply absent and only the poison branch can fire.
+  # A dequeue count above 5 means a message keeps reappearing after its visibility timeout
+  # (a crash loop or a hang mid-job), even before it reaches the poison limit.
+  - name: worker
+    rules:
+      - alert: WorkerStuckJob
+        expr: |
+          sum(increase(worker_jobs_total{result="poison"}[10m])) > 0
+          or
+          max(worker_max_dequeue_count) > 5
+        labels:
+          severity: ticket
+        annotations:
+          summary: A worker job was poisoned or keeps being retried.
+          description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 5 times. Check the worker logs and the images table for status=failed.

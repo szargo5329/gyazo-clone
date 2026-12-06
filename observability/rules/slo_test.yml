@@ -1,0 +1,224 @@
+# Unit tests for slo.yml: promtool test rules observability/rules/slo_test.yml
+# (CI job "promtool rules test"). Each alert fires on a bad series and stays quiet on a
+# good one; the burn-rate tests also show that both windows are needed (a short blip
+# doesn't page, and the page clears soon after recovery); both branches of the stuck-job
+# OR are tested.
+#
+# Series notation: 'a+bxN' = a, a+b, ... (N+1 samples, one per evaluation_interval);
+# 'axN' = a repeated N+1 times. Counters are cumulative, as Envoy and the worker export them.
+# exp_labels = the rule's labels only: the expressions aggregate away the series labels.
+rule_files:
+  - slo.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Bad: 20% of HTTPS requests are 5xx for 7 hours (600 req/min). Every edge alert fires.
+  # The http and stats listeners are present to show they don't enter the ratio.
+  - name: edge sustained 5xx fires all edge alerts
+    interval: 1m
+    input_series:
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="2",pod="envoy-a"}'
+        values: '0+480x420'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5",pod="envoy-a"}'
+        values: '0+120x420'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="eg-stats-http",envoy_response_code_class="2",pod="envoy-a"}'
+        values: '0+100000x420'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: EdgeAvailabilityBurnRateCritical
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: edge-availability
+            exp_annotations:
+              summary: Edge availability SLO is burning error budget at over 14.4x (1h and 5m windows).
+              description: More than 7.2% of HTTPS requests at the Envoy edge returned 5xx over both the last hour and the last 5 minutes. At this rate the 30-day 99.5% budget is gone in about 2 days. Runbook in observability/slo.md.
+      - eval_time: 400m
+        alertname: EdgeAvailabilityBurnRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              slo: edge-availability
+            exp_annotations:
+              summary: Edge availability SLO is burning error budget at over 6x (6h and 30m windows).
+              description: More than 3% of HTTPS requests at the Envoy edge returned 5xx over both the last 6 hours and the last 30 minutes. At this rate the 30-day 99.5% budget is gone in 5 days. Runbook in observability/slo.md.
+      - eval_time: 70m
+        alertname: EdgeErrorRatioExperiment
+        exp_alerts:
+          - exp_labels:
+              severity: experiment
+              slo: edge-availability
+            exp_annotations:
+              summary: Over 10% of edge HTTPS requests returned 5xx for 1 minute (experiment rule).
+              description: Short-window rule for failure experiments (experiments/02-*). Enabled only during an experiment.
+
+  # Good: 0.1% 5xx, under the 0.5% budget. Nothing fires. Lots of 5xx on the http listener
+  # (not part of the SLI) must not count either.
+  - name: edge within budget stays quiet
+    interval: 1m
+    input_series:
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="2",pod="envoy-a"}'
+        values: '0+999x420'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5",pod="envoy-a"}'
+        values: '0+1x420'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="http-10080",envoy_response_code_class="5",pod="envoy-a"}'
+        values: '0+500x420'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: EdgeAvailabilityBurnRateCritical
+        exp_alerts: []
+      - eval_time: 400m
+        alertname: EdgeAvailabilityBurnRateHigh
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: EdgeErrorRatioExperiment
+        exp_alerts: []
+
+  # No traffic at all: 0/0 is NaN, so nothing fires (documented blind spot).
+  - name: edge without traffic stays quiet
+    interval: 1m
+    input_series:
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="2",pod="envoy-a"}'
+        values: '0x420'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5",pod="envoy-a"}'
+        values: '0x420'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: EdgeAvailabilityBurnRateCritical
+        exp_alerts: []
+      - eval_time: 400m
+        alertname: EdgeAvailabilityBurnRateHigh
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: EdgeErrorRatioExperiment
+        exp_alerts: []
+
+  # Short blip: 6 hours clean, then 3 minutes at 50% 5xx (600 req/min). The short windows
+  # are over threshold but the long ones are not (1h: ~4.8%, 6h: ~0.8%), so neither SLO
+  # alert fires. The experiment rule (2m window, for 1m) does: that's its purpose.
+  - name: edge short blip fires only the experiment rule
+    interval: 1m
+    input_series:
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="2",pod="envoy-a"}'
+        values: '0+600x380'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5",pod="envoy-a"}'
+        values: '0x360 600+600x2 1800x17'
+    alert_rule_test:
+      - eval_time: 363m
+        alertname: EdgeAvailabilityBurnRateCritical
+        exp_alerts: []
+      - eval_time: 363m
+        alertname: EdgeAvailabilityBurnRateHigh
+        exp_alerts: []
+      - eval_time: 363m
+        alertname: EdgeErrorRatioExperiment
+        exp_alerts:
+          - exp_labels:
+              severity: experiment
+              slo: edge-availability
+            exp_annotations:
+              summary: Over 10% of edge HTTPS requests returned 5xx for 1 minute (experiment rule).
+              description: Short-window rule for failure experiments (experiments/02-*). Enabled only during an experiment.
+
+  # Recovery: 70 minutes at 20% 5xx, then clean. 15 minutes later the 1h window is still
+  # over 7.2% but the 5m window is 0, so the page has cleared (the short window resets it).
+  # The ticket's 30m window still sees ~10%, so the ticket keeps firing for now.
+  - name: edge page clears after recovery
+    interval: 1m
+    input_series:
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="2",pod="envoy-a"}'
+        values: '0+480x70 34200+600x19'
+      - series: 'envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443",envoy_response_code_class="5",pod="envoy-a"}'
+        values: '0+120x70 8400x19'
+    alert_rule_test:
+      - eval_time: 69m
+        alertname: EdgeAvailabilityBurnRateCritical
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: edge-availability
+            exp_annotations:
+              summary: Edge availability SLO is burning error budget at over 14.4x (1h and 5m windows).
+              description: More than 7.2% of HTTPS requests at the Envoy edge returned 5xx over both the last hour and the last 5 minutes. At this rate the 30-day 99.5% budget is gone in about 2 days. Runbook in observability/slo.md.
+      - eval_time: 85m
+        alertname: EdgeAvailabilityBurnRateCritical
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: EdgeErrorRatioExperiment
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: EdgeAvailabilityBurnRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              slo: edge-availability
+            exp_annotations:
+              summary: Edge availability SLO is burning error budget at over 6x (6h and 30m windows).
+              description: More than 3% of HTTPS requests at the Envoy edge returned 5xx over both the last 6 hours and the last 30 minutes. At this rate the 30-day 99.5% budget is gone in 5 days. Runbook in observability/slo.md.
+
+  # Stuck job, poison branch: one job poisoned at t=11m on one of two worker pods; no
+  # dequeue gauge exported (the app hasn't added it yet). Fires within 10 minutes of the
+  # poison, then resolves once it leaves the 10m window.
+  - name: stuck job fires on a poisoned job
+    interval: 1m
+    input_series:
+      - series: 'worker_jobs_total{result="poison",pod="worker-a"}'
+        values: '0x10 1x20'
+      - series: 'worker_jobs_total{result="poison",pod="worker-b"}'
+        values: '0x30'
+      - series: 'worker_jobs_total{result="ok",pod="worker-a"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: WorkerStuckJob
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: A worker job was poisoned or keeps being retried.
+              description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 5 times. Check the worker logs and the images table for status=failed.
+      - eval_time: 25m
+        alertname: WorkerStuckJob
+        exp_alerts: []
+
+  # Stuck job, dequeue branch: no poison, but one pod saw a message dequeued 7 times.
+  - name: stuck job fires on a high dequeue count
+    interval: 1m
+    input_series:
+      - series: 'worker_jobs_total{result="poison",pod="worker-a"}'
+        values: '0x20'
+      - series: 'worker_max_dequeue_count{pod="worker-a"}'
+        values: '1x20'
+      - series: 'worker_max_dequeue_count{pod="worker-b"}'
+        values: '1x5 7x15'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: WorkerStuckJob
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: WorkerStuckJob
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: A worker job was poisoned or keeps being retried.
+              description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 5 times. Check the worker logs and the images table for status=failed.
+
+  # Healthy worker: jobs succeed, no poison, dequeue count at most 2 (normal retries).
+  - name: healthy worker stays quiet
+    interval: 1m
+    input_series:
+      - series: 'worker_jobs_total{result="poison",pod="worker-a"}'
+        values: '0x30'
+      - series: 'worker_jobs_total{result="ok",pod="worker-a"}'
+        values: '0+10x30'
+      - series: 'worker_max_dequeue_count{pod="worker-a"}'
+        values: '1 2 1x28'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: WorkerStuckJob
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: WorkerStuckJob
+        exp_alerts: []

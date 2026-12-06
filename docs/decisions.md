@@ -686,7 +686,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Why:** almost all remaining applies (e.g. the KEDA add-on) and manifest deploys (class 3) are routine and additive; monitoring rules and App Insights are additive too but new billable resources, so they are asked (see Note). The risky classes keep a human in the loop.
 - **Note:** some M4 changes are still gated even so: the KEDA federated credential (IAM) and any new paid resource (App Insights, even though its first 5 GB/month of ingestion is free) need the owner's yes.
 
-## D-039 M4 stack: KEDA add-on with its own identity, App Insights traces over Entra, Prometheus burn-rate alerts — Accepted as design (orchestrator, researched 2026-12-06 UTC); its IAM, billable resources and NetworkPolicy deploy are Proposed until the owner approves them (D-038)
+## D-039 M4 stack: KEDA add-on with its own identity, App Insights traces over Entra, Prometheus burn-rate alerts — Accepted as design (orchestrator, researched 2026-12-06 UTC); IAM and billable batches approved by the owner 2026-12-06 ("Yes, both batches"); the NetworkPolicy was dropped (not needed)
 - **Context:** M4 adds queue-driven worker scaling, distributed tracing and SLO alerting (`docs/m4-plan.md`) on the 4-vCPU node (D-037). The spec named Tempo for traces. Facts below were checked against Microsoft Learn, the azurerm 5.14.0 docs and the KEDA 2.19 docs on 2026-12-06 (**design-verified** unless noted). AWS equivalents: KEDA on EKS (or ECS scaling on SQS depth), X-Ray / CloudWatch Application Signals, Amazon Managed Prometheus alert rules → SNS email.
 - **Decision — autoscaling:**
   - Managed KEDA add-on, `workload_autoscaler_profile { keda_enabled = true }`. AKS 1.36 ships KEDA 2.19.0-6.
@@ -704,9 +704,9 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Trace context is propagated manually, because azure-storage-queue only traces its own HTTP calls and a queue message has no headers. The api injects W3C `traceparent`/`tracestate` into the message JSON. The worker extracts it (tolerating a missing or malformed carrier) and uses it as the parent of its process span, with a link to the producer span. This follows the OTel messaging conventions for single-message processing and gives one tree in the App Insights transaction view.
   - **M7 impact:** M7 ("log → trace link in Grafana") assumed Tempo; if M7 is kept it becomes a Log Analytics/App Insights correlation (see the spec M4 re-targeting note).
 - **Decision — SLO and alerts:**
-  - The SLI is edge availability from Envoy proxy metrics. A `azmonitoring.coreos.com/v1` PodMonitor scrapes `:19001/stats/prometheus` with a `metricRelabelings` keep-list (cost control), plus a NetworkPolicy admitting the scraper.
+  - The SLI is edge availability from Envoy proxy metrics. A `azmonitoring.coreos.com/v1` PodMonitor scrapes `:19001/stats/prometheus` with a `metricRelabelings` keep-list (cost control), ~~plus a NetworkPolicy admitting the scraper~~. **Dropped (2026-12-06, verified with `kubectl get networkpolicy -A`):** `envoy-gateway-system` has no NetworkPolicy, so the scraper can already reach :19001. Any Ingress policy that selected the proxy pods would isolate them and block the public listeners unless it allowed them too. That is the edge default-deny change already re-targeted to M9.
   - `azurerm_monitor_alert_prometheus_rule_group` scoped to `amw-gyazo-dev` and the cluster, with multi-window burn-rate rules for a 99.5% SLO and a stuck-job rule.
-  - An `azurerm_monitor_action_group` created with no receivers and `ignore_changes` on `email_receiver`; the owner adds their email in the portal (the D-017 precedent), so the address is never in the repo, the workflows or the state.
+  - An `azurerm_monitor_action_group` created with no receivers and `ignore_changes` on `email_receiver`; the owner adds their email in the portal (the D-017 precedent), so the address is never in the repo or the workflows. **Correction (found by infra-writer):** `ignore_changes` doesn't keep it out of the **state**: a refresh reads `email_receiver` back into the remote state. Accepted: the state blob sits in a private, Entra-only storage account (D-012), and the address isn't a secret. The D-017 budget email is in the state the same way.
   - The rules live once in `observability/rules/slo.yml`, are unit-tested with `promtool test rules` in a new required CI job, and Terraform reads the same file with `yamldecode`.
   - Prometheus rule groups have no per-rule charge, only query samples.
 - **Alternatives:**
@@ -728,3 +728,11 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   | App Insights rendering of the queue hop (parent vs link) | orchestrator | A2 evidence |
   | App Insights per-GB price in centralus, and which daily cap binds (workspace vs App Insights) | orchestrator | before the App Insights apply |
   | KEDA add-on's real resource requests (D-037 gap) | orchestrator | when the add-on is enabled |
+- **Owner approval (2026-12-06, in session):** "Yes, both batches".
+  - **IAM:** the KEDA UAMI, its federated credential and Storage Queue Data Reader (queue scope); the keda-operator SA annotation and restart; the TriggerAuthentication and ScaledObject; the bootstrap ABAC allowlist adds Monitoring Metrics Publisher; Monitoring Metrics Publisher for the api and worker on App Insights.
+  - **Billable:** Log Analytics and App Insights (0.2 GB/day caps each), the Prometheus rule groups and the action group.
+  - **Still to ask:** the Envoy PodMonitor (Managed Prometheus ingestion), making `promtool rules test` a required check, and the poison injection and role removal in the experiments.
+- **Implementation notes:**
+  - The App Insights overlay is `deploy/appinsights/` (kustomize won't load a file outside its own directory or nest an overlay in its base). Once traces are live, deploy with `kubectl apply -k deploy/appinsights`: applying `deploy/manifests` alone removes `envFrom` and silently stops trace export.
+  - checkov can't parse a rule block's `for` attribute, so `modules/monitoring/alerts.tf` holds only the rule group, and checkov 3.4.14 has no checks for that resource type.
+
