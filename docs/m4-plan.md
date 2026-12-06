@@ -1,6 +1,6 @@
 # M4 plan — queue autoscaling, traces, SLO alerts, experiments 2–3
 
-Status: draft (2026-12-06). The stack choices are in D-039. The node resize this milestone needed is done (D-037).
+Status: accepted plan (2026-12-06). The stack choices are in D-039. The node resize this milestone needed is done (D-037).
 
 ## Goal (from `docs/spec.md`)
 "Queue + KEDA worker, OTel traces, SLO + alerts; experiments 2–3." Verification: "Trace spans API→queue→worker; burn-rate alert fires in experiment."
@@ -18,7 +18,7 @@ Status: draft (2026-12-06). The stack choices are in D-039. The node resize this
 
 ## Work items (in order)
 
-1. **kubectl access (owner):** the API server allowlist still holds the old IP, so `kubectl` from here times out. Update `authorizedIpRanges` to the current IP. This is a security setting, so the owner approves it (or runs it).
+1. **kubectl access:** works again (2026-12-06). The owner's public IP is back on the API server allowlist. If it changes again, updating the allowlist is a security-posture change, so it's asked (D-038).
 2. **KEDA add-on + ScaledObject**
    - Terraform: `workload_autoscaler_profile { keda_enabled = true }`. Additive, so pre-approved under D-038.
    - Measure real KEDA requests with `kubectl describe node`, which closes the D-037 gap.
@@ -37,12 +37,11 @@ Status: draft (2026-12-06). The stack choices are in D-039. The node resize this
 7. **Close-out:** milestone status with an evidence list and a known-gaps table, the retro, the tutor's `docs/learning/m4.md`, and auditor sign-off.
 
 ## Owner approvals this milestone needs (batched where possible)
-1. API server allowlist → current IP (security setting).
-2. IAM batch: KEDA UAMI + federated credential + queue reader role; Monitoring Metrics Publisher for api/worker on App Insights.
-3. New billable resources batch: App Insights (with a daily cap) and the alert rule groups + action group.
-4. Experiment 2: delete and recreate one role assignment.
+1. IAM batch: KEDA UAMI + federated credential + Storage Queue Data Reader (queue scope); a bootstrap change adding Monitoring Metrics Publisher to the ci-apply ABAC allowlist; Monitoring Metrics Publisher for api/worker on App Insights.
+2. New billable resources batch: Log Analytics workspace + App Insights (0.2 GB/day cap) and the alert rule groups + action group (see D-039 cost).
+3. Experiment 2: delete and recreate one role assignment.
 
-Everything else (additive applies, cluster start/stop, merges after review and audit) proceeds under D-038.
+Everything else (qualifying applies, cluster start/stop, deploys of reviewed manifests, merges after review and audit) proceeds under D-038.
 
 ## Re-targeted from M4 (not done here, with reasons)
 Speed: the owner wants M4 → M-AI → demo → teardown. The M3 "M4 threat review" rows (egress FQDN policy, default-deny in edge namespaces, XFF trust range, chart digest pins, the negative NetworkPolicy test, the Key Vault role drift, the second lock file) are re-targeted to **M9 known gaps** (documented, not fixed), except two that M-AI depends on:
