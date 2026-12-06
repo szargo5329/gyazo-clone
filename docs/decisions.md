@@ -668,7 +668,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   | Gap | Owner | Close by |
   |---|---|---|
   | D-017 budget may alert (50% = $25) on a busy month; raising it is optional given the short timeline | owner | optional |
-  | KEDA add-on's real requests: measure with `kubectl describe node` (Allocated resources) after enabling it | orchestrator | when the KEDA add-on is enabled |
+  | ~~~~ **Closed 2026-12-06 UTC:** 420m CPU (D-039, `docs/evidence/2026-12-06-keda-addon/`) | orchestrator | closed |
   | ~~Rotation step order not read from the azurerm 5.14.0 source~~ **Closed 2026-12-06 UTC:** observed at apply (two outage windows, see "Applied" below; evidence in `docs/evidence/2026-12-05-node-resize/`) | orchestrator | closed |
   | Dsv6 quota 10 vCPU: a surge upgrade at 2 D4 nodes needs 12. Request 10 → 16 (free, owner) or keep `node_max_count` 2 and accept that upgrades only succeed at 1 node | owner | before M4 close |
 - **Applied 2026-12-05/06 (verified):** PR #41 merged as 2013eb7; `apply.yml` run 47578409196: plan job 0 add / 1 change / 0 destroy; apply job approved by the owner at 23:56 UTC, `Modifications complete after 8m54s`, `Apply complete! Resources: 0 added, 1 changed, 0 destroyed`, finished 00:05:25 UTC.
@@ -719,6 +719,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Log Analytics + App Insights: free up to 5 GB/month. The 0.2 GB/day cap bounds the worst case to about 6 GB/month, roughly $2.30 if exceeded (the per-GB price is **unverified** and gets confirmed before apply).
   - Alert rules: query samples only, expected to be negligible.
   - Email: expected free at this volume (**unverified**).
+- **Add-on applied (verified, 2026-12-06 UTC):** PR #44, apply run 47593171312, 2m04s, no downtime (probe), gate approved by the orchestrator under D-038 class 1. Accepted risk: the add-on installs Microsoft-managed cluster-wide components in `kube-system` (operator, `external.metrics.k8s.io` APIService, admission webhook, ClusterRoles); no public endpoint and no Azure identity; judged neutral for security posture (reviewer judgement, disclosed to the owner in chat).
 - **Known gaps:**
 
   | Gap | Owner | Close by |
@@ -727,4 +728,4 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   | Envoy proxy container port name (`metrics`?) for the PodMonitor | orchestrator | when the PodMonitor is deployed |
   | App Insights rendering of the queue hop (parent vs link) | orchestrator | A2 evidence |
   | App Insights per-GB price in centralus, and which daily cap binds (workspace vs App Insights) | orchestrator | before the App Insights apply |
-  | KEDA add-on's real resource requests (D-037 gap) | orchestrator | when the add-on is enabled |
+  | ~~KEDA add-on's real resource requests (D-037 gap)~~ **Closed 2026-12-06 UTC (verified):** 420m CPU / 420Mi (2 replicas each of operator 100m, metrics-apiserver 100m, webhooks 10m); node at 2212m of 3860m requested, about 1.65 CPU free (`docs/evidence/2026-12-06-keda-addon/`) | orchestrator | closed |
