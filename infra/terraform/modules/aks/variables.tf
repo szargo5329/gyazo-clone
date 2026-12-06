@@ -95,6 +95,12 @@ variable "dns_service_ip" {
   default     = "10.0.0.10"
 }
 
+variable "keda_enabled" {
+  description = "Enable the managed KEDA add-on (workload_autoscaler_profile) for queue-driven worker scaling (D-039)."
+  type        = bool
+  default     = false
+}
+
 variable "tags" {
   description = "Tags applied to every taggable resource."
   type        = map(string)
