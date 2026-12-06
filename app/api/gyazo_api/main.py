@@ -17,6 +17,7 @@ from .config import Settings
 from .images import blob_name, is_valid_id, new_image_id, sniff_image_type
 from .metrics import HttpMetrics, MetricsMiddleware, start_metrics_server
 from .storage import AzureStore, ImageRecord, Store
+from .tracing import configure_tracing, instrument_app
 
 log = logging.getLogger("gyazo_api")
 
@@ -184,10 +185,15 @@ def app_factory() -> FastAPI:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The Azure SDK logs every HTTP request/response at INFO; keep only warnings.
     logging.getLogger("azure").setLevel(logging.WARNING)
+    # Before anything is built: the exporter and global tracer provider must exist first.
+    tracing = configure_tracing()
     settings = Settings.from_env()
     store = AzureStore(settings)
     if settings.ensure_resources:
         store.ensure_resources()
     # Here, not in create_app: tests build apps without binding a port.
     start_metrics_server(settings.metrics_port)
-    return create_app(settings, store)
+    app = create_app(settings, store)
+    if tracing:
+        instrument_app(app)
+    return app

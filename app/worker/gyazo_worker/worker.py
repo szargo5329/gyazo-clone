@@ -5,6 +5,9 @@ Failures:
 - invalid image          → mark ``failed`` and delete the job (retrying can't help)
 - transient error        → leave the job; it reappears after the visibility timeout
 - dequeued MAX_ATTEMPTS+ → poison: mark ``failed`` and delete, so one bad job can't loop forever
+
+Tracing (D-039): each job runs in a "queue.process" span parented on the api's
+"queue.publish" span via the W3C context in the message body (see tracing.py).
 """
 
 from __future__ import annotations
@@ -17,19 +20,31 @@ import os
 import re
 import signal
 import time
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from azure.core.exceptions import ResourceNotFoundError
+from opentelemetry import propagate, trace
+from opentelemetry.context import Context
+from opentelemetry.trace import Link, Span, SpanKind, Status, StatusCode
 
 from .metrics import QueueDepthPoller, WorkerMetrics, start_metrics_server
 from .processor import InvalidImageError, Processor, ThumbnailProcessor
+from .tracing import configure_tracing
 
 log = logging.getLogger("gyazo_worker")
 
 MAX_ATTEMPTS = 5
 QUEUE_DEPTH_TIMEOUT = 5  # seconds, per Get Queue Metadata call (it runs on the job loop)
 PARTITION_ROW = "meta"
+
+# Spans carry fixed names and attributes only: never image IDs, blob names or URLs.
+_tracer = trace.get_tracer("gyazo_worker")
+# Trace carrier limits: only W3C keys (no baggage), each value bounded. traceparent is
+# 55 chars in version 00; 128 leaves room for future versions. tracestate's own limit is 512.
+TRACE_VALUE_LIMITS = {"traceparent": 128, "tracestate": 512}
 
 _default_metrics: WorkerMetrics | None = None
 
@@ -55,6 +70,8 @@ class Job:
     image_id: str
     dequeue_count: int
     raw: Any  # the SDK message, needed to delete it
+    message_id: str | None = None  # the queue's message GUID, for the span
+    trace: dict[str, str] = field(default_factory=dict)  # validated W3C carrier, or {}
 
 
 class Backend(Protocol):
@@ -82,7 +99,11 @@ def handle(
     """
     m = metrics or default_metrics()
     start = time.perf_counter()
-    outcome, result = _handle(job, backend, processor)
+    with _process_span(job) as span:
+        outcome, result = _handle(job, backend, processor)
+        span.set_attribute("gyazo.job.result", result)  # fixed set: ok, error, invalid, poison
+        if result != "ok":
+            span.set_status(Status(StatusCode.ERROR, result))
     m.jobs.labels(result).inc()
     m.duration.observe(time.perf_counter() - start)
     return outcome
@@ -100,6 +121,7 @@ def _handle(job: Job, backend: Backend, processor: Processor) -> tuple[str, str]
         try:
             result = processor.process(backend.download(blob_name(image_id)))
         except InvalidImageError as e:
+            trace.get_current_span().record_exception(e)
             log.warning("invalid image id=%s: %s", image_id, e)
             return _give_up(job, backend, "invalid image"), "invalid"
         backend.upload_thumbnail(thumb_blob_name(image_id), result.thumbnail)
@@ -114,7 +136,8 @@ def _handle(job: Job, backend: Backend, processor: Processor) -> tuple[str, str]
             },
         )
         backend.delete(job)
-    except Exception:
+    except Exception as e:
+        trace.get_current_span().record_exception(e)
         if job.dequeue_count >= MAX_ATTEMPTS:
             log.exception("giving up id=%s after %d attempts", image_id, job.dequeue_count)
             try:
@@ -134,20 +157,87 @@ def _handle(job: Job, backend: Backend, processor: Processor) -> tuple[str, str]
     return "done", "ok"
 
 
+def _parent_context(carrier: dict[str, str]) -> Context | None:
+    """The producer's context from a validated carrier, or None (the span becomes a root).
+
+    Never raises: a bad carrier must not fail the job.
+    """
+    if not carrier:
+        return None
+    try:
+        ctx = propagate.extract(carrier)
+    except Exception:
+        log.warning("ignoring unreadable trace context")
+        return None
+    return ctx if trace.get_current_span(ctx).get_span_context().is_valid else None
+
+
+@contextmanager
+def _process_span(job: Job) -> Iterator[Span]:
+    """CONSUMER span for one job: child of the api's publish span, and linked to it.
+
+    The parent gives one tree in the App Insights transaction view; the link is what the
+    OTel messaging conventions prescribe for the producer→consumer hop.
+    """
+    parent = _parent_context(job.trace)
+    links = [Link(trace.get_current_span(parent).get_span_context())] if parent else []
+    attributes: dict[str, Any] = {
+        "messaging.system": "azure_storage_queue",
+        "messaging.operation.type": "process",
+        "messaging.azure_storage_queue.message.dequeue_count": int(job.dequeue_count),
+    }
+    if job.message_id:
+        attributes["messaging.message.id"] = str(job.message_id)
+    with _tracer.start_as_current_span(
+        "queue.process",
+        context=parent,  # None = no parent: a new trace
+        kind=SpanKind.CONSUMER,
+        links=links,
+        attributes=attributes,
+    ) as span:
+        yield span
+
+
 _ID = re.compile(r"^[0-9A-Za-z]{22}$")  # same shape as the API's image IDs
 
 
-def parse_message(content: str) -> str | None:
-    """Decode a base64 JSON job {"id": ...} (D-020). Returns None for anything malformed.
+def decode_message(content: str) -> dict[str, Any] | None:
+    """Decode a base64 JSON job object (D-020). Returns None for anything malformed.
 
     Decoding happens here, not in the SDK's decode policy, so one bad message can be
     dropped on its own instead of failing the whole receive batch.
     """
     try:
-        image_id = json.loads(base64.b64decode(content, validate=True))["id"]
-    except (ValueError, KeyError, TypeError, binascii.Error):
+        body = json.loads(base64.b64decode(content, validate=True))
+    except (ValueError, TypeError, binascii.Error, RecursionError):  # deep nesting
         return None
+    return body if isinstance(body, dict) else None
+
+
+def job_id(body: dict[str, Any] | None) -> str | None:
+    image_id = body.get("id") if body else None
     return image_id if isinstance(image_id, str) and _ID.match(image_id) else None
+
+
+def parse_message(content: str) -> str | None:
+    """The image ID of a job {"id": ..., "trace"?: {...}}, or None if malformed."""
+    return job_id(decode_message(content))
+
+
+def trace_carrier(body: dict[str, Any] | None) -> dict[str, str]:
+    """The optional W3C carrier under "trace", validated; {} if missing or malformed.
+
+    Older messages have no "trace" key; anything that isn't a dict of bounded strings
+    is ignored rather than rejected, because tracing must never fail a job.
+    """
+    carrier = body.get("trace") if body else None
+    if not isinstance(carrier, dict):
+        return {}
+    return {
+        key: value
+        for key, limit in TRACE_VALUE_LIMITS.items()
+        if isinstance(value := carrier.get(key), str) and 0 < len(value) <= limit
+    }
 
 
 class AzureBackend:
@@ -192,31 +282,47 @@ class AzureBackend:
         for msg in self._queue.receive_messages(
             max_messages=max_messages, visibility_timeout=self._visibility
         ):
-            image_id = parse_message(msg.content)
+            body = decode_message(msg.content)
+            image_id = job_id(body)
             if image_id is None:
                 log.warning("dropping malformed message id=%s", msg.id)
                 self._queue.delete_message(msg)
                 self._metrics.jobs.labels("malformed").inc()
                 continue
-            jobs.append(Job(image_id=image_id, dequeue_count=msg.dequeue_count or 1, raw=msg))
+            jobs.append(
+                Job(
+                    image_id=image_id,
+                    dequeue_count=msg.dequeue_count or 1,
+                    raw=msg,
+                    message_id=msg.id,
+                    trace=trace_carrier(body),
+                )
+            )
         return jobs
 
     def delete(self, job: Job) -> None:
-        self._queue.delete_message(job.raw)
+        with _tracer.start_as_current_span("queue.delete", kind=SpanKind.CLIENT):
+            self._queue.delete_message(job.raw)
 
     def download(self, name: str) -> bytes:
-        return self._container.download_blob(name).readall()
+        with _tracer.start_as_current_span("blob.download", kind=SpanKind.CLIENT):
+            return self._container.download_blob(name).readall()
 
     def upload_thumbnail(self, name: str, data: bytes) -> None:
         from azure.storage.blob import ContentSettings
 
-        self._container.upload_blob(
-            name, data, overwrite=True, content_settings=ContentSettings(content_type="image/webp")
-        )
+        with _tracer.start_as_current_span("blob.upload", kind=SpanKind.CLIENT):
+            self._container.upload_blob(
+                name,
+                data,
+                overwrite=True,
+                content_settings=ContentSettings(content_type="image/webp"),
+            )
 
     def update_record(self, image_id: str, fields: dict[str, Any]) -> None:
         entity = {"PartitionKey": image_id, "RowKey": PARTITION_ROW, **fields}
-        self._table.update_entity(entity, mode=self._merge)
+        with _tracer.start_as_current_span("table.update", kind=SpanKind.CLIENT):
+            self._table.update_entity(entity, mode=self._merge)
 
     def queue_depth(self) -> int:
         # Get Queue Metadata: the service's approximate count, not exact (by design).
@@ -245,6 +351,31 @@ class Stopper:
         self.stopped = True
 
 
+class PeakHold:
+    """Feeds worker_max_dequeue_count, holding a peak for ``hold`` seconds.
+
+    A retried job is invisible for JOB_VISIBILITY_TIMEOUT between attempts, so the last
+    poll's value would drop back to 0 within seconds and a 30s scrape would rarely see
+    it. Holding the peak for longer than the visibility timeout keeps a job that keeps
+    coming back visible on every scrape until it stops coming back.
+    """
+
+    def __init__(
+        self,
+        setter: Callable[[float], None],
+        hold: float = 90.0,  # run() passes JOB_VISIBILITY_TIMEOUT + 30
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._set, self._hold, self._clock = setter, hold, clock
+        self._peak, self._since = 0, clock()
+
+    def observe(self, value: int) -> None:
+        now = self._clock()
+        if value >= self._peak or now - self._since >= self._hold:
+            self._peak, self._since = value, now
+            self._set(value)
+
+
 def run(
     backend: Backend,
     processor: Processor,
@@ -254,6 +385,9 @@ def run(
 ) -> None:
     m = metrics or default_metrics()
     depth = QueueDepthPoller(backend.queue_depth, m)
+    # Hold longer than the time a retried job stays invisible, whatever it is configured to.
+    visibility = int(os.environ.get("JOB_VISIBILITY_TIMEOUT", "60"))
+    dequeue_gauge = PeakHold(m.max_dequeue_count.set, hold=visibility + 30)
     while not stopper.stopped:
         depth.maybe_refresh()  # cheap no-op except once per interval; never raises
         try:
@@ -262,6 +396,8 @@ def run(
             log.exception("receive failed; backing off")
             time.sleep(idle_sleep * 5)
             continue
+        # A6: a job that keeps coming back shows here before it is retired as poison.
+        dequeue_gauge.observe(max((job.dequeue_count for job in jobs), default=0))
         if not jobs:
             time.sleep(idle_sleep)
             continue
@@ -275,6 +411,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The Azure SDK logs every HTTP request/response at INFO; keep only warnings.
     logging.getLogger("azure").setLevel(logging.WARNING)
+    configure_tracing()  # no-op without APPLICATIONINSIGHTS_CONNECTION_STRING
     start_metrics_server(int(os.environ.get("METRICS_PORT") or "0"))
     metrics = default_metrics()
     run(AzureBackend(metrics), ThumbnailProcessor(), Stopper(), metrics=metrics)
