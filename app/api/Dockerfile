@@ -3,16 +3,16 @@
 #   docker build -f app/api/Dockerfile -t gyazo-api .
 # Base images are pinned by tag + digest (Dependabot bumps both); CI scans with Trivy (build.yml).
 
-FROM node:24.16.0-slim@sha256:2c87ef9bd3c6a3bd4b472b4bec2ce9d16354b0c574f736c476489d09f560a203 AS web
+FROM node:24.23.0-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
 WORKDIR /web
 COPY app/web/package.json app/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY app/web/ ./
 RUN npm run build
 
-FROM ghcr.io/astral-sh/uv:0.13.3@sha256:bee0a2a458fd956c5df7b8b4c5fed2257b0af34866e3da7b51db0be3acb375d1 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
-FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50 AS runtime
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS runtime
 # Security: take Debian fixes published since the base digest was built, and drop pip
 # (the app runs from the uv venv; pip's vendored urllib3/msgpack/pkg_resources were the
 # Trivy HIGH findings). Dependabot's digest bumps make the upgrade a no-op over time.
