@@ -31,6 +31,9 @@ log = logging.getLogger("gyazo_worker.tracing")
 
 DEFAULT_SERVICE_NAME = "gyazo-worker"
 
+# Only traces leave the process (D-040): logs carry image IDs, metrics are Prometheus.
+EXPORTERS_FORCED_OFF = ("OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER")
+
 _DISTRO_INSTRUMENTATIONS = (
     "azure_sdk",
     "django",
@@ -114,6 +117,14 @@ def configure_tracing(default_service_name: str = DEFAULT_SERVICE_NAME) -> bool:
 
     # Statsbeat (the SDK's own usage telemetry to Microsoft) is off unless set otherwise.
     os.environ.setdefault("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
+    # azure-monitor-opentelemetry 1.8.12 ignores the disable_logging / disable_metrics
+    # arguments below: _get_configurations overwrites them from OTEL_LOGS_EXPORTER /
+    # OTEL_METRICS_EXPORTER (found live 2026-12-10: app log lines with image IDs reached
+    # AppTraces). Force both pipelines off here, whatever the deployment sets.
+    for var in EXPORTERS_FORCED_OFF:
+        if os.environ.get(var, "none").strip().lower() != "none":
+            log.warning("%s is ignored: only traces are exported", var)
+        os.environ[var] = "none"
     try:
         from azure.monitor.opentelemetry import configure_azure_monitor
         from opentelemetry.sdk.resources import SERVICE_NAME, Resource

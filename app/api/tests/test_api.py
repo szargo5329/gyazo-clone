@@ -727,6 +727,8 @@ def distro_calls(monkeypatch) -> list[dict]:
     monkeypatch.setattr(distro, "configure_azure_monitor", lambda **kw: calls.append(kw))
     monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING", FAKE_CONN)
     monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    for var in tracing.EXPORTERS_FORCED_OFF:  # configure_tracing writes these; keep tests hermetic
+        monkeypatch.delenv(var, raising=False)
     return calls
 
 
@@ -876,3 +878,22 @@ def test_harden_span_keeps_short_status_labels():
     assert a.status.description == "poison"
     assert b.status.status_code == StatusCode.ERROR
     assert b.status.description is None
+
+
+def test_tracing_really_disables_distro_logs_and_metrics(monkeypatch, distro_calls):
+    """The distro ignores disable_logging/disable_metrics kwargs and reads the env instead:
+    run its real configuration step on what configure_tracing passed."""
+    from azure.monitor.opentelemetry._constants import (
+        DISABLE_LOGGING_ARG,
+        DISABLE_METRICS_ARG,
+        DISABLE_TRACING_ARG,
+    )
+    from azure.monitor.opentelemetry._utils.configurations import _get_configurations
+
+    monkeypatch.setenv("OTEL_LOGS_EXPORTER", "console")  # a deployment asking for logs
+    monkeypatch.delenv("OTEL_METRICS_EXPORTER", raising=False)
+    assert tracing.configure_tracing() is True
+    effective = _get_configurations(**distro_calls[0])
+    assert effective[DISABLE_LOGGING_ARG] is True
+    assert effective[DISABLE_METRICS_ARG] is True
+    assert effective[DISABLE_TRACING_ARG] is False
