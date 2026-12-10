@@ -4,8 +4,8 @@
 #     so the main apply keeps working on a cluster without it;
 #   - it carries the KEDA identity, so it ships in the owner-approved IAM batch, after the
 #     Terraform apply that creates id-gyazo-keda-<env> and its federated credential.
-# Before applying: fill identityId in keda.yaml from the Terraform output, and apply ../
-# first (the worker Deployment without spec.replicas).
+# identityId in keda.yaml holds the dev KEDA identity's client ID (terraform output
+# keda_identity_client_id). Apply ../ first (the worker Deployment without spec.replicas).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

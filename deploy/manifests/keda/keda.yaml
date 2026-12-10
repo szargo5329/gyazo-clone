@@ -18,12 +18,10 @@ metadata:
 spec:
   podIdentity:
     provider: azure-workload
-    # FILL BEFORE APPLY: client ID of id-gyazo-keda-<env>, from
+    # Client ID of id-gyazo-keda-<env>, from
     #   terraform -chdir=infra/terraform/envs/dev output -raw keda_identity_client_id
-    # A client ID is an identifier, not a secret (same as serviceaccounts.yaml). The
-    # placeholder is deliberately not a GUID, so an unfilled apply fails visibly (expected:
-    # the ScaledObject reports a token error and the HPA can't scale; untested).
-    identityId: FILL-FROM-TERRAFORM-OUTPUT-keda_identity_client_id
+    # A client ID is an identifier, not a secret (same as serviceaccounts.yaml).
+    identityId: 5cd42ee7-6e4c-4164-a50a-a0de458a3441 # id-gyazo-keda-dev
 ---
 # Scales Deployment worker on the approximate number of visible messages in image-jobs.
 # KEDA creates and owns an HPA (keda-hpa-worker); the Deployment has no spec.replicas.
