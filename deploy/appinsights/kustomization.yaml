@@ -45,9 +45,16 @@ configMapGenerator:
     # are always sampled; volume is bounded by the 0.2 GB/day caps on the workspace and
     # App Insights. Ingestion sampling in App Insights is off (100%).
     # Statsbeat off: no SDK-usage telemetry to Microsoft.
+    # Logs and metrics export off (D-040: traces only; app log lines carry image IDs,
+    # which are capability links). azure-monitor-opentelemetry 1.8.12 ignores the
+    # disable_logging / disable_metrics kwargs: _get_configurations overwrites them from
+    # OTEL_LOGS_EXPORTER / OTEL_METRICS_EXPORTER (disabled only when the value is "none").
+    # OTEL_TRACES_EXPORTER stays unset: traces are the point.
     literals:
       - OTEL_TRACES_SAMPLER=parentbased_always_on
       - APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL=true
+      - OTEL_LOGS_EXPORTER=none
+      - OTEL_METRICS_EXPORTER=none
 
 # Inline (not separate files) so checkov doesn't scan the partial Deployments as workloads.
 # Strategic merge by container name; kustomize rewrites configMapRef to the hashed name.
