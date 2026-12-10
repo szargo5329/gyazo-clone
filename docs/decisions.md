@@ -513,7 +513,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     az provider register --namespace Microsoft.Insights
     az provider show -n Microsoft.Monitor --query registrationState   # repeat until Registered
     ```
-    - `Microsoft.AlertsManagement` is not needed (no rule groups).
+    - `Microsoft.AlertsManagement` is not needed (no rule groups). **Superseded 2026-12-09:** M4's rule groups need it, and the Log Analytics workspace needs `Microsoft.OperationalInsights`. The owner approved registering both after apply run 48447817804 failed on them (`docs/evidence/2026-12-09-m4-observability/`).
   - **Managed resource group:**
     - The workspace creates `MA_amw-gyazo-<env>_<location>_managed` outside `rg-gyazo-<env>`. Its name can't be changed after creation, and it is deleted with the workspace.
     - Untested: whether ci-apply (Contributor on `rg-gyazo-<env>` only) can create a workspace that makes an RG elsewhere. The Monitor resource provider creates that RG, not the caller, so it is expected to work.
@@ -716,14 +716,14 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Span links only: the App Insights view is built on parent/child, so it would likely show disconnected traces (unverified).
   - The `microsoft-opentelemetry` distro now: it depends on a beta exporter.
 - **Cost (owner approves as one batch):**
-  - Log Analytics + App Insights: free up to 5 GB/month. The 0.2 GB/day cap bounds the worst case to about 6 GB/month, roughly $2.30 if exceeded (the per-GB price is **unverified** and gets confirmed before apply).
+  - Log Analytics + App Insights: free up to 5 GB/month. The 0.2 GB/day cap bounds the worst case to about 6 GB/month, roughly $2.30 if exceeded (the estimate the owner approved; superseded by the confirmed figures below).
   - **Confirmed before apply (researcher, 2026-12-09; verified via the Azure Retail Prices API and Microsoft Learn):**
     - **Price:** Central US Analytics Logs ingestion is $0 for the first 5 GB/month (per billing account, shared across workspaces; this is the only workspace), then $2.76/GB. Workspace-based App Insights is billed through its workspace (design-verified).
     - **Which cap binds:** for workspace-based App Insights the effective cap is the **minimum** of the two settings ("Set daily cap on Log Analytics workspace"). They do not add up: 0.2 GB/day total.
     - **Caps are best effort:** an overshoot is still billed, and collection stops until the daily reset.
-    - **Worst case** (cap hit every day): 6 GB/month, about $2.76 with the free tier (matches the figure approved above) or $16.56 without it; about $25 at 1.5× overshoot. A realistic demo (20–100 MB/day) is $0.
+    - **Worst case** (cap hit every day): 6 GB/month, about $2.76 with the free tier (close to the $2.30 estimate that was approved) or $16.56 without it; at 1.5× overshoot about $11 with the free tier, $25 without. A realistic demo (20–100 MB/day) is $0.
     - The action group with no receivers is free. Rule groups are charged only for query samples (negligible, not quantified).
-    - The owner was told these figures in chat before the apply.
+    - The owner was told these figures in chat on 2026-12-09, before the apply.
   - Alert rules: query samples only, expected to be negligible.
   - Email: expected free at this volume (**unverified**).
 - **Add-on applied (verified, 2026-12-06 UTC):** PR #44, apply run 47593171312, 2m04s, no downtime (probe), gate approved by the orchestrator under D-038 class 1. Accepted risk: the add-on installs Microsoft-managed cluster-wide components in `kube-system` (operator, `external.metrics.k8s.io` APIService, admission webhook, ClusterRoles); no public endpoint and no Azure identity; judged neutral for security posture (reviewer judgement, disclosed to the owner in chat).
@@ -742,7 +742,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - **Still to ask:** the Envoy PodMonitor (Managed Prometheus ingestion), making `promtool rules test` a required check, and the poison injection and role removal in the experiments.
 - **Implementation notes:**
   - The App Insights overlay is `deploy/appinsights/` (kustomize won't load a file outside its own directory or nest an overlay in its base). Once traces are live, deploy with `kubectl apply -k deploy/appinsights`: applying `deploy/manifests` alone removes `envFrom` and silently stops trace export.
-  - **Stuck-job threshold:** the dequeue branch is `max(worker_max_dequeue_count) > 3`, not the planned `> 5`. A job is poisoned at dequeue 5 (MAX_ATTEMPTS), so `> 5` only coincided with the poison branch. `> 3` fires one attempt earlier (found in review; a promtool boundary test covers it). A worker that hangs stops reporting altogether, which this rule doesn't cover.
+  - **Stuck-job threshold:** the dequeue branch is `max(worker_max_dequeue_count) > 3`, not the planned `> 5`. A job is poisoned at dequeue 5 (MAX_ATTEMPTS), so `> 5` only coincided with the poison branch. `> 3` fires at dequeue 4, one attempt before the poison at 5; `> 5` would never fire before the job is given up (found in review; a promtool boundary test covers it). A worker that hangs stops reporting altogether, which this rule doesn't cover.
+  - **Applied and deployed (verified, 2026-12-10 UTC):** bootstrap local apply (1 change); apply run 48447817804 failed partway on unregistered providers; apply run 48448982442 succeeded (6 added) after owner-approved registration; KEDA, App Insights and the Envoy PodMonitor are deployed from 1c0fc78. Evidence: `docs/evidence/2026-12-09-m4-observability/`. **Retro item:** check resource-provider registration for every new resource type at planning time (plan/validate can't see it).
   - checkov can't parse a rule block's `for` attribute, so `modules/monitoring/alerts.tf` holds only the rule group, and checkov 3.4.14 has no checks for that resource type.
 
 ## D-040 Tracing implementation: manual storage spans, redaction, no distro logs/metrics (M4) — Accepted (orchestrator, 2026-12-06 UTC; implements D-039)
