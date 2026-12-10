@@ -7,6 +7,11 @@
 # AddonTerraformTemplate/main.tf) instead of relying on the workspace's default DCR/DCE.
 # Names follow the add-on's MSProm-<location>-<cluster> convention.
 #
+# M4 (D-039) adds: a Log Analytics workspace + workspace-based Application Insights for
+# traces, an action group, and the Prometheus alert rule groups built from
+# observability/rules/slo.yml. The App Insights role assignments for the api/worker
+# identities live in modules/identity with their other grants.
+#
 # No role assignments: the add-on authenticates to the DCR with the cluster's own
 # monitoring identity, which AKS sets up (verified 2026-11-28: the workspace ingests the
 # add-on's default jobs and the gyazo PodMonitor targets with no role assignment, D-032).
@@ -114,3 +119,72 @@ resource "azapi_resource" "dashboard_definition" {
     ignore_changes = [body]
   }
 }
+
+# ---------------------------------------------------------------------------
+# Traces (D-039): Log Analytics workspace + workspace-based Application Insights
+# ---------------------------------------------------------------------------
+
+# Backing store for App Insights. Daily cap on both layers as the cost backstop, because
+# which one binds for a workspace-based component is unverified (D-039 known gap). A cap
+# drops telemetry silently when hit (the App Insights cap notification is on below).
+resource "azurerm_log_analytics_workspace" "this" {
+  name                = "log-gyazo-${var.env}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  daily_quota_gb      = var.log_daily_quota_gb
+
+  # Entra only: no workspace shared keys for ingestion or queries. App Insights writes
+  # through its own ingestion pipeline, not the workspace keys (design-verified).
+  local_authentication_enabled = false
+
+  tags = var.tags
+}
+
+# Entra-only ingestion: with local auth off, the instrumentation key in the connection
+# string no longer authenticates anything, so the connection string is an identifier.
+# Senders need Monitoring Metrics Publisher on this resource (modules/identity).
+# Public ingestion/query stay on (the defaults): no private link (cost, D-039).
+resource "azurerm_application_insights" "this" {
+  name                = "appi-gyazo-${var.env}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  workspace_id        = azurerm_log_analytics_workspace.this.id
+  application_type    = "other"
+
+  local_authentication_enabled = false
+
+  retention_in_days                    = 30
+  daily_data_cap_in_gb                 = var.appinsights_daily_cap_gb
+  daily_data_cap_notifications_enabled = true
+
+  # Ingestion-side sampling off: the SDK decides (OTEL_TRACES_SAMPLER, parent-based, D-039);
+  # sampling twice would skew the counts.
+  sampling_percentage = 100
+
+  tags = var.tags
+}
+
+# ---------------------------------------------------------------------------
+# Alerts (D-039): action group + Prometheus rule groups from observability/rules/slo.yml
+# ---------------------------------------------------------------------------
+
+# Created with no receivers. The owner adds their email in the portal (the D-017 budget
+# precedent), so the address is never in the repo, the tfvars or the workflows, and
+# ignore_changes keeps Terraform from removing it (and from printing it as a plan diff).
+# It does reach the remote state: refresh reads email_receiver back from Azure. The state
+# blob is private (Entra-only), but "not in the state" (D-039 text) doesn't hold.
+resource "azurerm_monitor_action_group" "this" {
+  name                = "ag-gyazo-${var.env}"
+  resource_group_name = var.resource_group_name
+  location            = "global"
+  short_name          = substr("gyazo-${var.env}", 0, min(12, length("gyazo-${var.env}")))
+  tags                = var.tags
+
+  lifecycle {
+    ignore_changes = [email_receiver]
+  }
+}
+
+# The Prometheus alert rule groups are in alerts.tf (separate file: see its header).

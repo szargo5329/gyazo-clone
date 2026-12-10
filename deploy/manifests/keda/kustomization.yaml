@@ -1,0 +1,19 @@
+# Worker autoscaling (D-039): kubectl apply -k deploy/manifests/keda
+# Separate from ../kustomization.yaml on purpose, like ../monitoring:
+#   - TriggerAuthentication/ScaledObject (keda.sh) are CRDs from the managed KEDA add-on,
+#     so the main apply keeps working on a cluster without it;
+#   - it carries the KEDA identity, so it ships in the owner-approved IAM batch, after the
+#     Terraform apply that creates id-gyazo-keda-<env> and its federated credential.
+# Before applying: fill identityId in keda.yaml from the Terraform output, and apply ../
+# first (the worker Deployment without spec.replicas).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gyazo-clone
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - keda.yaml

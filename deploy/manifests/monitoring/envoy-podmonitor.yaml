@@ -1,0 +1,57 @@
+# Edge SLI scrape (D-039): the public Gateway's Envoy proxy metrics, for the availability
+# SLO rules in observability/rules/slo.yml. Same add-on CRD group and limits as
+# podmonitors.yaml.
+#
+# Target: the Envoy proxy pods of Gateway edge/public, which Envoy Gateway runs in
+# envoy-gateway-system (controller-namespace mode, deploy/edge). Same pod labels as the api
+# NetworkPolicy (../networkpolicy.yaml), so the controller and any other Gateway's proxies
+# are not scraped. Verified 2026-12-05 on the live proxy pod (kubectl get pod, read-only):
+# these labels, container port 19001 named "metrics", and /stats/prometheus serving
+# envoy_http_downstream_rq_xx (a counter). The scrape itself is verified once deployed.
+#
+# Cost control: the proxy exports about 2,250 series (505 metric names). The keep-list
+# below drops all but the SLI: envoy_http_downstream_rq_xx on the https listener
+# (https-10443), 5 series per proxy pod (one per status class). Extend it deliberately
+# (dashboard panels) and keep slo.yml's selectors inside it.
+#
+# NetworkPolicy: none needed today. envoy-gateway-system has no NetworkPolicy (deploy/edge
+# known gap, re-targeted to M9), so the ama-metrics collector can already reach 19001.
+# Do NOT add an allow-only policy selecting the proxy pods on its own: under Kubernetes
+# NetworkPolicy semantics a pod selected by any Ingress policy is isolated, so it would
+# also block the public listeners (10080/10443) and take the site down. The scrape allow
+# (kube-system rsName=ama-metrics -> TCP 19001) belongs in the same change that adds
+# default-deny to envoy-gateway-system, together with the listener allows.
+apiVersion: azmonitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: envoy-public
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+spec:
+  namespaceSelector:
+    matchNames:
+      - envoy-gateway-system
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: envoy
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+      gateway.envoyproxy.io/owning-gateway-name: public
+      gateway.envoyproxy.io/owning-gateway-namespace: edge
+  labelLimit: 63
+  labelNameLengthLimit: 511
+  labelValueLengthLimit: 1023
+  podMetricsEndpoints:
+    - port: metrics
+      path: /stats/prometheus
+      scheme: http
+      interval: 30s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: envoy_http_downstream_rq_xx
+        - sourceLabels: [envoy_http_conn_manager_prefix]
+          action: keep
+          regex: https-10443
