@@ -3,7 +3,12 @@
 members = ["app/api", "app/worker"]
 
 [dependency-groups]
-dev = ["pytest>=9.2", "httpx>=0.28.1", "ruff>=0.17.6"]
+dev = [
+    "pytest>=9.2",
+    "httpx>=0.28.1",
+    "ruff>=0.17.6",
+    "opentelemetry-sdk>=1.45.3",
+]
 
 [tool.ruff]
 line-length = 100

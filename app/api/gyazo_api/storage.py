@@ -25,10 +25,31 @@ from azure.storage.blob import (
     generate_blob_sas,
 )
 from azure.storage.queue import QueueClient, TextBase64EncodePolicy
+from opentelemetry import propagate, trace
+from opentelemetry.trace import SpanKind
 
 from .config import Settings
 
 PARTITION_ROW = "meta"  # one entity per image: PartitionKey=<id>, RowKey="meta"
+
+# Spans here carry fixed names and attributes only: never image IDs, blob names or URLs.
+_tracer = trace.get_tracer("gyazo_api.storage")
+TRACE_KEYS = ("traceparent", "tracestate")  # W3C trace context; baggage is never sent
+
+
+def job_message(image_id: str) -> str:
+    """The queue job body: {"id": ..., "trace": {"traceparent": ...}} (D-020, D-039).
+
+    The current trace context goes in the body because a queue message has no headers.
+    "trace" is omitted when no span is recording, and the worker accepts its absence.
+    """
+    carrier: dict[str, str] = {}
+    propagate.inject(carrier)
+    body: dict[str, object] = {"id": image_id}
+    context = {k: carrier[k] for k in TRACE_KEYS if k in carrier}
+    if context:
+        body["trace"] = context
+    return json.dumps(body)
 
 
 @dataclass
@@ -104,17 +125,19 @@ class AzureStore:
                 create()
 
     def put_image(self, name: str, data: bytes, content_type: str) -> None:
-        self._container.upload_blob(
-            name,
-            data,
-            overwrite=False,
-            content_settings=ContentSettings(content_type=content_type),
-        )
+        with _tracer.start_as_current_span("blob.upload", kind=SpanKind.CLIENT):
+            self._container.upload_blob(
+                name,
+                data,
+                overwrite=False,
+                content_settings=ContentSettings(content_type=content_type),
+            )
 
     def create_record(self, record: ImageRecord) -> None:
         entity = {k: v for k, v in record.__dict__.items() if v is not None and k != "id"}
         entity |= {"PartitionKey": record.id, "RowKey": PARTITION_ROW}
-        self._table.create_entity(entity)
+        with _tracer.start_as_current_span("table.insert", kind=SpanKind.CLIENT):
+            self._table.create_entity(entity)
 
     def get_record(self, image_id: str) -> ImageRecord | None:
         try:
@@ -123,7 +146,17 @@ class AzureStore:
             return None
 
     def enqueue(self, image_id: str) -> None:
-        self._queue.send_message(json.dumps({"id": image_id}))
+        # OTel messaging conventions: a PRODUCER span whose context the worker continues.
+        with _tracer.start_as_current_span(
+            "queue.publish",
+            kind=SpanKind.PRODUCER,
+            attributes={
+                "messaging.system": "azure_storage_queue",
+                "messaging.destination.name": self._s.queue,
+                "messaging.operation.type": "publish",
+            },
+        ):
+            self._queue.send_message(job_message(image_id))  # injected inside the span
 
     def _delegation_key(self, now: datetime) -> UserDelegationKey:
         # Cache the key for 1h and refresh 10 min early; one key signs many SAS URLs.

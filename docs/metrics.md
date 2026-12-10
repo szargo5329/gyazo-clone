@@ -66,6 +66,7 @@ histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_
 | `worker_jobs_total` | Counter | `result` |
 | `worker_job_duration_seconds` | Histogram | none |
 | `worker_queue_depth` | Gauge | none |
+| `worker_max_dequeue_count` | Gauge | none |
 
 `result` values (all exported at 0 from startup):
 
@@ -84,6 +85,14 @@ histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_
   thread: no extra thread and no storage call per scrape. When a read fails, the gauge is `NaN`,
   so it can't show a stale number that hides a backlog. The worker logs the failure once and
   keeps running. Before the first successful read it is also `NaN`.
+- `worker_max_dequeue_count` is the highest `dequeue_count` among the jobs returned by the last
+  successful receive (0 when it returned none; malformed messages are deleted at once and don't
+  count), **held for `JOB_VISIBILITY_TIMEOUT` + 30 s** (90 s by default): a lower value replaces it only after the peak is that old. A
+  retried job is invisible for the visibility timeout between attempts, so without the
+  hold the gauge would read 0 most of the time and a 30 s scrape would miss it. It starts at 0
+  and keeps its value when a receive fails. A job that keeps failing
+  climbs toward `MAX_ATTEMPTS` (5) here before it is retired as `poison`, which the M4 stuck-job
+  alert (A6) uses.
 - **Known gap (verified 2026-11-28 via `az role definition list`):** the worker's identity has
   *Storage Queue Data Message Processor*, and that role lacks the
   `Microsoft.Storage/storageAccounts/queueServices/queues/read` data action that Get Queue Metadata

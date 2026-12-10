@@ -49,6 +49,12 @@ class WorkerMetrics:
             registry=registry,
         )
         self.queue_depth.set(math.nan)  # unknown until the first successful read
+        self.max_dequeue_count = Gauge(
+            "worker_max_dequeue_count",
+            "Highest dequeue count among the jobs received in the last successful poll "
+            "(0 if it returned none). A job retrying toward poison shows here first.",
+            registry=registry,
+        )
         for result in RESULTS:  # export every series at 0 so rate() works from the start
             self.jobs.labels(result)
 
