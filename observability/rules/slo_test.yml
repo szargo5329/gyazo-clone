@@ -177,12 +177,12 @@ tests:
               severity: ticket
             exp_annotations:
               summary: A worker job was poisoned or keeps being retried.
-              description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 5 times. Check the worker logs and the images table for status=failed.
+              description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 3 times. Check the worker logs and the images table for status=failed.
       - eval_time: 25m
         alertname: WorkerStuckJob
         exp_alerts: []
 
-  # Stuck job, dequeue branch: no poison, but one pod saw a message dequeued 7 times.
+  # Stuck job, dequeue branch: no poison, but one pod saw a message dequeued 4 times (one before poison).
   - name: stuck job fires on a high dequeue count
     interval: 1m
     input_series:
@@ -191,7 +191,7 @@ tests:
       - series: 'worker_max_dequeue_count{pod="worker-a"}'
         values: '1x20'
       - series: 'worker_max_dequeue_count{pod="worker-b"}'
-        values: '1x5 7x15'
+        values: '1x5 4x15'
     alert_rule_test:
       - eval_time: 3m
         alertname: WorkerStuckJob
@@ -203,9 +203,9 @@ tests:
               severity: ticket
             exp_annotations:
               summary: A worker job was poisoned or keeps being retried.
-              description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 5 times. Check the worker logs and the images table for status=failed.
+              description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 3 times. Check the worker logs and the images table for status=failed.
 
-  # Healthy worker: jobs succeed, no poison, dequeue count at most 2 (normal retries).
+  # Healthy worker: jobs succeed, no poison, dequeue count at most 3 (normal retries; the boundary).
   - name: healthy worker stays quiet
     interval: 1m
     input_series:
@@ -214,8 +214,11 @@ tests:
       - series: 'worker_jobs_total{result="ok",pod="worker-a"}'
         values: '0+10x30'
       - series: 'worker_max_dequeue_count{pod="worker-a"}'
-        values: '1 2 1x28'
+        values: '1 2 3 1x27'
     alert_rule_test:
+      - eval_time: 2m  # the gauge reads 3: the boundary must not fire
+        alertname: WorkerStuckJob
+        exp_alerts: []
       - eval_time: 15m
         alertname: WorkerStuckJob
         exp_alerts: []

@@ -105,20 +105,22 @@ groups:
   # Stuck jobs (A6, M3 gap). Metric names from app/worker/gyazo_worker/metrics.py:
   #   worker_jobs_total{result="poison"}: a job given up after MAX_ATTEMPTS (exported at 0
   #     from start, so increase() works on a fresh pod).
-  #   worker_max_dequeue_count: the highest dequeue_count seen in the last poll. NOT in
-  #     metrics.py yet; added with the M4 app work (docs/m4-plan.md A6). Until then this
-  #     branch is simply absent and only the poison branch can fire.
-  # A dequeue count above 5 means a message keeps reappearing after its visibility timeout
-  # (a crash loop or a hang mid-job), even before it reaches the poison limit.
+  #   worker_max_dequeue_count: the highest dequeue_count seen recently, held for
+  #     JOB_VISIBILITY_TIMEOUT + 30 s so a retried job survives the gap between attempts
+  #     (PR #46, D-040). Until that is deployed this branch is absent and only the poison
+  #     branch can fire.
+  # A job is poisoned at dequeue 5 (MAX_ATTEMPTS), so the dequeue branch fires at 4: the
+  # message has failed three times and keeps coming back, one attempt before it is given
+  # up. (A worker that hangs stops reporting altogether; that is not covered here.)
   - name: worker
     rules:
       - alert: WorkerStuckJob
         expr: |
           sum(increase(worker_jobs_total{result="poison"}[10m])) > 0
           or
-          max(worker_max_dequeue_count) > 5
+          max(worker_max_dequeue_count) > 3
         labels:
           severity: ticket
         annotations:
           summary: A worker job was poisoned or keeps being retried.
-          description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 5 times. Check the worker logs and the images table for status=failed.
+          description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 3 times. Check the worker logs and the images table for status=failed.
