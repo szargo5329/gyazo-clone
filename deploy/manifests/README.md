@@ -26,7 +26,7 @@ M5, and ArgoCD applies it in M6.
 3. Images pushed to `acrgyazodevpx0x8.azurecr.io/gyazo-api` and `/gyazo-worker` and
    pinned by digest in `kustomization.yaml` (currently from build.yml run 48448931052,
    main commit b924f10, the OTel tracing builds from #46; they take effect at the next
-   `kubectl apply -k deploy/manifests`). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
+   apply, which is `kubectl apply -k deploy/appinsights` now that traces are live; deployed 2026-12-10 from 1c0fc78). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
    (and the same for `gyazo-worker`).
 4. Your IP is in the API server's authorized ranges (D-021).
 
