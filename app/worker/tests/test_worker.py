@@ -746,6 +746,8 @@ def distro_calls(monkeypatch) -> list[dict]:
         "APPLICATIONINSIGHTS_CONNECTION_STRING",
         "InstrumentationKey=00000000-0000-0000-0000-000000000000",
     )
+    for var in tracing.EXPORTERS_FORCED_OFF:  # configure_tracing writes these; keep tests hermetic
+        monkeypatch.delenv(var, raising=False)
     return calls
 
 

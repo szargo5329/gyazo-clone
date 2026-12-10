@@ -727,6 +727,8 @@ def distro_calls(monkeypatch) -> list[dict]:
     monkeypatch.setattr(distro, "configure_azure_monitor", lambda **kw: calls.append(kw))
     monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING", FAKE_CONN)
     monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
+    for var in tracing.EXPORTERS_FORCED_OFF:  # configure_tracing writes these; keep tests hermetic
+        monkeypatch.delenv(var, raising=False)
     return calls
 
 
