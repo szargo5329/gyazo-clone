@@ -14,7 +14,7 @@ M5, and ArgoCD applies it in M6.
 | `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); api/worker port 9100 only from the managed Prometheus collector (`kube-system`, `rsName: ama-metrics`); egress DNS + TCP 443 |
 | `kustomization.yaml` | File list, common labels, `images:` pinned by digest (hand-pinned now; CI later) |
 | `monitoring/` | PodMonitors (`azmonitoring.coreos.com/v1`) for api and worker on the named `metrics` port (9100), and for the Gateway's Envoy proxies (`:19001/stats/prometheus`, keep-list of the SLI series only, D-039). Its own kustomization because the CRD comes from the AKS metrics add-on (D-032); apply after the add-on is enabled: `kubectl apply -k deploy/manifests/monitoring` |
-| `keda/` | TriggerAuthentication (`azure-workload`, the KEDA identity) and ScaledObject: worker 1..3 replicas on the `image-jobs` queue length (D-039). Own kustomization (add-on CRDs; ships in the IAM batch). Fill `identityId` from `terraform output -raw keda_identity_client_id` first |
+| `keda/` | TriggerAuthentication (`azure-workload`, the KEDA identity) and ScaledObject: worker 1..3 replicas on the `image-jobs` queue length (D-039). Own kustomization (add-on CRDs; ships in the IAM batch). `identityId` is the client ID of `id-gyazo-keda-dev` (`terraform output -raw keda_identity_client_id`) |
 | `../appinsights/` | Not in this directory (kustomize forbids an overlay inside its own base): `deploy/appinsights` overlays this one with a ConfigMap from a git-ignored `deploy/appinsights/.env.appinsights` (App Insights connection string) plus SDK settings, and `envFrom` on api and worker (D-039). Once traces are live, deploy with `kubectl apply -k deploy/appinsights` instead of this directory |
 | `smoke/` | In-cluster smoke test Job (D-030). Its own kustomization, not included here, so a routine apply doesn't create it; see `smoke/README.md` |
 
@@ -24,9 +24,9 @@ M5, and ArgoCD applies it in M6.
    `az keyvault secret set --vault-name kv-gyazo-dev-px0x8 --name owner-api-key --value <key>`.
    Without it the api pod stays in `ContainerCreating` with a CSI mount error.
 3. Images pushed to `acrgyazodevpx0x8.azurecr.io/gyazo-api` and `/gyazo-worker` and
-   pinned by digest in `kustomization.yaml` (currently from build.yml run 46191048494,
-   main commit e88945a, the metrics-enabled builds from #28; they take effect at the
-   owner-approved `kubectl apply -k deploy/manifests`). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
+   pinned by digest in `kustomization.yaml` (currently from build.yml run 48448931052,
+   main commit b924f10, the OTel tracing builds from #46; they take effect at the next
+   `kubectl apply -k deploy/manifests`). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
    (and the same for `gyazo-worker`).
 4. Your IP is in the API server's authorized ranges (D-021).
 
