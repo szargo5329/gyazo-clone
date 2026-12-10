@@ -35,8 +35,51 @@ All items are **verified** with the command output named, unless marked otherwis
 | SLI expression | Request rate on `https-10443` ≈ 0.06 req/s; 5xx ratio 0 |
 | Rule groups | `prg-gyazo-dev-edge-availability`, `prg-gyazo-dev-worker` exist |
 
+## A2: end-to-end upload trace (verified 2026-12-10 UTC)
+The owner uploaded one screenshot through ShareX with the owner key at 02:07:15Z. The worker logged `processed id=<ID> 255x250` at 02:07:17Z. One operation in App Insights holds all 9 spans, and each span's `ParentId` is the `Id` of the span named in the Parent column:
+
+| Time (UTC) | Role | Span | Parent | ms |
+|---|---|---|---|---|
+| 02:07:15.743 | gyazo-api | `POST /upload` (request) | caller | 159 |
+| 02:07:15.745 | gyazo-api | `blob.upload` | `POST /upload` | 82 |
+| 02:07:15.828 | gyazo-api | `table.insert` | `POST /upload` | 14 |
+| 02:07:15.842 | gyazo-api | `queue.publish` (producer) | `POST /upload` | 59 |
+| 02:07:17.778 | gyazo-worker | `queue.process` (consumer) | **`queue.publish`** | 145 |
+| 02:07:17.778 | gyazo-worker | `blob.download` | `queue.process` | 33 |
+| 02:07:17.849 | gyazo-worker | `blob.upload` | `queue.process` | 11 |
+| 02:07:17.860 | gyazo-worker | `table.update` | `queue.process` | 56 |
+| 02:07:17.916 | gyazo-worker | `queue.delete` | `queue.process` | 6 |
+
+The `queue.process` → `queue.publish` parent link shows that the traceparent carried in the message body (D-040) crosses the queue. All spans have `Success=true`. Queue wait was about 1.9 s (measured). That it's mostly the worker's poll interval is an inference.
+
+**Redaction on the trace:** a full-column search (`where * has "<ID>"`) over `AppRequests` and `AppDependencies` returns 0 rows. Span names, URLs and properties carry no image ID.
+
+**Finding: app log lines were exported (fixed).** The same search over `AppTraces` returned 2 rows: the api's `uploaded id=<ID> …` and the worker's `processed id=<ID> …`.
+- **Cause:** azure-monitor-opentelemetry 1.8.12 ignores the `disable_logging` / `disable_metrics` arguments and reads `OTEL_LOGS_EXPORTER` / `OTEL_METRICS_EXPORTER` instead (D-040 correction).
+- **Exposure:** 6 AppTraces rows from the first deploy (01:41Z) to the fix, 2 of them with an image ID. A 7th, `shutdown requested`, came from the old pod during the rollout. They are readable only by the owner, with 30-day retention.
+- **Fix:** PR #52 (overlay env, merged 73b34d1) was deployed under D-038 class 3 from a clean checkout at 73b34d1.
+  - `kubectl diff`: new ConfigMap `appinsights-97kb9mhgh8` plus the envFrom rename on api and worker, nothing else.
+  - Rollout at 02:17:24Z; both pods show `OTEL_LOGS_EXPORTER=none` and `OTEL_METRICS_EXPORTER=none`.
+  - PR #51 adds the code guard and a test that runs the distro's real configuration step.
+- **Verified after the overlay rollout (startup path):** 6 new `AppRequests` rows (ingestion working), and the only `AppTraces` row is the *old* worker pod's `shutdown requested` at 02:17:25Z, sent while it terminated. The new pods' startup lines (`tracing enabled …`, `metrics server listening …`), which reached `AppTraces` from both api and worker on the previous deploy (rows at 01:41:33–35Z, gyazo-worker and gyazo-api `tracing enabled …`), did not arrive.
+- **Verified on the upload path (after the code guard shipped):** PR #54 pinned the #51 images (build run 48455713587). It was deployed under D-038 class 3 from a clean checkout at a4bd287; `kubectl diff` showed only the two image digests. Pods started at 02:30:29Z.
+  - The owner uploaded a second screenshot at 02:39:51Z and opened its link. The worker processed it (`327x270`) at 02:39:52Z.
+  - App Insights holds one 9-span trace for it (the same api → queue → worker chain as above).
+  - `AppTraces` since 02:30Z: **0 rows**.
+  - The full-column search for the new ID over `AppRequests`, `AppDependencies`, `AppExceptions` and `AppTraces` since 02:30Z: **0 rows**. The view is in that window: `AppRequests` has `GET /i/{image_id}` → 302 at 02:40:26Z, with `Url` stored as `…/i/{id}`. (The redaction would also make an un-ingested view return 0 rows; the stored row is what proves the view was covered.)
+- **Owner decision (2026-12-10 UTC): leave the 2 rows.** They're readable only by the owner and hold one ID from the owner's own test upload. They go at teardown or with 30-day retention. A purge would need the Data Purger role (IAM), is irreversible, and runs asynchronously.
+
+### Queries used
+Log Analytics query API (no CLI extension needed); `WS` is `az monitor log-analytics workspace show -g rg-gyazo-dev -n log-gyazo-dev --query customerId -o tsv`:
+```bash
+MSYS_NO_PATHCONV=1 az rest --method post --url "https://api.loganalytics.io/v1/workspaces/$WS/query"   --resource https://api.loganalytics.io --body '{"query": "<KQL>"}'
+```
+- Inventory: `union AppRequests, AppDependencies | where TimeGenerated > ago(40m) | summarize n=count(), latest=max(TimeGenerated) by AppRoleName, Type, Name`. Avoid reserved words such as `last` and `first` as column names.
+- One trace: `let op = toscalar(AppRequests | where Name == "POST /upload" | top 1 by TimeGenerated desc | project OperationId); union AppRequests, AppDependencies | where OperationId == op | project TimeGenerated, AppRoleName, Name, Id, ParentId, DurationMs, Success | order by TimeGenerated asc`
+- Leak search: `union withsource=T AppRequests, AppDependencies, AppExceptions, AppTraces | where TimeGenerated > ago(40m) | where * has "<ID>" | project T, coalesce(Name, Message)`
+
+Managed Prometheus: the endpoint is `MSYS_NO_PATHCONV=1 az resource show -g rg-gyazo-dev -n amw-gyazo-dev --resource-type Microsoft.Monitor/accounts --query properties.metrics.prometheusQueryEndpoint -o tsv`. Query it with `az rest --method post --url "$EP/api/v1/query" --resource https://prometheus.monitor.azure.com --headers Content-Type=application/x-www-form-urlencoded --body "query=<PromQL>"`.
+
 ## Not yet verified
-- **A2 end-to-end trace (api → queue → worker)**: needs an upload with the owner key (owner action). **Untested.**
 - **Alert firing and email delivery (A4, A6)**: the experiments, plus the owner adding an email to `ag-gyazo-dev` in the portal. **Untested.**
 - **KEDA scaling under load (A1)**: experiment 3. **Untested.**
-- **The api's "tracing enabled" log line**: the api's INFO logs are below uvicorn's default level, so the App Insights rows above are the proof instead.
