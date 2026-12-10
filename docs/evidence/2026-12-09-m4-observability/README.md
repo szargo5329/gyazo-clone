@@ -61,11 +61,12 @@ The `queue.process` → `queue.publish` parent link shows that the traceparent c
   - `kubectl diff`: new ConfigMap `appinsights-97kb9mhgh8` plus the envFrom rename on api and worker, nothing else.
   - Rollout at 02:17:24Z; both pods show `OTEL_LOGS_EXPORTER=none` and `OTEL_METRICS_EXPORTER=none`.
   - PR #51 adds the code guard and a test that runs the distro's real configuration step.
-- **Verified after the overlay rollout (startup path):** 6 new `AppRequests` rows (ingestion working), and the only `AppTraces` row is the *old* worker pod's `shutdown requested` at 02:17:25Z, sent while it terminated. The new pods' startup lines (`tracing enabled …`, `metrics server listening …`), which reached `AppTraces` from both api and worker on the previous deploy, did not arrive. - **Verified on the upload path (after the code guard shipped):** PR #54 pinned the #51 images (build run 48455713587). It was deployed under D-038 class 3 from a clean checkout at a4bd287; `kubectl diff` showed only the two image digests. Pods started at 02:30:29Z.
+- **Verified after the overlay rollout (startup path):** 6 new `AppRequests` rows (ingestion working), and the only `AppTraces` row is the *old* worker pod's `shutdown requested` at 02:17:25Z, sent while it terminated. The new pods' startup lines (`tracing enabled …`, `metrics server listening …`), which reached `AppTraces` from both api and worker on the previous deploy (rows at 01:41:33–35Z, gyazo-worker and gyazo-api `tracing enabled …`), did not arrive.
+- **Verified on the upload path (after the code guard shipped):** PR #54 pinned the #51 images (build run 48455713587). It was deployed under D-038 class 3 from a clean checkout at a4bd287; `kubectl diff` showed only the two image digests. Pods started at 02:30:29Z.
   - The owner uploaded a second screenshot at 02:39:51Z and opened its link. The worker processed it (`327x270`) at 02:39:52Z.
   - App Insights holds one 9-span trace for it (the same api → queue → worker chain as above).
   - `AppTraces` since 02:30Z: **0 rows**.
-  - The full-column search for the new ID over `AppRequests`, `AppDependencies`, `AppExceptions` and `AppTraces` since 02:30Z: **0 rows**. That includes the owner's view of the link.
+  - The full-column search for the new ID over `AppRequests`, `AppDependencies`, `AppExceptions` and `AppTraces` since 02:30Z: **0 rows**. The view is in that window: `AppRequests` has `GET /i/{image_id}` → 302 at 02:40:26Z, with `Url` stored as `…/i/{id}`. (The redaction would also make an un-ingested view return 0 rows; the stored row is what proves the view was covered.)
 - **Owner decision (2026-12-10 UTC): leave the 2 rows.** They're readable only by the owner and hold one ID from the owner's own test upload. They go at teardown or with 30-day retention. A purge would need the Data Purger role (IAM), is irreversible, and runs asynchronously.
 
 ### Queries used
