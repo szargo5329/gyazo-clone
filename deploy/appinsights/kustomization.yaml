@@ -1,0 +1,86 @@
+# App + App Insights trace export (D-039): kubectl apply -k deploy/appinsights
+#
+# An overlay on ../manifests that adds one ConfigMap and points the api and worker at it
+# with envFrom. It is separate because kustomize fails on a missing generator file, and
+# .env.appinsights is not in git: `kubectl kustomize deploy/manifests` must keep rendering
+# in CI and on a fresh checkout. It sits next to deploy/manifests, not inside it, because
+# kustomize rejects an overlay nested in its own base (cycle).
+#
+# Before applying, write .env.appinsights in THIS directory (kustomize only loads files
+# under the kustomization root, so it can't live in deploy/manifests). It is git-ignored
+# by the repo-wide `.env.*` rule:
+#   echo "APPLICATIONINSIGHTS_CONNECTION_STRING=$(terraform -chdir=infra/terraform/envs/dev output -raw app_insights_connection_string)" \
+#     > deploy/appinsights/.env.appinsights
+# The connection string is an identifier, not a credential, once App Insights local auth
+# is off (Entra only; the pods send as their workload identity with Monitoring Metrics
+# Publisher). It is still kept out of git. No Secret / SecretProviderClass. See
+# appinsights.env.example for the format.
+# The file isn't reviewed in a PR, so `kubectl diff -k deploy/appinsights` is its
+# only check: report the rendered ConfigMap diff on every deploy (docs/m4-plan.md).
+#
+# Once traces are live, apply THIS directory instead of deploy/manifests on every deploy:
+# applying deploy/manifests alone removes the envFrom and silently stops trace export.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../manifests
+
+# The hash suffix in the generated name rolls the api and worker when a value changes.
+configMapGenerator:
+  - name: appinsights
+    namespace: gyazo
+    options:
+      labels:
+        app.kubernetes.io/name: gyazo-appinsights
+        app.kubernetes.io/component: telemetry-config
+        app.kubernetes.io/part-of: gyazo-clone
+        app.kubernetes.io/managed-by: kustomize
+    envs:
+      - .env.appinsights
+    # Reviewed, non-secret settings stay in git.
+    # parentbased_always_on: a span with a remote parent follows the parent's sampling
+    # decision, so the worker keeps exactly the traces the api kept across the queue hop
+    # (the distro's default rate-limited sampler ignores remote parents). Roots (the api)
+    # are always sampled; volume is bounded by the 0.2 GB/day caps on the workspace and
+    # App Insights. Ingestion sampling in App Insights is off (100%).
+    # Statsbeat off: no SDK-usage telemetry to Microsoft.
+    literals:
+      - OTEL_TRACES_SAMPLER=parentbased_always_on
+      - APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL=true
+
+# Inline (not separate files) so checkov doesn't scan the partial Deployments as workloads.
+# Strategic merge by container name; kustomize rewrites configMapRef to the hashed name.
+patches:
+  - target:
+      kind: Deployment
+      name: api
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: api
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                envFrom:
+                  - configMapRef:
+                      name: appinsights
+  - target:
+      kind: Deployment
+      name: worker
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: worker
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker
+                envFrom:
+                  - configMapRef:
+                      name: appinsights

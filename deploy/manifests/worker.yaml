@@ -1,5 +1,11 @@
 # Queue worker: receives image jobs, writes a thumbnail and metadata (D-003, D-020).
-# No Service: it only makes outbound calls. KEDA scaling on queue length comes in M4.
+# No Service: it only makes outbound calls.
+#
+# Replicas: no spec.replicas. KEDA owns the count (D-039): the ScaledObject in keda/
+# creates an HPA that scales 1..3 on the image-jobs queue length. A spec.replicas here
+# would fight that HPA on every apply. The first apply after removing it resets the
+# Deployment to 1 replica once (kubectl drops the field it last applied), then the HPA
+# takes over.
 #
 # No probes. The worker has no HTTP server and no heartbeat to check, so any exec probe
 # would only prove that Python starts, which the kubelet already sees as the container
@@ -21,7 +27,6 @@ metadata:
     checkov.io/skip3: CKV_K8S_8=No HTTP server or heartbeat to probe; a crash exits and restarts; hang detection is an M4 known gap (see file header)
     checkov.io/skip4: CKV_K8S_9=No HTTP server; the worker is not behind a Service, so readiness gates nothing
 spec:
-  replicas: 1
   revisionHistoryLimit: 3
   selector:
     matchLabels:
