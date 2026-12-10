@@ -712,3 +712,25 @@ def test_exception_text_never_reaches_spans(spans, metrics):
 def test_decode_message_drops_deeply_nested_json():
     deep = "[" * 100_000 + "]" * 100_000
     assert decode_message(base64.b64encode(deep.encode()).decode()) is None
+
+
+def test_run_holds_the_dequeue_peak_longer_than_the_visibility_timeout(metrics, monkeypatch):
+    m, _ = metrics
+    holds: list[float] = []
+
+    class RecordingHold(PeakHold):
+        def __init__(self, setter, hold: float = 90.0, **kwargs) -> None:
+            holds.append(hold)
+            super().__init__(setter, hold=hold, **kwargs)
+
+    monkeypatch.setenv("JOB_VISIBILITY_TIMEOUT", "120")
+    monkeypatch.setattr("gyazo_worker.worker.PeakHold", RecordingHold)
+    stopper = SimpleNamespace(stopped=False)
+
+    class Backend(FakeBackend):
+        def receive(self, max_messages: int) -> list[Job]:
+            stopper.stopped = True
+            return []
+
+    run(Backend({}), ThumbnailProcessor(), stopper, idle_sleep=0, metrics=m)
+    assert holds == [150]

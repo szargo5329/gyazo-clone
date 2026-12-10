@@ -751,4 +751,4 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Clients control sampling: the api honours an inbound `traceparent`, so a client can opt its own requests out of tracing (flag 00) or choose a trace ID. Accepted for a single-owner demo; the fix is not to trust inbound context at the edge (M9 hardening).
   - Redaction is an allowlist of ID routes (`/i/`, `/api/images/`, bare 22-char segments): a new route with an ID in another form must extend `scrub_url` and its test.
   - A real `configure_azure_monitor` run and the Entra token flow are **untested** until the deploy (A2 evidence).
-- **Status:** design-verified, with unit tests (211 pass) covering redaction, exception-text hardening, carrier handling, parent linkage and header capture.
+- **Status:** design-verified, with unit tests (212 pass) covering redaction, exception-text hardening, carrier handling, parent linkage and header capture.
