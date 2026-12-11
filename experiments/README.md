@@ -53,8 +53,8 @@ Each experiment has its own folder `NN-short-name/` with:
 | # | Experiment | Milestone | Status |
 |---|---|---|---|
 | 1 | [Kill pod](01-kill-pod/plan.md): delete the api pod under load (1a); delete the worker pod mid-batch (1b) | M3 | **Done** 2026-11-29: [results](01-kill-pod/results.md) (api outage 2.5 s, Ready in about 13 s, no data loss; visibility-timeout retry verified) |
-| 2 | Break storage access: remove the api's storage role assignment | M4 | Not planned |
-| 3 | Saturate the queue: backlog beyond KEDA's max replicas | M4 | Not planned |
+| 2 | [Break storage access](02-break-storage/plan.md): remove the api's blob role assignment under load; edge SLO alerts fire; restore through Terraform | M4 | Planned |
+| 3 | [Saturate the queue](03-saturate-queue/plan.md): pause KEDA and build an upload backlog (3a); one poison message fires the stuck-job alert (3b) | M4 | Planned |
 | 4 | Bad deploy + rollback | M6 | Not planned |
 | 5 | Model endpoint down: uploads and views still succeed | M-AI | Not planned |
 
