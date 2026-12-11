@@ -95,4 +95,3 @@ Answers
 
 - Alert firing, email delivery (no email receiver on the alert group yet) and scale-up under load are not yet proven.
 - A1 (scale above 1 replica) will likely stay a known gap with real uploads only.
-- `experiments/03-saturate-queue/plan.md` in the exp23 worktree still describes the dropped synthetic-backlog variant (3a-2) and should be updated to match the owner's decision.
