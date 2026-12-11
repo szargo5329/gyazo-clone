@@ -246,3 +246,78 @@ Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables 
 | ~~D-034 annotations untested~~ (apply part) | 2026-11-29 | Annotation live on api, worker and the proxy pod template (verified); scale-down part stays open above |
 | ~~Docker base images pinned by tag; no image scan (M2 table)~~ | 2026-11-28 | Verified: build runs 46189147068, 46191048494 and 46212944836 succeeded on `main` (push events). In `build.yml` the `build` job runs Trivy with exit-code 1 and saves the scanned image as an artifact; `push` has `needs: build` and pushes that artifact, so each pushed image passed the gate |
 | ~~Entra signing path, upload rate limit, body cap, Cilium CIDR, forwarded IP, D-029 reader grant, ci-apply write path, ABAC negative test (M1/M2 tables)~~ | 2026-11-25 to 11-28 | See the struck-through rows in the M1 and M2 tables |
+
+### M4 — complete with gaps (pending owner sign-off)
+M4 work merged in PRs #41–#61 (last: ad01a4e). Plan and criteria: [`docs/m4-plan.md`](m4-plan.md). Decisions D-037 to D-041. Evidence: [`docs/evidence/2026-12-06-keda-addon/`](evidence/2026-12-06-keda-addon/), [`docs/evidence/2026-12-09-m4-observability/`](evidence/2026-12-09-m4-observability/) and the experiment results ([2](../experiments/02-break-storage/results.md), [3](../experiments/03-saturate-queue/results.md)). Retro: [`docs/retro/m4.md`](retro/m4.md). Explainers: [`docs/learning/m4.md`](learning/m4.md) and the two interim ones beside it.
+
+Evidence, by acceptance criterion (`docs/m4-plan.md`; spec verification: "Trace spans API→queue→worker; burn-rate alert fires in experiment"):
+
+**A1. The worker scales on queue length: met with a caveat (D-041).**
+- **Verified (2026-12-11 UTC, experiment 3a-1):**
+  - On an 8-job real backlog, KEDA activated the worker 0 → 1 in 16 s.
+  - The HPA read averageValue 8 against a target of 5 and scaled to 2 (`SuccessfulRescale` "New size: 2", 2/2 Ready at 14:33:39).
+  - It scaled back to 1 at 14:38:42, 297 s after the queue emptied (300 s default stabilization).
+- **Caveat:**
+  - Observed once, with a backlog built while KEDA was paused, not under live traffic, and the timing could have gone the other way.
+  - A live re-run is structurally unlikely to scale: 10 requests per minute per client IP, against a drain rate of about 1 job/s.
+  - Re-checked during M-AI, whose jobs are slow (D-041).
+- **Verified (2026-12-06, PR #44/#45):** the KEDA add-on is enabled and its requests are measured. **Verified (2026-12-10):** KEDA authenticates to the queue with its own identity (HPA `0/5 (avg)`, no auth errors).
+
+**A2. Trace spans API → queue → worker: met.**
+- **Verified (2026-12-10 UTC):** one owner upload through the public URL gave a single App Insights operation with 9 spans: `POST /upload`, `blob.upload`, `table.insert`, `queue.publish`, then the worker's `queue.process` (parent = the producer) and its storage spans.
+- **Verified:** redaction on live data. No image ID, header or query appears in stored spans after the D-040 fixes (#51/#52/#54).
+- **Verified:** a log-export leak was found and fixed. The distro ignored `disable_logging`, so 7 log rows were exported before the fix (6 from the first deploy plus a shutdown line), 2 of them containing an image ID. They are readable only by the owner, with 30-day retention, and the owner chose not to purge them.
+- Evidence: the evidence README, section A2.
+
+**A3. An SLO with alerts: met, except that the CI rule test is not yet a required check (owner decision pending).**
+- [`observability/slo.md`](../observability/slo.md) (#61) defines the SLO: edge availability on the Envoy HTTPS listener, 99.5 % over 30 days. It also holds the alert table and runbooks.
+- **Verified:** the rules are deployed from a single source, [`observability/rules/slo.yml`](../observability/rules/slo.yml), by Terraform `yamldecode`. They are two rule groups:
+  - 14.4× over 1h/5m (page) and 6× over 6h/30m (ticket);
+  - an experiment rule, disabled outside experiments (`experiment_alerts_enabled = false`, apply run 48708123793, read back `enabled: False`).
+- **Verified (CI):** `promtool rules test` runs on every PR with synthetic fire and no-fire cases. It is **not yet a required check** (known gaps).
+- **Verified:** the Envoy PodMonitor ingests the SLI series (5 response-class series for one proxy pod).
+
+**A4. The burn-rate alert fires in an experiment: met for the ticket rule; the page rule did not fire, explained.**
+- **Verified (2026-12-11 UTC, experiment 2):** the api's blob role was removed under load (owner-run delete; restore through `apply.yml` run 48704333074, gate approved on the owner's in-session instruction). Uploads returned 500 from 2 min 12 s after the delete; views were unaffected; no data was lost.
+- `EdgeErrorRatioExperiment` fired at F + 2 min 48 s and **`EdgeAvailabilityBurnRateHigh` (6×, ticket) fired at F + 3 min 42 s**. Both resolved: R + 12 min 34 s and R + 25 min 35 s.
+- **`EdgeAvailabilityBurnRateCritical` (14.4×, page) did not fire.** The 29.5 min of healthy load before the fault diluted its 1h window: it needs about 8 min of failures at this traffic, and the fault lasted 6 min 10 s. This is the intended behaviour of multi-window burn-rate alerting. The page rule's PromQL is covered by the A3 unit test, not by a live firing.
+- **Untested:** email delivery. The action group has no receivers (known gaps).
+
+**A5. Experiments 2–3 written up: met.**
+- [`experiments/02-break-storage/results.md`](../experiments/02-break-storage/results.md) and [`experiments/03-saturate-queue/results.md`](../experiments/03-saturate-queue/results.md) (#59). Each has hypotheses with verdicts, a run log with approvals, data in `data/` (no keys or IDs) and follow-ups. Each went through a fresh reviewer before merge.
+- **Orchestrator error recorded:**
+  - A wait-loop bug left the worker paused, and therefore down, for 10 h 45 min instead of the approved ~75 s.
+  - No uploads were waiting; KEDA's reading of 8 is exactly the test burst.
+  - Fix: timeouts on every wait, and an `EXIT` trap for the unpause (retro).
+
+**A6. A stuck-job alert: met.**
+- **Verified (2026-12-11 UTC, experiment 3b):**
+  - One poison message was retried 4× about 60 s apart and dropped on the 5th attempt.
+  - `worker_max_dequeue_count` read 4 at T0 + 3.45 min and 5 at T0 + 4.45 min (30 s series).
+  - **`WorkerStuckJob` fired at T0 + 4 min 20 s and resolved at T0 + 24 min 21 s.**
+  - No side effects.
+
+**Findings beyond the criteria (verified):**
+- **Envoy → uvicorn keep-alive race.** Two pre-fault 503s (`UC`) came on upstream connections idle for 5.011 s and 5.013 s, against uvicorn's 5 s default `--timeout-keep-alive`.
+- **The HPA stabilizes scale-down.** The scale-down window, not the queue, decides when extra pods leave. In 3a the pod that had done all the work was the one removed.
+- **`increase()` under-reports on new pods.** Observed live, mechanism design-verified: a pod whose first scrape already shows its work reads 0.
+- **GitHub scheduled workflows run 0.8–20 h late** (`experiments/03-saturate-queue/data/aks-power-scheduled-runs.tsv`), so the "nightly" `aks-power` stop leaves the cluster running most of each day.
+- **Provider registration.** azurerm 5.x doesn't register resource providers, and ci-apply can't. The first M4 apply failed partway (`MissingSubscriptionRegistration`) until the owner approved registration (retro).
+
+Known gaps (M4; each row has an owner and a trigger. Rows carried from the M3 re-targeting table keep their triggers there):
+
+| Gap | Owner | Close by |
+|---|---|---|
+| A1 scale-out under live traffic not shown (D-041). | orchestrator | M-AI (slow jobs): capture replicas and `SuccessfulRescale` |
+| Alert email delivery untested: action group `ag-gyazo-dev` has 0 receivers. | owner (adds an email in the portal; no IaC change), then orchestrator checks a Fired notification | Before the demo |
+| `promtool rules test` is not a required check on `main` (asked in M4 plan, approval item 3). | owner decides (branch protection) | Owner's next answer; before M-AI changes the rules |
+| Dashboard work item 4 not done: no worker-replica, dequeue-count or edge-availability panels, and the API request-rate axis issue (re-targeted M3 row). The experiments used PromQL range captures instead. | orchestrator | M-AI (with the AI cost/latency panels), else M9 |
+| Envoy → uvicorn keep-alive race (experiment 2, section 4): sporadic `UC` 503s at low traffic. Fix: `uvicorn --timeout-keep-alive` above Envoy's idle timeout. | orchestrator (app change, /security-review) | Before the demo; verified by a `load-sparse` run with 0 `UC` resets |
+| `aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable. Options: Azure-side schedule (Automation runbook or Logic App), or a second, earlier cron. | orchestrator proposes, owner decides (new resource or workflow) | Before M-AI (cost) |
+| SLI blind at zero traffic (ratio 0/0); no synthetic probe. | orchestrator | M9 known gaps (documented with risk) |
+| No dead-letter queue: poison jobs are counted and logged, not kept. | orchestrator | M9 known gaps (fine for missing-record jobs; revisit if M-AI adds failure modes worth inspecting) |
+| Load templates (`deploy/manifests/experiments`) still installed in the cluster: 3 suspended CronJobs and NetworkPolicy `load`. | orchestrator; `kubectl delete` asked | Next session with the owner, or before M-AI |
+| KEDA operator ServiceAccount annotation (workload identity client ID) applied by hand, not in IaC: the AKS add-on owns that object. | orchestrator | M9 known gaps (documented; re-apply after an add-on upgrade resets it) |
+| `checkov` can't parse `modules/monitoring/alerts.tf` (rule `for` attribute), so that file isn't scanned; checkov 3.4.14 has no checks for the resource type anyway. | orchestrator | M9 known gaps |
+| Upload atomicity (orphan blob): carried "M4 if time allows". Not done. | orchestrator | M9 known gaps (re-targeted at M4 close: pace) |
+| 2 App Insights log rows with an image ID from the first deploy (owner chose not to purge). | owner (decided) | Closed as accepted: they expire with the 30-day workspace retention |
