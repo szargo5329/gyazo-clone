@@ -769,3 +769,27 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Redaction is an allowlist of ID routes (`/i/`, `/api/images/`, bare 22-char segments): a new route with an ID in another form must extend `scrub_url` and its test.
   - A real `configure_azure_monitor` run and the Entra token flow are **untested** until the deploy (A2 evidence).
 - **Status:** design-verified, with unit tests (212 pass) covering redaction, exception-text hardening, carrier handling, parent linkage and header capture.
+
+## D-041 Accept M4 A1 (worker scales on queue length) as "observed once", without a live-traffic re-run — Accepted (orchestrator, on the owner's delegation, 2026-12-11 UTC)
+- **Context:**
+  - A1 asks for replicas to go from the minimum to more than 1 and back, under an open-loop burst through the public load balancer.
+  - Experiment 3a-1 showed 0 → 1 → 2 → 1 on a real 8-job backlog, but that backlog built up while KEDA was paused, not under live traffic (`experiments/03-saturate-queue/results.md`). The HPA's first reading came 3 s after KEDA's 0 → 1, so the scale-out depended on timing.
+  - The owner asked the orchestrator to make the call ("I'd like you to make this decision and tell me the reasoning behind it"; orchestrator-reported chat quote).
+  - The observed scale-out started from the paused state, where KEDA had replaced the HPA with min = max = 1. The steady-state path (1 running replica, then a burst) was not exercised.
+- **Decision:** accept A1 as **partially met, an accepted deviation**, recorded as "observed once, paused backlog, not under live traffic". There is no re-run in M4. The gap is re-checked during M-AI.
+- **Why:**
+  - **A single client can't build a backlog (design reasoning, not measured).** The gateway allows 10 **uploads** per minute per client IP (BackendTrafficPolicy `api-upload` on the upload route only, `deploy/edge/policies.yaml`). Uploads are the only thing that creates jobs. In 3a the worker drained 8 jobs within about 9 s, so a sustained backlog of 5 or more per pod needs many client IPs uploading continuously. The bucket does allow a burst of 10 from one IP, but the 3a-1 burst of 8 shows one pod clears that within seconds.
+    - The load generator runs from one IP, so a live re-run would most likely show 1 replica. Making it scale would mean raising the rate limit or slowing jobs down only to pass the test. That is weaker evidence than what we have, and it changes production settings.
+  - **The mechanism is already shown with real data:**
+    - KEDA reads the queue (8 while paused).
+    - It activates 0 → 1 within 16 s.
+    - The HPA's scale-up follows ⌈current × average / target⌉ = ⌈1 × 8/5⌉ = 2.
+    - Scale-in follows its 300 s stabilization window (297 s after the queue emptied).
+  - **M-AI is the natural test.** It makes each job slow: a vision-model call takes seconds. Slow jobs are the case where a real backlog, and a real scale-out, can happen under live traffic.
+  - **Pace.** The owner wants M4 → M-AI → demo → teardown, and the cluster costs money while it runs.
+- **Alternatives:**
+  - Re-run 3a under live load from several IPs: needs a multi-source load tool, which is new work for a result already predicted.
+  - Raise the rate limit or add an artificial delay to jobs for a test window: a production-setting change made only to pass a test.
+  - Drive the load from several in-cluster pods, bypassing the gateway: it would create a backlog, but it doesn't go through the public LB, which A1 requires, and it adds a load tool for one data point.
+  - Re-run the paused variant with 16 jobs to show the max-3 cap: cheap, but it proves the cap, not live scaling. It is optional and listed in the experiment follow-ups.
+- **Close by:** during M-AI load (slow jobs), capture the replica count and `SuccessfulRescale` events. If replicas still never exceed 1 there, record that as an M-AI finding.

@@ -190,9 +190,9 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 |---|---|---|
 | ~~**Sign-off condition 1.** Upload with the key from outside the cluster (through the Azure LB, e.g. ShareX against the public URL) not recorded.~~ Closed 2026-12-05: owner ShareX upload and view through the public IP (owner-reported; evidence bullet under criterion 1). | owner (holds the key; ShareX) | Closed 2026-12-05 |
 | ~~**Sign-off condition 2.** Dashboard rendering in the portal not checked.~~ Closed 2026-12-05: owner screenshot of `gyazo-red-dev` with Worker panels showing the ShareX upload (evidence bullet under criterion 2). | owner | Closed 2026-12-05 |
-| Drain-free scale-down (D-034): the annotation is live on api, worker and the Envoy proxy (verified 2026-11-29), but no scale-down has yet happened without a manual drain. | orchestrator | Next scale-out/scale-down event, or M4 |
+| Drain-free scale-down (D-034): the annotation is live on api, worker and the Envoy proxy (verified 2026-11-29), but no scale-down has yet happened without a manual drain. | orchestrator | ~~Next scale-out/scale-down event, or M4~~ Re-targeted at M4 close: see the M4 known-gaps table |
 | cert-manager webhook (`failurePolicy: Fail`) and Envoy Gateway across the nightly `az aks stop`/start (D-025). **Partly verified:** after starts following nightly stops on 2026-11-29, 2026-12-03 and 2026-12-05, public `/healthz` → 200 with full TLS verification and the served certificate is still the production one (issuer CN=YR1, notAfter Feb 26 2027), consistent with the Envoy proxy and the Gateway listener having come back. **Not observed:** the cert-manager pods and webhook, Gateway status and certificate READY via `kubectl` (blocked on 2026-12-03 by the API server allowlist row below), and a renewal across a stop. | orchestrator | Next session with `kubectl` access; renewal by the M4 threat review |
-| Bootstrap drift: no clean re-plan of `infra/bootstrap` since the 2026-11-25 applies (bootstrap has no CI). | orchestrator (read-only plan) | Before M4 starts, or before the next bootstrap change |
+| ~~Bootstrap drift: no clean re-plan of `infra/bootstrap` since the 2026-11-25 applies (bootstrap has no CI).~~ Closed 2026-12-09 (M4 known-gaps table). | orchestrator (read-only plan) | Closed 2026-12-09 |
 | Api ingress NetworkPolicy: negative case untested on AKS (a non-proxy pod in `envoy-gateway-system` must be refused); only the positive path is verified (M2 table, D-028). | orchestrator; owner approves the test pod | M4 threat review; re-targeted from M3 close |
 | Envoy Gateway and cert-manager images tag-pinned through the chart version, not by digest; `envoy-gateway-system` can move to PSA enforce `restricted` (server dry run: no warnings, 2026-11-28) but `namespaces.yaml` is unchanged (D-028). | orchestrator | M4 threat review; re-targeted from M3 close |
 | Owner's Key Vault Secrets Officer role (assigned by hand 2026-11-27) is not in Terraform: codify it or record why it stays manual. | orchestrator proposes, owner decides (IAM) | M4 threat review, or before a second secret is added; re-targeted from M3 close |
@@ -204,7 +204,7 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | ~~Node size and requests before M-AI: about 110m CPU unrequested on the single D2s_v6 node (D-033), likely too little for the M-AI processor. Options: D4s_v6 (about double), 2 nodes while running, further trims.~~ **Closed 2026-12-06 UTC:** resized to D4s_v6 (D-037, run 47578409196); about 2.07 CPU unreserved (`docs/evidence/2026-12-05-node-resize/`). | owner decides (cost); orchestrator proposes | Start of M-AI |
 | Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
 | Availability SLO blind spot: the api's `http_requests_total` recorded no 5xx while clients got Envoy 503s (verified, H1a.6). Measure the SLI at the edge (Envoy metrics or a synthetic probe). | orchestrator | M4 SLO work |
-| Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | M4 / experiment 3 (per item) |
+| Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | ~~M4 / experiment 3 (per item)~~ Re-targeted at M4 close: see the M4 known-gaps table |
 
 **M4 re-targeting (decided 2026-12-06 UTC in `docs/m4-plan.md`; reason: pace — the owner wants M4 → M-AI → demo → teardown).** Every open row above, and every M2/M3-table row whose trigger names M4, gets an explicit new trigger:
 
@@ -246,3 +246,82 @@ Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables 
 | ~~D-034 annotations untested~~ (apply part) | 2026-11-29 | Annotation live on api, worker and the proxy pod template (verified); scale-down part stays open above |
 | ~~Docker base images pinned by tag; no image scan (M2 table)~~ | 2026-11-28 | Verified: build runs 46189147068, 46191048494 and 46212944836 succeeded on `main` (push events). In `build.yml` the `build` job runs Trivy with exit-code 1 and saves the scanned image as an artifact; `push` has `needs: build` and pushes that artifact, so each pushed image passed the gate |
 | ~~Entra signing path, upload rate limit, body cap, Cilium CIDR, forwarded IP, D-029 reader grant, ci-apply write path, ABAC negative test (M1/M2 tables)~~ | 2026-11-25 to 11-28 | See the struck-through rows in the M1 and M2 tables |
+
+### M4 — complete with gaps (pending owner sign-off)
+M4 work merged in PRs #41–#61 (last: ad01a4e). Plan and criteria: [`docs/m4-plan.md`](m4-plan.md). Decisions D-037 to D-041. Evidence: [`docs/evidence/2026-12-06-keda-addon/`](evidence/2026-12-06-keda-addon/), [`docs/evidence/2026-12-09-m4-observability/`](evidence/2026-12-09-m4-observability/) and the experiment results ([2](../experiments/02-break-storage/results.md), [3](../experiments/03-saturate-queue/results.md)). Retro: [`docs/retro/m4.md`](retro/m4.md). Explainers: [`docs/learning/m4.md`](learning/m4.md) and the two interim ones beside it.
+
+Evidence, by acceptance criterion (`docs/m4-plan.md`; spec verification: "Trace spans API→queue→worker; burn-rate alert fires in experiment"):
+
+**A1. The worker scales on queue length: partially met, an accepted deviation (D-041).**
+- **Verified (2026-12-11 UTC, experiment 3a-1):**
+  - On an 8-job real backlog, KEDA activated the worker 0 → 1 in 16 s.
+  - The HPA read averageValue 8 against a target of 5 and scaled to 2 (`SuccessfulRescale` "New size: 2", 2/2 Ready at 14:33:39).
+  - It scaled back to 1 at 14:38:42, 297 s after the queue emptied (300 s default stabilization).
+- **Deviation:**
+  - Observed once, with a backlog built while KEDA was paused, not under live traffic, and the timing could have gone the other way.
+  - The scale-out started from the paused state, where KEDA had replaced the HPA (min = max = 1, 0 replicas). The steady-state path from 1 running replica was **not** exercised. Experiment 3's H3a.4 reasons that a running worker would drain a small burst without scaling.
+  - A live re-run from one client is unlikely to scale (design reasoning, not measured): the gateway allows 10 **uploads** per minute per client IP, and the worker drained 8 jobs within about 9 s.
+  - Re-checked during M-AI, whose jobs are slow (D-041).
+- **Verified (2026-12-06, PR #44/#45):** the KEDA add-on is enabled and its requests are measured. **Verified (2026-12-10):** KEDA authenticates to the queue with its own identity (HPA `0/5 (avg)`, no auth errors).
+
+**A2. Trace spans API → queue → worker: met.**
+- **Verified (2026-12-10 UTC):** one owner upload through the public URL gave a single App Insights operation with 9 spans: `POST /upload`, `blob.upload`, `table.insert`, `queue.publish`, then the worker's `queue.process` (parent = the producer) and its storage spans.
+- **Verified:** redaction on live data. No image ID, header or query appears in stored spans after the D-040 fixes (#51/#52/#54).
+- **Verified:** a log-export leak was found and fixed. The distro ignored `disable_logging`, so 7 log rows were exported before the fix (6 from the first deploy plus a shutdown line), 2 of them containing an image ID. They are readable only by the owner, with 30-day retention, and the owner chose not to purge them.
+- Evidence: the evidence README, section A2.
+
+**A3. An SLO with alerts: met, except that the CI rule test is not yet a required check (owner decision pending).**
+- [`observability/slo.md`](../observability/slo.md) (#61) defines the SLO: edge availability on the Envoy HTTPS listener, 99.5 % over 30 days. It also holds the alert table and runbooks.
+- **Verified:** the rules are deployed from a single source, [`observability/rules/slo.yml`](../observability/rules/slo.yml), by Terraform `yamldecode`. They are two rule groups:
+  - 14.4× over 1h/5m (page) and 6× over 6h/30m (ticket);
+  - an experiment rule, disabled outside experiments (`experiment_alerts_enabled = false`, apply run 48708123793, read back `enabled: False`).
+- **Verified (CI):** `promtool rules test` runs on every PR with synthetic fire and no-fire cases. It is **not yet a required check** (known gaps).
+- **Verified:** the Envoy PodMonitor ingests the SLI series (5 response-class series for one proxy pod).
+
+**A4. The burn-rate alert fires in an experiment: met for the ticket rule, except email delivery (untested); the page rule did not fire, explained.**
+- **Verified (2026-12-11 UTC, experiment 2):** the api's blob role was removed under load (owner-run delete; restore through `apply.yml` run 48704333074, gate approved on the owner's in-session instruction). Uploads returned 500 from 2 min 12 s after the delete; views were unaffected; no data was lost.
+- `EdgeErrorRatioExperiment` fired at F + 2 min 48 s and **`EdgeAvailabilityBurnRateHigh` (6×, ticket) fired at F + 3 min 42 s**. Both resolved: R + 12 min 34 s and R + 25 min 35 s.
+- **`EdgeAvailabilityBurnRateCritical` (14.4×, page) did not fire.** The 29.5 min of healthy load before the fault diluted its 1h window: it needs about 8 min of failures at this traffic, and the fault lasted 6 min 10 s. This is the intended behaviour of multi-window burn-rate alerting. The page rule's PromQL is covered by the A3 unit test, not by a live firing.
+- **Untested:** email delivery. The action group has no receivers (known gaps).
+
+**A5. Experiments 2–3 written up: met.**
+- [`experiments/02-break-storage/results.md`](../experiments/02-break-storage/results.md) and [`experiments/03-saturate-queue/results.md`](../experiments/03-saturate-queue/results.md) (#59). Each has hypotheses with verdicts, a run log with approvals, data in `data/` (no keys or IDs) and follow-ups. Each went through a fresh reviewer before merge (orchestrator-reported).
+- **Orchestrator error recorded:**
+  - A wait-loop bug left the worker paused, and therefore down, for 10 h 45 min instead of the approved ~75 s.
+  - No uploads were waiting; KEDA's reading of 8 is exactly the test burst.
+  - Fix: timeouts on every wait, and an `EXIT` trap for the unpause (retro).
+
+**A6. A stuck-job alert: met.**
+- **Verified (2026-12-11 UTC, experiment 3b):**
+  - One poison message was retried 4× about 60 s apart and dropped on the 5th attempt.
+  - `worker_max_dequeue_count` read 4 at T0 + 3.45 min and 5 at T0 + 4.45 min (30 s series).
+  - **`WorkerStuckJob` fired at T0 + 4 min 20 s and resolved at T0 + 24 min 21 s.**
+  - No side effects.
+
+**Findings beyond the criteria (verified):**
+- **Envoy → uvicorn keep-alive race.** Two pre-fault 503s (`UC`) came on upstream connections idle for 5.011 s and 5.013 s, against uvicorn's 5 s default `--timeout-keep-alive`.
+- **The HPA stabilizes scale-down.** The scale-down window, not the queue, decides when extra pods leave. In 3a the pod that had done all the work was the one removed.
+- **`increase()` under-reports on new pods.** Observed live, mechanism design-verified: a pod whose first scrape already shows its work reads 0.
+- **GitHub scheduled workflows run 0.8–20 h late** (`experiments/03-saturate-queue/data/aks-power-scheduled-runs.tsv`), so the "nightly" `aks-power` stop leaves the cluster running most of each day.
+- **Provider registration.** azurerm 5.x doesn't register resource providers, and ci-apply can't. The first M4 apply failed partway (`MissingSubscriptionRegistration`) until the owner approved registration (retro).
+
+Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table above sets the triggers for the rows it lists. Any older M2/M3 row whose own text still says "M4 threat review" was re-targeted to M9 known gaps by that table):
+
+| Gap | Owner | Close by |
+|---|---|---|
+| A1 scale-out under live traffic not shown (D-041). | orchestrator | M-AI (slow jobs): capture replicas and `SuccessfulRescale` |
+| Alert email delivery untested: action group `ag-gyazo-dev` has 0 receivers. | owner (adds an email in the portal; no IaC change), then orchestrator checks a Fired notification | Before the demo |
+| `promtool rules test` is not a required check on `main` (asked in M4 plan, approval item 3). | owner decides (branch protection) | Owner's next answer; before M-AI changes the rules |
+| Dashboard work item 4 not done: no worker-replica, dequeue-count or edge-availability panels, and the API request-rate axis issue (re-targeted M3 row). The experiments used PromQL range captures instead. | orchestrator | M-AI (with the AI cost/latency panels), else M9 |
+| Envoy → uvicorn keep-alive race (experiment 2, section 4): sporadic `UC` 503s at low traffic. Fix: `uvicorn --timeout-keep-alive` above Envoy's idle timeout. | orchestrator (app change, /security-review) | Before the demo; verified by a `load-sparse` run with 0 `UC` resets |
+| `aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable. Options: Azure-side schedule (Automation runbook or Logic App), or a second, earlier cron. | orchestrator proposes, owner decides (new resource or workflow) | Before M-AI (cost) |
+| SLI blind at zero traffic (ratio 0/0); no synthetic probe. | orchestrator | M9 known gaps (documented with risk) |
+| No dead-letter queue: poison jobs are counted and logged, not kept. | orchestrator | M9 known gaps (fine for missing-record jobs; revisit if M-AI adds failure modes worth inspecting) |
+| Load templates (`deploy/manifests/experiments`) still installed in the cluster: 3 suspended CronJobs and NetworkPolicy `load`. | orchestrator; `kubectl delete` asked | Next session with the owner, or before M-AI |
+| KEDA operator ServiceAccount annotation (workload identity client ID) applied by hand, not in IaC: the AKS add-on owns that object. | orchestrator | M9 known gaps (documented; re-apply after an add-on upgrade resets it) |
+| `checkov` can't parse `modules/monitoring/alerts.tf` (rule `for` attribute), so that file isn't scanned; checkov 3.4.14 has no checks for the resource type anyway. | orchestrator | M9 known gaps |
+| Upload atomicity (orphan blob): carried "M4 if time allows". Not done. | orchestrator | M9 known gaps (re-targeted at M4 close: pace) |
+| 2 App Insights log rows with an image ID from the first deploy (owner chose not to purge). | owner (decided) | Accepted risk until the 30-day workspace retention expires them, or teardown |
+| Drain-free node scale-down (D-034, `safe-to-evict`): still untested. Experiment 3's scale-in removed a **pod** (HPA), not a **node** (cluster autoscaler), so it doesn't test D-034. Re-targeted from "Experiment 3, else M9". | orchestrator | M9 known gaps, or the next real node scale-in (check that no manual drain was needed) |
+| Experiment 1 follow-ups (results section 8). **Done in M4:** item 3 (edge SLI, A3) and item 6 (`load.py` and templates reused; PromQL capture scripted per run; no screenshots, recorded in each results file). **Not done, re-targeted to M9 known gaps (reason: pace, and none blocks M-AI):** item 4 (Envoy panic threshold and outlier-detection research), item 5 (explicit `JOB_VISIBILITY_TIMEOUT` in the worker manifest), item 7 (`load.py` per-upload status polling, so `ready_after_s` still measures time to the end-of-run check) and item 8 (worker-kill staging and mid-job kill for idempotency). Items 1–2 keep their M5/M6 triggers. | orchestrator | M9 known gaps (items 4, 5, 7, 8) |
+| ~~Bootstrap drift (M4 step 0: no clean re-plan since 2026-11-25).~~ Closed 2026-12-09: the bootstrap plan before the M4 ABAC change showed only the one intended in-place change (`ci_apply_rbac_admin`, Monitoring Metrics Publisher added to its GUID lists) and 0 destroys, so there was no other drift. Evidence README, sequence step 1 (verified). | orchestrator | Closed 2026-12-09 |
