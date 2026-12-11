@@ -204,7 +204,7 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | ~~Node size and requests before M-AI: about 110m CPU unrequested on the single D2s_v6 node (D-033), likely too little for the M-AI processor. Options: D4s_v6 (about double), 2 nodes while running, further trims.~~ **Closed 2026-12-06 UTC:** resized to D4s_v6 (D-037, run 47578409196); about 2.07 CPU unreserved (`docs/evidence/2026-12-05-node-resize/`). | owner decides (cost); orchestrator proposes | Start of M-AI |
 | Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
 | Availability SLO blind spot: the api's `http_requests_total` recorded no 5xx while clients got Envoy 503s (verified, H1a.6). Measure the SLI at the edge (Envoy metrics or a synthetic probe). | orchestrator | M4 SLO work |
-| Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | M4 / experiment 3 (per item) |
+| Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | ~~M4 / experiment 3 (per item)~~ Re-targeted at M4 close: see the M4 known-gaps table |
 
 **M4 re-targeting (decided 2026-12-06 UTC in `docs/m4-plan.md`; reason: pace — the owner wants M4 → M-AI → demo → teardown).** Every open row above, and every M2/M3-table row whose trigger names M4, gets an explicit new trigger:
 
@@ -305,7 +305,7 @@ Evidence, by acceptance criterion (`docs/m4-plan.md`; spec verification: "Trace 
 - **GitHub scheduled workflows run 0.8–20 h late** (`experiments/03-saturate-queue/data/aks-power-scheduled-runs.tsv`), so the "nightly" `aks-power` stop leaves the cluster running most of each day.
 - **Provider registration.** azurerm 5.x doesn't register resource providers, and ci-apply can't. The first M4 apply failed partway (`MissingSubscriptionRegistration`) until the owner approved registration (retro).
 
-Known gaps (M4; each row has an owner and a trigger. Rows carried from the M3 re-targeting table keep their triggers there):
+Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table above sets the triggers for the rows it lists. Any older M2/M3 row whose own text still says "M4 threat review" was re-targeted to M9 known gaps by that table):
 
 | Gap | Owner | Close by |
 |---|---|---|
