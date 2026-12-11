@@ -101,9 +101,10 @@ module "monitoring" {
   dashboard_json      = file("${path.module}/../../../../observability/dashboards/gyazo-red.json")
   # D-039: the same file promtool tests in CI, so the deployed rules can't drift from it.
   alert_rules_yaml = file("${path.module}/../../../../observability/rules/slo.yml")
-  # On for experiment 2 (2026-12-10 UTC, owner-approved; short-window rule). Turned off
-  # again (false) after the run so it sends no experiment noise.
-  experiment_alerts_enabled = true
+  # true only during experiment 2 (short-window rule); false otherwise so it sends no
+  # experiment noise. Experiment 2 ran 2026-12-11 UTC (experiments/02-break-storage/plan.md
+  # step 5.6.4).
+  experiment_alerts_enabled = false
   tags                      = local.tags
 }
 
