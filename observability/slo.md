@@ -1,0 +1,97 @@
+# SLOs and alert runbook
+
+The alert rules themselves are in [`rules/slo.yml`](rules/slo.yml). That file is the single
+source: `promtool` tests it in CI ([`rules/slo_test.yml`](rules/slo_test.yml)), and Terraform
+deploys it as Azure Monitor Prometheus rule groups (`infra/terraform/modules/monitoring`).
+Decisions: D-039 and D-040 in `docs/decisions.md`; criteria A3, A4 and A6 in `docs/m4-plan.md`.
+
+## SLO: edge availability
+
+| | |
+|---|---|
+| **What users get** | Uploads and image views work |
+| **SLI** | The share of requests on the public HTTPS listener (Envoy, `https-10443`) that are **not** 5xx |
+| **Series** | `envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}`, split by `envoy_response_code_class` |
+| **Target** | **99.5 % over 30 days.** The error budget is 0.5 %: about 3.6 h of total outage, or 1 bad request in 200 |
+| **Not errors** | 4xx, including 429 (rate limit), 413 (body too large) and 401 (bad key) |
+
+Why the SLI is measured at the edge and not in the api: in experiment 1 the api's own
+metrics recorded no 5xx while clients got Envoy 503s. In experiment 2's pre-fault period,
+Envoy returned 503s that the api never saw (keep-alive race). Measuring at Envoy counts what
+clients actually experience.
+
+**Known limits.**
+- The SLI is per listener, so every route on HTTPS counts, not only `/upload` and `/i/<id>`.
+- It is blind at zero traffic: a ratio of 0/0 never fires. Experiment 2's pre-flight saw
+  0 background requests, and a synthetic probe would close this gap (M9 known gap).
+- Envoy only sees requests that reach it. An Azure Load Balancer or DNS failure is invisible
+  to it.
+
+## Alerts
+
+| Alert | Severity | Fires when | Meaning |
+|---|---|---|---|
+| `EdgeAvailabilityBurnRateCritical` | **page** (Azure Sev1) | 5xx ratio > 7.2 % (14.4× burn) over **both** 1h and 5m | 2 % of the monthly budget gone in an hour; at this rate it is all gone in about 2 days |
+| `EdgeAvailabilityBurnRateHigh` | **ticket** (Sev2) | 5xx ratio > 3 % (6× burn) over **both** 6h and 30m | 5 % gone in 6 hours; all gone in about 5 days |
+| `EdgeErrorRatioExperiment` | experiment (Sev3) | 5xx ratio > 10 % over 2m, for 1m | Fast rule for failure experiments only. Terraform keeps it disabled (`experiment_alerts_enabled = false`) outside experiments |
+| `WorkerStuckJob` | **ticket** (Sev2) | a job was poisoned in the last 10m, **or** a queue message has been delivered more than 3 times | A job can't be processed |
+
+All alerts notify action group `ag-gyazo-dev` and resolve on their own. **The group has no
+receivers yet**, so alerts are visible only in the Azure portal (M4 known gap).
+
+**Why two windows (multi-window, multi-burn-rate; Google SRE workbook, ch. 5).** The long
+window proves a real share of the budget is gone. The short window makes the alert stop
+soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy traffic, a
+6-minute 33 % outage raised a **ticket** but not a **page**. The 1h window needs about
+8 minutes at that error rate to pass 7.2 %. Short, self-healing incidents don't wake anyone.
+
+## Runbook
+
+### Edge availability alert (page or ticket)
+
+1. **Scope it.** Is it uploads, views, or everything? In the `gyazo-red-dev` dashboard,
+   check the API row error ratio by route. The api-side query is
+   `sum by (route, status_class) (increase(http_requests_total[5m]))`.
+   - **5xx at the edge but not in the api** means Envoy is producing them: no healthy
+     upstream, an upstream reset, or a timeout. Check `kubectl -n gyazo get pods` (is the
+     api Ready?) and the Envoy access log
+     (`kubectl -n envoy-gateway-system logs <envoy-edge pod> -c envoy`, filter
+     `response_code>=500`; the `response_flags` field gives the cause, e.g. `UC` =
+     upstream connection reset, `UH` = no healthy upstream).
+   - **5xx in the api** means a dependency is failing. Look at the api log for the
+     exception.
+2. **Uploads fail but views work:** probably blob write access. Check the api identity's
+   roles: `az role assignment list --assignee <api principal ID> --all -o table` should list
+   6, including *Storage Blob Data Contributor* on container `images`. A missing role is
+   restored by running `apply.yml` (Terraform owns every assignment). See experiment 2:
+   access stopped about 2 min after the role was removed, and came back about 40 s after it
+   was restored.
+3. **Everything fails:** check whether the cluster is running
+   (`az aks show -g rg-gyazo-dev -n aks-gyazo-dev --query powerState.code`), then the
+   Gateway (`kubectl -n edge get gateway`) and the certificate
+   (`kubectl -n edge get certificate`).
+4. **Sporadic 503 with `UC` at low traffic:** this is the Envoy-to-uvicorn keep-alive race
+   (experiment 2, section 4). It is a known gap, fixed by raising uvicorn's
+   `--timeout-keep-alive` above Envoy's idle timeout.
+5. After the fix, confirm the alert resolves. The page alert should resolve within about
+   5 min of recovery (its 5m window), and the ticket alert within about 30 min.
+
+### WorkerStuckJob
+
+1. **Which branch fired?** Check `max(worker_max_dequeue_count)`: above 3 means a message
+   is still being retried. Check `sum(increase(worker_jobs_total{result="poison"}[10m]))`:
+   above 0 means a job was given up.
+2. Read the worker log: `kubectl -n gyazo logs deploy/worker | grep -E "transient failure|giving up|dropping"`.
+   The log line holds the image ID. Don't paste it into tickets or chat. It is a bearer
+   capability for the image.
+3. **"no longer exists; dropping job"** means the job pointed at a record that doesn't
+   exist, so nothing is lost. That is what experiment 3b injected.
+4. **Repeated `transient failure` for real images** means a dependency (blob read, table)
+   is failing. Check the worker identity's roles and the storage account.
+5. The alert resolves on its own about 20 min after the last poison event: the 10m
+   `increase()` window plus the evaluation gaps. In experiment 3b it fired 4 min 20 s after
+   the bad message was sent and resolved 24 min 21 s after.
+
+**There is no dead-letter queue.** A dropped job is counted and logged, not kept. A real
+system would move it to a DLQ for inspection (the AWS equivalent is SQS `maxReceiveCount`
+with a redrive policy).
