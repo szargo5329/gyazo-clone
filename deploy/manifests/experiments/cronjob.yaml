@@ -7,7 +7,8 @@
 #   load-steady  experiment 1a (kill the api pod): 480 s, 2 GET/s of /i/<seed>, 1 upload/10 s
 #   load-burst   experiment 1b (kill the worker pod): seed + 7 large uploads at once, then
 #                300 s of 2 GET/s; the verify phase waits up to 240 s for every image
-#   load-sparse  experiment 2 (break storage): 2700 s, 0.2 GET/s of /i/<seed>, 1 upload/10 s.
+#   load-sparse  experiment 2 (break storage): 3000 s (50 min: the 46 min worst case plus
+#                gate-approval slack), 0.2 GET/s of /i/<seed>, 1 upload/10 s.
 #                Sparse GETs so failed uploads are ~33 % of requests (0.1 of 0.3 req/s),
 #                crossing the 10 % experiment-rule threshold; load-steady's 2 GET/s would give
 #                4.8 % (experiments/02-break-storage/plan.md, section 1)
@@ -224,7 +225,7 @@ spec:
         app.kubernetes.io/component: experiment-load
     spec:
       backoffLimit: 0 # a run is a measurement; a retry would hide what happened
-      activeDeadlineSeconds: 3300 # 2700 s load + up to 180 s verify + margin
+      activeDeadlineSeconds: 3600 # 3000 s load + up to 180 s verify + margin
       ttlSecondsAfterFinished: 3600 # save the log (the CSV) within an hour
       template:
         metadata:
@@ -252,7 +253,7 @@ spec:
               command: ["python", "load.py"]
               args:
                 - https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
-                - --duration=2700 # covers the worst case in plan.md section 1 (46 min)
+                - --duration=3000 # 50 min: the 46 min worst case (plan.md section 1) plus gate-approval slack
                 - --get-rps=0.2 # so uploads are 1/3 of requests
                 - --target=view
                 - --upload-interval=10 # 6/min + seed, under the client cap of 8 (gateway: 10)

@@ -77,7 +77,7 @@ autoscaler shouldn't add a node.
 ### 3a-1: a real backlog of 16 uploads
 
 Setup: pause at 0 replicas, run two `load-burst` Jobs 65 s apart (each: seed + 7 uploads of
-6000×6000 PNGs, `deploy/manifests/experiments/cronjob.yaml:159-170`), so 16 jobs wait. The
+6000×6000 PNGs, `deploy/manifests/experiments/cronjob.yaml:160-171`), so 16 jobs wait. The
 65 s gap keeps every rolling 60 s window at 8 uploads (client cap 8/min, gateway 10/min).
 Then unpause.
 
@@ -104,7 +104,7 @@ unpause, and what they decided (H3a.7).
 | H3a.4 | **Prediction: no scale-out.** The Deployment's replica count never exceeds 1 (`kube_horizontalpodautoscaler_status_desired_replicas` stays 1; no `SuccessfulRescale` event above 1). Confidence is low (the race above): **if replicas reach 2 or 3, H3a.4 is refuted and A1 is shown by 3a-1**, which is the better outcome; record the HPA reading (`TARGETS`) that caused it. | Replicas reach 2 or more |
 | H3a.5 | **No data loss:** all 16 images reach `ready` (both `load.py` "data check: PASS"), within 60 s of the unpause; worker logs show 16 `processed id=` lines, 16 unique IDs; `worker_jobs_total` non-ok results stay 0. | Any image not ready, a duplicate, any non-ok result |
 | H3a.6 | **If it scaled (H3a.4 refuted), it scales back:** replicas return to 1 within 300 s (HPA scale-down stabilization) + 30 s after the queue empties; the extra pods terminate cleanly (`Killing` events, `shutdown requested`). | Replicas > 1 more than 6 min after the queue emptied |
-| H3a.7 | **The machinery reads the queue, and its decision follows the formula.** (a) While paused with 16 jobs waiting, KEDA's external metric `s0-azure-queue-image-jobs` reads **16** (± the approximate count), if KEDA serves it while paused (untested; a failed read is recorded, not a refutation). (b) In the HPA status polled every 5 s from T_unpause to T_unpause + 2 min, every sample satisfies `desiredReplicas = min(3, max(1, ceil(currentMetrics value / 5)))` (target `AverageValue` 5; the value shown is per current replica). (c) Prediction from the race: the first HPA sample after the Deployment reaches 1 replica shows a value **≤ 5** (queue already drained or nearly), so `desiredReplicas` stays 1; `kube_horizontalpodautoscaler_status_desired_replicas` stays 1 over the window. | (a) a served reading far from the number of 201 uploads; (b) any sample where desiredReplicas doesn't match the formula (beyond the HPA's 10 % tolerance); (c) a first sample with a value ≥ 6 (then H3a.4 should be refuted too, and the race model is wrong) |
+| H3a.7 | **The machinery reads the queue, and its decision follows the formula.** (a) While paused with 16 jobs waiting, KEDA's external metric `s0-azure-queue-image-jobs` reads **16** (± the approximate count), if KEDA serves it while paused (untested; a failed read is recorded, not a refutation). (b) In the HPA status polled every 5 s from T_unpause to T_unpause + 2 min, every sample satisfies `desiredReplicas = min(3, max(1, ceil(currentReplicas × averageValue / 5)))`, equivalently `ceil(KEDA's raw total / 5)` (target type `AverageValue` 5: the HPA's `averageValue` is the total divided by the current replicas, so it must be multiplied back). (c) Prediction from the race: the first HPA sample after the Deployment reaches 1 replica shows a value **≤ 5** (queue already drained or nearly), so `desiredReplicas` stays 1; `kube_horizontalpodautoscaler_status_desired_replicas` stays 1 over the window. | (a) a served reading far from the number of 201 uploads; (b) any sample where desiredReplicas doesn't match the formula (beyond the HPA's 10 % tolerance); (c) a first sample with a value ≥ 6 (then H3a.4 should be refuted too, and the race model is wrong) |
 
 ### 3b: one poison message (A6)
 
@@ -137,7 +137,7 @@ T0 + 15 min. Then 10 min of `time_to_resolve`: **Resolved ≈ T0 + 25 min**.
 | ID | Prediction | Refuted if |
 |---|---|---|
 | H3b.1 | **Injection uses only the api's identity and code:** the `kubectl exec` exits 0 and prints `sent`; no role assignment or new code is needed. | The send fails (e.g. 403), or needs anything beyond the exec |
-| H3b.2 | **Five attempts, then dropped:** the worker log shows 4 `transient failure id=… attempt=1..4` lines about 60 s apart, then `giving up id=… after 5 attempts` and `record id=… no longer exists; dropping job`. `increase(worker_jobs_total[30m])` for the run: `error` = 4, `poison` = 1, nothing else. | Any other count, a 6th attempt, or the worker crashing/restarting |
+| H3b.2 | **Five attempts, then dropped:** the worker log shows 4 `transient failure id=… attempt=1..4` lines about 60 s apart, then `giving up id=… after 5 attempts` and `record id=… no longer exists; dropping job`. **The worker-log counts are authoritative.** Cross-check: `sum by (result) (increase(worker_jobs_total{result=~"error\|poison"}[30m]))` over the run reads `error` ≈ 4 and `poison` ≈ 1, each ±1 (`increase()` extrapolates at the window edges). | Log counts other than 4 transient failures + 1 give-up/drop, a 6th attempt, the worker crashing/restarting, or PromQL off by more than 1 |
 | H3b.3 | **The gauge leads the poison:** `max(worker_max_dequeue_count)` reads 4 at T0 + 3.0–3.7 min, 5 at T0 + 4.0–4.7 min, and 0 again by T0 + 6.5 min. | Gauge never reaches 4 (the A6 dequeue branch can't fire), or stays > 0 past T0 + 7 min |
 | H3b.4 | **`WorkerStuckJob` is Fired within 7 min of T0** (expected 3–5 min), and the action group is notified (email only if a receiver exists). | Not Fired within 7 min |
 | H3b.5 | **It resolves:** Resolved between T0 + 20 and T0 + 28 min. | Still Fired at T0 + 28 min, or Resolved before T0 + 15 min (that would mean the poison branch didn't hold) |
@@ -207,7 +207,10 @@ Counter resets: each new worker pod starts its counters at 0 under a new `pod` l
 ### Tertiary evidence: Kubernetes
 Events on the ScaledObject and the HPA (`SuccessfulRescale`, KEDA's own events), `Killing`
 events for every worker pod that stops, and the condition times of every worker pod
-(`PodScheduled`, `Initialized`, `ContainersReady`, `Ready`) (README rules P6).
+(`PodScheduled`, `Initialized`, `ContainersReady`, `Ready`) (README rules P6). Deleted pods
+lose their conditions at once, so they are snapshotted every ~15 s from just before the pause
+to T_unpause + 6 min (`pod_poll`, 5.1); for 3b one snapshot before T0 and one after suffice
+(no pod is created or deleted).
 
 ## 3. Blind spots
 
@@ -287,6 +290,22 @@ date -u +%s > "$SCRATCH/$RUN.start"
 OLD=$(kubectl -n gyazo get pods -l app.kubernetes.io/name=gyazo-worker -o name | head -1)
 kubectl -n gyazo logs -f --timestamps "$OLD" > "$SCRATCH/$RUN-worker-old.log" &
 
+# Pod condition times (README rule P6). A deleted pod's conditions are gone the moment it
+# is deleted; only its Killing event survives (about 1 h). So snapshot every worker pod's
+# conditions now and every ~15 s until T_unpause + 6 min (the old pod is deleted at the
+# pause; any scaled-in pod later). Read-only; run by the Monitor tool, stopped at
+# T_unpause + 6 min. A narrow jsonpath, not the full pod JSON: names, phase, condition
+# times and restarts only, so no env values or anything else ends up in data/.
+pod_poll() {
+  while :; do
+    printf '# %s\n' "$(date -u +%H:%M:%S.%3N)"
+    kubectl -n gyazo get pods -l app.kubernetes.io/name=gyazo-worker -o jsonpath=\
+'{range .items[*]}{.metadata.name} phase={.status.phase} created={.metadata.creationTimestamp} deleting={.metadata.deletionTimestamp} {range .status.conditions[*]}{.type}={.lastTransitionTime} {end}restarts={.status.containerStatuses[0].restartCount}{"\n"}{end}' 2>&1
+    sleep 15   # inside the Monitor-run loop, not a foreground sleep
+  done
+}
+pod_poll > "$D/$RUN-worker-pods.log" &
+
 date -u +%Y-%m-%dT%H:%M:%S.%3NZ                    # T_pause
 kubectl -n gyazo annotate scaledobject worker autoscaling.keda.sh/paused-replicas="0"   # (approved)
 kubectl -n gyazo wait --for=delete pod -l app.kubernetes.io/name=gyazo-worker --timeout=120s
@@ -327,7 +346,7 @@ kubectl -n gyazo annotate scaledobject worker autoscaling.keda.sh/paused-replica
 # Full HPA objects at T_unpause + 15, 30, 60 s (status.currentMetrics, conditions such as
 # AbleToScale / ScalingActive / ScalingLimited, with their messages):
 #   kubectl -n gyazo get hpa keda-hpa-worker -o yaml > "$D/$RUN-hpa-u+<N>s.yaml"
-# Stop hpa_poll at T_unpause + 2 min (kill the background job).
+# Stop hpa_poll at T_unpause + 2 min and pod_poll at T_unpause + 6 min (kill the background jobs).
 # Wait (Monitor) on $D/$RUN-deploy.log: first SPEC=1 line (H3a.3); note the max SPEC seen (H3a.4).
 NEW=$(kubectl -n gyazo get pods -l app.kubernetes.io/name=gyazo-worker -o name)
 for p in $NEW; do kubectl -n gyazo logs -f --timestamps "$p" > "$SCRATCH/$RUN-$(basename "$p").log" & done
@@ -419,13 +438,16 @@ SUB=$(az account show --query id -o tsv)
 MSYS_NO_PATHCONV=1 az rest --method get --url \
   "https://management.azure.com/subscriptions/$SUB/providers/Microsoft.AlertsManagement/alerts?api-version=2023-07-12-preview&timeRange=1d" \
   > "$SCRATCH/$RUN-alerts.json"
-jq -r '.value[] | select(.properties.essentials.alertRule | test("prg-gyazo-dev-worker")) |
+jq -r '.value[] | select((.properties.essentials.alertRule // "") | test("prg-gyazo-dev-worker")) |
   [.name, .properties.essentials.monitorCondition, .properties.essentials.startDateTime,
    (.properties.essentials.monitorConditionResolvedDateTime // "")] | @tsv' \
   "$SCRATCH/$RUN-alerts.json" > "$D/alerts.tsv"
 ```
-Pod conditions are captured right after each variant: pods that scaled in are gone later, so
-their `Killing` events and condition times must be taken before the events expire (1 h).
+A deleted pod's conditions are gone **immediately** (the pod object is removed); only its
+`Killing` event survives, for about 1 h. So the condition times of the old worker pod
+(deleted at the pause) and of any scaled-in pod come from the `pod_poll` snapshots in 5.1
+(`data/<RUN>-worker-pods.log`), not from this script; this script only adds the pods still
+alive and the events, and must run within the hour.
 Also: worker-log counts (lines per pattern and their times relative to T_unpause or T0,
 never the IDs), the `load.py` summary lines, and a dashboard screenshot of the Worker row
 (Queue depth, Jobs per second by result). The replica, dequeue and edge panels aren't in the
@@ -495,7 +517,7 @@ In `results.md` (template in `experiments/README.md`):
   SPEC back to 1, `Killing` events, pod condition times.
 - 3a-1 scaling decision (H3a.7): the `hpa-poll.log` samples from T_unpause − 10 s to
   T_unpause + 2 min as a table (time, desiredReplicas, currentReplicas, the metric value the
-  HPA read, KEDA's reading), each checked against `min(3, max(1, ceil(value / 5)))`; the HPA
+  HPA read, KEDA's reading), each checked against `min(3, max(1, ceil(currentReplicas × averageValue / 5)))` (or KEDA's raw total / 5); the HPA
   YAML snapshots (conditions and their messages); KEDA's reading while paused; and the
   `kube_horizontalpodautoscaler_status_desired_replicas` series over the run.
 - If H3a.4 holds: the A1 known-gaps row for `docs/spec.md` (A1 "replicas > 1" unproven: one

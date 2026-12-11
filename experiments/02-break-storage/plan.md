@@ -54,7 +54,7 @@ experiment rule) unless a line says "measured". Each item is checked separately 
 ### Why a new load template is needed (design problem in the existing ones)
 The edge SLI counts **every** request on the `https-10443` listener
 (`observability/rules/slo.yml:24-36`). Only uploads fail. With the existing `load-steady`
-template (2 GET/s + 1 upload/10 s, `deploy/manifests/experiments/cronjob.yaml:73-79`), the
+template (2 GET/s + 1 upload/10 s, `deploy/manifests/experiments/cronjob.yaml:74-80`), the
 5xx ratio at full failure is 0.1 / (2 + 0.1) = **4.8 %**: below the experiment rule's 10 %
 (`slo.yml:96`) and the critical rule's 7.2 % (`slo.yml:52`). Only the 3 % ticket rule could
 fire.
@@ -63,8 +63,8 @@ Fix (precondition 4.2): a third suspended CronJob template, **`load-sparse`**, w
 `infra-writer` and reviewed like the others:
 
 ```
---duration=2700 --get-rps=0.2 --target=view --upload-interval=10 --verify-timeout=180
-activeDeadlineSeconds: 3300   # 2700 s load + 180 s verify + margin
+--duration=3000 --get-rps=0.2 --target=view --upload-interval=10 --verify-timeout=180
+activeDeadlineSeconds: 3600   # 3000 s load + 180 s verify + margin
 ```
 
 Uploads stay at 6/min + the seed, under `load.py`'s client cap of 8/min
@@ -72,11 +72,13 @@ Uploads stay at 6/min + the seed, under `load.py`'s client cap of 8/min
 sends 0.1 failing req/s out of 0.3 req/s: a **33 %** 5xx ratio, more than 3× the experiment
 threshold, so a partly propagated removal (a third of uploads failing) would still cross it.
 The rest of the template (service account `smoke`, the CSI key mount, the `load`
-NetworkPolicy, 25m CPU request) is the same as `load-steady`. The duration covers the worst
-case: 3 min baseline + up to 15 min to the first 500 (abort bound) + up to 8 min for the alert
-+ about 5 min for the restore apply + up to 10 min for the restore to take effect + 5 min of
-recovered steady state = 46 min. If recovery comes later, start a second `load-sparse` Job
-for the recovery check (section 5.4).
+NetworkPolicy, 25m CPU request) is the same as `load-steady`. The duration (3000 s = 50 min)
+covers the bounded worst case: 3 min baseline + up to 15 min to the first 500 (abort bound) +
+up to 8 min for the alert + about 5 min for the restore apply + up to 10 min for the restore
+to take effect + 5 min of recovered steady state = 46 min, leaving 4 min for the owner's gate
+approval. That approval's latency is **not bounded** (it waits for a person), so if recovery
+comes after the Job ends, start a second `load-sparse` Job for the recovery check
+(section 5.4).
 
 ### Alert timing (derived)
 Definitions: F = time of the first upload 500 (client CSV). Load: 0.3 req/s in total, 0.1
@@ -94,8 +96,8 @@ background requests in W.
 
 | Rule (`slo.yml`) | Condition | Failure time t needed (at the measured b) | Earliest Fired |
 |---|---|---|---|
-| `EdgeErrorRatioExperiment` (`:90-103`), severity 3 | 2m ratio > 0.10 for 1m | 0.1·t > 0.1 · 36.8 → **t > 37 s** | F + 37 s + ≤ 30 s scrape + ≤ 60 s evaluation + 60 s `for` ≈ **F + 2.2 … 3.1 min** |
-| `EdgeAvailabilityBurnRateCritical` (`:46-64`), severity 1, no `for` | 1h and 5m ratio > 0.072 | 1h: 0.1·t > 0.072 · (23 + 54 + 0.3·t) → t > 71 s; 5m: 0.1·t > 0.072 · 92 → t > 66 s; so **t > 71 s** | **F + 1.2 … 2.7 min** |
+| `EdgeErrorRatioExperiment` (`:90-103`), severity 3 | 2m ratio > 0.10 for 1m | 0.1·t > 0.1 · 36.8 → **t > 37 s** | F + 37 s + 0–30 s scrape + 0–60 s evaluation + 60 s `for` ≈ **F + 1.6 … 3.1 min** |
+| `EdgeAvailabilityBurnRateCritical` (`:46-64`), severity 1, no `for` | 1h and 5m ratio > 0.072 | 1h: 0.1·t > 0.072 · (23 + 54 + 0.3·t) → t > 71 s; 5m (load in the window = min(300, B + t) = 180 + t s): 0.1·t > 0.072 · (2 + 0.3·(180 + t)) → t > 51 s; so the 1h window governs: **t > 71 s** | **F + 1.2 … 2.7 min** |
 | `EdgeAvailabilityBurnRateHigh` (`:67-85`), severity 2, no `for` | 6h and 30m ratio > 0.03 | 30m: t > 19 s; 6h: depends on the 6h background (at 140 requests: t > 64 s) | **F + 1.1 … 2.6 min** |
 
 So at today's traffic **all three rules should fire**, and the page and ticket rules (no
@@ -114,8 +116,13 @@ docs only). With the load still running after recovery at R (last 500):
 - experiment rule: errors in the last 2 min drop below 3.7 within about 84 s → Resolved about
   R + 12 min;
 - critical rule: the 5m window clears in about 4 min → Resolved about R + 15 min;
-- high rule: its 30m window keeps the fault's 60–120 errors for up to 30 min → Resolved up to
-  R + 41 min.
+- high rule: its 30m window keeps the fault's 60–120 errors for up to 30 min → Resolved about
+  R + 41 min. This one depends on traffic after R: the load Job may end only a few minutes
+  after R, and from then on the 30m ratio is the fault's errors over whatever requests remain
+  in the window (the load's, plus the tiny background), so it stays above 3 % until the
+  errors themselves leave the window. Bound: **R + 50 min** (30 min window + up to 1 min
+  scrape/evaluation + 10 min `time_to_resolve` + about 9 min ingestion and rate-extrapolation
+  slack).
 
 ### Hypothesis table
 
@@ -129,7 +136,7 @@ docs only). With the load still running after recovery at R (last 500):
 | H2.6 | **The experiment rule fires:** `EdgeErrorRatioExperiment` is **Fired** in Azure Monitor **within 6 min of F** (derived 2.2–3.1 min + up to 3 min of ingestion slack). | Not Fired within 6 min of F, while the CSV shows full failure |
 | H2.7 | **The production rules fire too:** `EdgeAvailabilityBurnRateCritical` and `EdgeAvailabilityBurnRateHigh` are both Fired **within 6 min of F** (at the pre-flight background; recompute first). | Either not Fired within 6 min of F (record which, and the measured P_W) |
 | H2.8 | **Recovery ≤ 10 min after the restore apply:** after `apply.yml` reports "Apply complete! Resources: 1 added, 0 changed, 0 destroyed", uploads return 201 again within 10 min and stay 201; no api restart is needed (nothing in the api caches the failure). | Uploads still failing 10 min after the apply, or recovery only after a restart |
-| H2.9 | **Alerts resolve:** the experiment and critical rules are **Resolved ≤ 15 min after R** (the last 500); the high rule ≤ 45 min after R. | Any of them still Fired past its bound |
+| H2.9 | **Alerts resolve:** the experiment and critical rules are **Resolved ≤ 15 min after R** (the last 500); the high rule ≤ 50 min after R (it depends on traffic after R, section 1 "Resolution"). | Any of them still Fired past its bound |
 | H2.10 | **Notification:** each Fired and Resolved goes to action group `ag-gyazo-dev` (`alerts.tf:48-50`). Email delivery is checked only if the group has an email receiver (pre-flight); otherwise it is recorded as **untested**. | An email receiver exists and no email arrives for a Fired alert |
 
 ## 2. Steady state and how it is measured
@@ -244,6 +251,10 @@ min(kube_deployment_status_replicas_available{namespace="gyazo",deployment="api"
    pre-flight query.
 5. **No apply in flight:** `gh run list --workflow apply.yml --limit 3` shows no run waiting
    at the `apply` gate (a pending push run would otherwise be the one the gate approval hits).
+   **Merge freeze:** no PR that touches `infra/terraform/**` is merged from the owner's role
+   delete (5.2) until the restore apply (5.4) has finished. Such a merge triggers a push run
+   of `apply.yml`, which could be the run that receives the gate approval, or could plan the
+   role re-create together with unrelated changes.
 6. `$SCRATCH` = the orchestrator session's scratchpad directory (outside the repo). Pod logs
    and raw alert JSON go only there.
 
@@ -275,8 +286,11 @@ In the Prometheus endpoint (query commands as in section 5.5):
 - `up{namespace="gyazo"}` and the Envoy series are present (the scrape works).
 
 **Time budget:** the nightly `aks-power` stop runs at 06:17 UTC (cron `17 6 * * *`, D-025).
-This experiment needs about 45 min of load plus up to 45 min for the high rule to resolve, so:
-**do not start the load Job with less than 100 minutes left before 06:17 UTC.** A stop
+This experiment needs up to 50 min of load (R is expected within about 46 min of the Job
+start) plus up to 50 min after R for the high rule to resolve, so:
+**do not start the load Job with less than 110 minutes left before 06:17 UTC.** (If the high
+rule is still Fired when the cluster stops, its Resolved time is recorded later from Azure
+Monitor; the rule evaluates in the workspace, not the cluster.) A stop
 mid-run looks like an outage; discard and re-run another day. Moving the stop needs owner
 approval.
 
@@ -425,7 +439,7 @@ SUB=$(az account show --query id -o tsv)
 MSYS_NO_PATHCONV=1 az rest --method get --url \
   "https://management.azure.com/subscriptions/$SUB/providers/Microsoft.AlertsManagement/alerts?api-version=2023-07-12-preview&timeRange=1d" \
   > "$SCRATCH/$RUN-alerts.json"                       # raw stays outside the repo
-jq -r '.value[] | select(.properties.essentials.alertRule | test("prg-gyazo-dev-")) |
+jq -r '.value[] | select((.properties.essentials.alertRule // "") | test("prg-gyazo-dev-")) |
   [.name, .properties.essentials.severity, .properties.essentials.monitorCondition,
    .properties.essentials.startDateTime, (.properties.essentials.monitorConditionResolvedDateTime // "")] | @tsv' \
   "$SCRATCH/$RUN-alerts.json" > "$D/alerts.tsv"
@@ -490,7 +504,7 @@ result. Don't extend the fault to "make it fire" beyond 8 min after F.
 - **One IAM delete and one IAM create**, both on the api identity's single container-scope
   assignment. The worker, smoke and KEDA identities are untouched. The restore goes through
   the reviewed Terraform code and the CI identity, so state and Azure match afterwards.
-- **No data deletion.** Failed uploads write nothing; successful test uploads (about 270 small
+- **No data deletion.** Failed uploads write nothing; successful test uploads (up to about 300 small
   PNGs) stay in storage like every other image (retention is an M4 known gap).
 - **The key stays in the cluster** (CSI mount in the load pod, as in experiment 1).
 - **Cost:** about 1 h of the already-running cluster; a few MB of blob storage; Prometheus
