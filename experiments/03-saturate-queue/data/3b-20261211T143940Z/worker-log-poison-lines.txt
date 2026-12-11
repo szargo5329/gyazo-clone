@@ -1,0 +1,6 @@
+2026-12-11T14:39:48.844589468Z 2026-12-11 14:39:48,840 ERROR gyazo_worker transient failure id=<fake-id> attempt=1
+2026-12-11T14:40:49.080804498Z 2026-12-11 14:40:49,079 ERROR gyazo_worker transient failure id=<fake-id> attempt=2
+2026-12-11T14:41:49.306530488Z 2026-12-11 14:41:49,304 ERROR gyazo_worker transient failure id=<fake-id> attempt=3
+2026-12-11T14:42:49.561958271Z 2026-12-11 14:42:49,560 ERROR gyazo_worker transient failure id=<fake-id> attempt=4
+2026-12-11T14:43:49.785879036Z 2026-12-11 14:43:49,784 ERROR gyazo_worker giving up id=<fake-id> after 5 attempts
+2026-12-11T14:43:49.829616162Z 2026-12-11 14:43:49,829 WARNING gyazo_worker record id=<fake-id> no longer exists; dropping job

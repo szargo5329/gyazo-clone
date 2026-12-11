@@ -1,0 +1,6 @@
+03:47:58 worker   apps/v1.Deployment   worker   1     3     True   False   False   False   azure-queue   worker-queue   26h
+03:48:05 worker   apps/v1.Deployment   worker   1     3     True   False   False   False   azure-queue   worker-queue   26h
+03:48:05 worker   apps/v1.Deployment   worker   1     3     True   False   False   True    azure-queue   worker-queue   26h
+03:48:05 worker   apps/v1.Deployment   worker   1     3     True   False   False   True    azure-queue   worker-queue   26h
+03:48:05 worker   apps/v1.Deployment   worker   1     3     True   False   False   True    azure-queue   worker-queue   26h
+03:48:05 worker   apps/v1.Deployment   worker   1     3     True   False   False   True    azure-queue   worker-queue   26h

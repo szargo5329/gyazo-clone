@@ -1,0 +1,2 @@
+NAME     SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS      AUTHENTICATIONS   AGE
+worker   apps/v1.Deployment   worker            1     3     True    False    False      True     azure-queue   worker-queue      26h
