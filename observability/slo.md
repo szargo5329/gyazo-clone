@@ -23,7 +23,7 @@ clients actually experience.
 **Known limits.**
 - The SLI is per listener, so every route on HTTPS counts, not only `/upload` and `/i/<id>`.
 - It is blind at zero traffic: a ratio of 0/0 never fires. Experiment 2's pre-flight saw
-  0 background requests, and a synthetic probe would close this gap (M9 known gap).
+  0 background requests, and a synthetic probe would close this gap (M4 known gap, re-targeted at M4 close).
 - Envoy only sees requests that reach it. An Azure Load Balancer or DNS failure is invisible
   to it.
 
@@ -55,14 +55,14 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
    - **5xx at the edge but not in the api** means Envoy is producing them: no healthy
      upstream, an upstream reset, or a timeout. Check `kubectl -n gyazo get pods` (is the
      api Ready?) and the Envoy access log
-     (`kubectl -n envoy-gateway-system logs <envoy-edge pod> -c envoy`, filter
+     (`kubectl -n envoy-gateway-system logs <envoy-edge pod> -c envoy`, used in experiment 2; filter
      `response_code>=500`; the `response_flags` field gives the cause, e.g. `UC` =
      upstream connection reset, `UH` = no healthy upstream).
    - **5xx in the api** means a dependency is failing. Look at the api log for the
      exception.
 2. **Uploads fail but views work:** probably blob write access. Check the api identity's
-   roles: `az role assignment list --assignee <api principal ID> --all -o table` should list
-   6, including *Storage Blob Data Contributor* on container `images`. A missing role is
+   roles: `az role assignment list --assignee <api principal ID> --all -o table` (ran in
+   experiment 2; don't add `--role`, which crashes this CLI with `--all`) should list 6, including *Storage Blob Data Contributor* on container `images`. A missing role is
    restored by running `apply.yml` (Terraform owns every assignment). See experiment 2:
    access stopped about 2 min after the role was removed, and came back about 40 s after it
    was restored.
@@ -74,7 +74,9 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
    (experiment 2, section 4). It is a known gap, fixed by raising uvicorn's
    `--timeout-keep-alive` above Envoy's idle timeout.
 5. After the fix, confirm the alert resolves. The page alert should resolve within about
-   5 min of recovery (its 5m window), and the ticket alert within about 30 min.
+   5 min of recovery, because its 5m window clears. That is design-verified: the page rule
+   hasn't fired live. The ticket alert takes up to about 30 min; in experiment 2 it took
+   25 min 35 s.
 
 ### WorkerStuckJob
 
