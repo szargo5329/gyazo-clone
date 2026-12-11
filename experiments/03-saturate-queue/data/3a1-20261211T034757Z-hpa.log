@@ -1,0 +1,4 @@
+03:47:58 keda-hpa-worker   Deployment/worker   0/5 (avg)   1     3     1     26h
+03:48:05 keda-hpa-worker   Deployment/worker   0/5 (avg)   1     3     1     26h
+03:48:05 keda-hpa-worker   Deployment/worker   <unknown>/5 (avg)   1     1     0     0s
+03:48:07 keda-hpa-worker   Deployment/worker   <unknown>/5 (avg)   1     1     0     2s

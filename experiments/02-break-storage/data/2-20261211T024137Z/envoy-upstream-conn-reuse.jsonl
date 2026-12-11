@@ -1,0 +1,7 @@
+{"start_time":"2026-12-11T03:02:08.593Z","method":"GET","response_code":302,"response_flags":"-","upstream_local_address":"10.244.0.197:48318"}
+{"start_time":"2026-12-11T03:02:13.616Z","method":"GET","response_code":302,"response_flags":"-","upstream_local_address":"10.244.0.197:48318"}
+{"start_time":"2026-12-11T03:02:18.593Z","method":"GET","response_code":302,"response_flags":"-","upstream_local_address":"10.244.0.197:48318"}
+{"start_time":"2026-12-11T03:02:23.604Z","method":"GET","response_code":503,"response_flags":"UC","upstream_local_address":"10.244.0.197:48318"}
+{"start_time":"2026-12-11T03:03:53.595Z","method":"GET","response_code":302,"response_flags":"-","upstream_local_address":"10.244.0.197:42368"}
+{"start_time":"2026-12-11T03:03:58.593Z","method":"GET","response_code":302,"response_flags":"-","upstream_local_address":"10.244.0.197:42368"}
+{"start_time":"2026-12-11T03:04:03.606Z","method":"GET","response_code":503,"response_flags":"UC","upstream_local_address":"10.244.0.197:42368"}

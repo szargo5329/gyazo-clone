@@ -1,0 +1,2 @@
+NAME              REFERENCE           TARGETS             MINPODS   MAXPODS   REPLICAS   AGE
+keda-hpa-worker   Deployment/worker   <unknown>/5 (avg)   1         1         0          5s
