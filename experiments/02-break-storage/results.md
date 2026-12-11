@@ -23,7 +23,7 @@ load was running.
   production **ticket** burn-rate alert fired 54 s after that.
 - The production **page** alert did **not** fire. The load had been running for 29.5 min
   before the first failure (the delete came at 27 min, and enforcement took about 2 min
-  more). Those successful requests diluted the 1-hour window below the page threshold. The plan assumed 3 min of load before the fault. This is a real property of
+  more). Those successful requests diluted the 1-hour window below the page threshold. (The plan assumed 3 min.) This is a real property of
   multi-window burn-rate alerts, not a defect (section 3, H2.7).
 - Restoring the role with Terraform (`apply.yml`) brought uploads back about **5 s** after
   the apply finished. The upload outage lasted about 6 min 10 s in total.
