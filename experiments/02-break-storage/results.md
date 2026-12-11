@@ -68,7 +68,7 @@ Owner approvals are quoted from the chat on 2026-12-10/11 (UTC):
 - api 1/1 and worker 1/1, 0 restarts, no Pending pods.
 - Node CPU requests 2212m of 3860m (57 %).
 - `gyazo-tls` Ready, and no `apply.yml` run pending.
-- The api identity had 6 role assignments, and exactly 1 Storage Blob Data Contributor
+- The api identity had 6 role assignments (`az role assignment list --assignee <api principal ID> --all -o table`), and exactly 1 Storage Blob Data Contributor
   (scope: container `images`).
 - All 3 edge rules enabled.
 - Edge background traffic on `https-10443`: **0** requests over 30 m, 1 h and 6 h.

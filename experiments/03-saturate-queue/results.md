@@ -22,8 +22,7 @@ redacted.
 - The HPA scaled back to 1 replica 5 min 4 s later, which matches its default 300 s
   stabilization window.
 
-**The run deviated from plan, by orchestrator error.** A script bug left the worker paused, and so **down, for 10 h 45 min**, far beyond the owner-approved pause of about 75 s. No user uploads were waiting at the unpause. The paused period was 10 h 45 min instead
-of about 75 s, and only one burst was sent (section 1).
+**The run deviated from plan, by orchestrator error.** A script bug left the worker paused, and so **down, for 10 h 45 min**, far beyond the owner-approved pause of about 75 s. No user uploads were waiting at the unpause. Only one burst was sent (section 1).
 
 **3b (poison message).**
 - One fake job was retried 4 times about 60 s apart, then given up and dropped on the 5th
@@ -90,7 +89,7 @@ which covers the 3a-1 pause, bursts and unpause and the 3b injection. On 3a the 
 | H3a.1 pause works within 30 s, clean SIGTERM | **Confirmed.** PAUSED=True and SPEC 0 at 03:48:05, about 1 s after the annotation. The pod logged `shutdown requested` at 03:48:06.4 (from the orchestrator's worker log, not archived: it holds image IDs) and was gone by 03:48:08, with no restart. | verified |
 | H3a.2 16 jobs wait, no pod while paused | **Partly run.** Only burst 1 was sent: 8 of 8 got 201, and no worker pod existed while paused. That is 8 jobs, not 16 (deviation 2). | verified (burst1 CSV, pod poll) |
 | H3a.3 KEDA resumes 0 → 1 within 30 s | **Confirmed.** 0 → 1 at 14:33:35, **16 s** after the unpause. | verified |
-| H3a.4 prediction: no scale-out | **Refuted, the better outcome.** The HPA's first reading after activation still saw the whole backlog (averageValue 8 with 1 current replica), so it computed ⌈8/5⌉ = 2. Deployment 1 → 2 at 14:33:38, and **A1 is verified**. The plan's "no scale-out" reasoning holds only when a worker is already running: then a small burst drains inside one 15 s HPA sync. Starting from zero, KEDA activates one pod and the HPA reads the full queue before that pod has drained it. | verified (events, hpa-poll) |
+| H3a.4 prediction: no scale-out | **Refuted, the better outcome.** The HPA's first reading after activation still saw the whole backlog (averageValue 8 with 1 current replica), so it computed ⌈8/5⌉ = 2. Deployment 1 → 2 at 14:33:38, and **A1 is observed once** (paused backlog, timing-dependent, not live traffic). The plan's "no scale-out" reasoning holds only when a worker is already running: then a small burst drains inside one 15 s HPA sync. Starting from zero, KEDA activates one pod and the HPA reads the full queue before that pod has drained it (design-verified from this one run). | verified (events, hpa-poll) |
 | H3a.5 no data loss | **Partly confirmed: no loss by counters; readiness untested.** `worker_jobs_total` by pod: `…-pbj9t` ok = **8**, `…-z2cj5` ok = 0, and every non-ok result was 0 ([`3a1-…-promql-worker-jobs-by-pod.json`](data/3a1-20261211T034757Z-promql-worker-jobs-by-pod.json)). Burst 1's own verify failed only because it ran while paused. A later check that all 8 records are `ready` was not done (the CSV has no IDs), so "ready" is design-verified: the `ok` result is counted after the status update. The per-ID duplicate check (16 unique IDs) was not done: the second pod processed 0 jobs, so a duplicate would need the first pod to process a job twice, and its count is exactly 8. | verified (counters); ready design-verified |
 | H3a.6 if it scaled, it scales back within 300 s + 30 s of the queue emptying; clean termination | **Confirmed.** The queue was empty by 14:33:45, and the scale-in to 1 came at 14:38:42, **297 s** later. The `Killing` event is recorded. That pod's `shutdown requested` line was not captured (its log stream wasn't recorded). | verified (events); clean exit untested |
 | H3a.7 (a) KEDA metric while paused | **Confirmed:** 8, equal to the jobs waiting. KEDA serves the metric while paused. | verified |
@@ -134,7 +133,7 @@ dashboard or alert on job counts from autoscaled workers.
 - **Re-run 3a under live traffic (open-loop burst, no pause)** to show scale-out without an artificial backlog, plus a 16-job variant for the max-3 cap. A1 is observed once with a paused backlog. The owner decides whether that is enough for M4.
 - **GitHub schedule drift (verified, [`data/aks-power-scheduled-runs.tsv`](data/aks-power-scheduled-runs.tsv)).**
   The `aks-power` "nightly" stop is scheduled at `17 6 * * *` (06:17 UTC). Its last 10
-  scheduled runs started between 48 min late (12-03 07:05) and about 16 h late (12-10 22:32).
+  scheduled runs started between 48 min late (12-03 07:05) and 16 h or more late (12-10 22:32), and 12-01 has no run of its own (the 12-02 02:12 run may be its slot, about 20 h late).
   Since 12-04, every run started 8–16 h late. So the cluster has been running most of each
   day: an M4 known gap, for cost.
 - **Load templates** are still installed. Remove them with `kubectl delete -k
