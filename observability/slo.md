@@ -23,7 +23,7 @@ clients actually experience.
 **Known limits.**
 - The SLI is per listener, so every route on HTTPS counts, not only `/upload` and `/i/<id>`.
 - It is blind at zero traffic: a ratio of 0/0 never fires. Experiment 2's pre-flight saw
-  0 background requests, and a synthetic probe would close this gap (M4 known gap, re-targeted at M4 close).
+  0 background requests, and a synthetic probe would close this gap (M4 known gap).
 - Envoy only sees requests that reach it. An Azure Load Balancer or DNS failure is invisible
   to it.
 
@@ -61,8 +61,8 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
    - **5xx in the api** means a dependency is failing. Look at the api log for the
      exception.
 2. **Uploads fail but views work:** probably blob write access. Check the api identity's
-   roles: `az role assignment list --assignee <api principal ID> --all -o table` (ran in
-   experiment 2; don't add `--role`, which crashes this CLI with `--all`) should list 6, including *Storage Blob Data Contributor* on container `images`. A missing role is
+   roles: `az role assignment list --assignee <api principal ID> --all -o table` (this form ran in
+   experiment 2's pre-flight; don't add `--role`, which crashes this CLI with `--all`) should list 6, including *Storage Blob Data Contributor* on container `images`. A missing role is
    restored by running `apply.yml` (Terraform owns every assignment). See experiment 2:
    access stopped about 2 min after the role was removed, and came back about 40 s after it
    was restored.
@@ -73,10 +73,13 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
 4. **Sporadic 503 with `UC` at low traffic:** this is the Envoy-to-uvicorn keep-alive race
    (experiment 2, section 4). It is a known gap, fixed by raising uvicorn's
    `--timeout-keep-alive` above Envoy's idle timeout.
-5. After the fix, confirm the alert resolves. The page alert should resolve within about
-   5 min of recovery, because its 5m window clears. That is design-verified: the page rule
-   hasn't fired live. The ticket alert takes up to about 30 min; in experiment 2 it took
-   25 min 35 s.
+5. After the fix, confirm the alert resolves. Every rule auto-resolves only after its condition
+   has been false for 10 min (`time_to_resolve = "PT10M"` in
+   `infra/terraform/modules/monitoring/alerts.tf`). So expect the page alert to resolve about
+   15 min after recovery (its 5m window clears, plus 10 min). That is design-verified: the
+   page rule hasn't fired live. Expect the ticket alert to take up to about 40 min (30m window
+   plus 10 min); in experiment 2 it took 25 min 35 s, and the experiment rule (2m window)
+   took 12 min 34 s.
 
 ### WorkerStuckJob
 
@@ -91,7 +94,7 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
 4. **Repeated `transient failure` for real images** means a dependency (blob read, table)
    is failing. Check the worker identity's roles and the storage account.
 5. The alert resolves on its own about 20 min after the last poison event: the 10m
-   `increase()` window plus the evaluation gaps. In experiment 3b it fired 4 min 20 s after
+   `increase()` window plus the 10 min `time_to_resolve`. In experiment 3b it fired 4 min 20 s after
    the bad message was sent and resolved 24 min 21 s after.
 
 **There is no dead-letter queue.** A dropped job is counted and logged, not kept. A real
