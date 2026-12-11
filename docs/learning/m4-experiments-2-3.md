@@ -4,12 +4,12 @@ Labels: **verified** (evidence in the repo) and **design-verified** (follows fro
 
 ## Why break things at all
 
-Alerts, autoscaling and retries are claims: "if X fails, we will notice and recover." A claim you never tested is a hope. Each experiment states a prediction first, breaks one thing, then compares. The surprises are the valuable part.
+Alerts, autoscaling and retries are claims: "if X fails, we will notice and recover." A claim you never tested is a hope. Each experiment states a prediction, breaks one thing, then compares. The surprises are the valuable part.
 
 ## Experiment 2: take away one permission
 
-**The question.** The api reaches storage using a managed identity (no keys), and that identity has six narrow roles. If we remove one, what breaks, how fast, and does our alerting notice?
-**AWS equivalent.** Detaching one statement from an IAM role on an ECS task or an IRSA pod, then watching S3 `PutObject` fail.
+**The question.** The api reaches storage through a managed identity (no keys) with six narrow roles. Remove one: what breaks, how fast, and does alerting notice?
+**AWS equivalent.** Detaching one statement from an IAM role on an ECS task or IRSA pod, then watching S3 `PutObject` fail.
 
 ```
 upload:  client -> Envoy -> api -> blob write  (needs Blob Data Contributor)  -> table -> queue
@@ -18,80 +18,75 @@ view:    client -> Envoy -> api -> table lookup + cached signing key -> 302 redi
 
 **What happened (verified).** The owner deleted the Storage Blob Data Contributor assignment.
 
-- About 2 minutes later, every upload returned HTTP 500. Azure role changes take a short while to propagate, the same way IAM changes are eventually consistent.
-- Views kept working (302) the whole time, because they use the table and a cached key, not that role. Least privilege has a useful side effect: a missing permission breaks exactly one path, and the blast radius is readable from the role list.
-- No data was lost. Every upload that got a 201 reached `ready`. Failed uploads left no half-written record, because the code writes the blob first and only then the table row and queue message (design-verified in `app/api/gyazo_api/storage.py`).
-- Restore was a Terraform apply through `apply.yml` (the owner's "yes, approve it" released the gate). Uploads recovered about 5 seconds after the run ended. This is the GitOps point: the fix is "re-assert what the code says", not "click in the portal".
+- About 2 minutes later every upload returned HTTP 500 (role changes propagate eventually, like IAM).
+- Views kept working (302): they use the table and a cached key. Least privilege made the blast radius one path, readable from the role list.
+- No data was lost: every upload that got a 201 reached `ready`.
+- Restore was a Terraform apply through `apply.yml`. The orchestrator approved the gate on the owner's in-session instruction. Uploads recovered about 5 seconds after the run ended. The fix is "re-assert what the code says", not "click in the portal".
 
-**Alerts: the important lesson.** Two alerts fired: the fast experiment rule (2 min 48 s after the first failure) and the production **ticket** burn-rate alert (about 1 minute later). The production **page** alert never fired, even though 100% of uploads were failing.
+Design-verified only: failed uploads should leave no half-written record, because the code writes the blob first, then the table row and queue message (`app/api/gyazo_api/storage.py`).
 
-Why: a burn-rate alert asks "how much of the error budget has this burned over the last hour?", not "how bad is it right now?". The load had run 29 minutes of healthy traffic before the fault, so the one-hour average stayed under the page threshold. The plan assumed 3 minutes of healthy load, so the prediction was wrong, and the correction is recorded. This is intended behaviour: short blips on a quiet service shouldn't wake anyone, but a fault that persists crosses the line (about 8 minutes at this traffic, by the formula in the results).
-**AWS equivalent.** A CloudWatch composite alarm on a long and a short window, or an Application Signals SLO burn-rate alarm, notifying through SNS.
+**Alerts: the important lesson.** The fast experiment rule fired 2 min 48 s after the first failure, and the production **ticket** burn-rate alert about a minute later. The production **page** alert never fired, even with 100% of uploads failing.
 
-Gap: the action group has no email receiver, so nobody was notified. Alert firing is verified; delivery is **untested**.
+Why: a burn-rate alert asks "how much of the error budget has burned over the last hour?", not "how bad is it right now?". The load had run 29 minutes healthy before the fault, so the one-hour average stayed under the page threshold. The plan assumed 3 minutes, so the prediction was wrong; the correction is recorded. This is intended: short blips shouldn't wake anyone, a persistent fault does cross the line (about 8 minutes at this traffic).
+**AWS equivalent.** A CloudWatch composite alarm over a long and a short window, or an SLO burn-rate alarm, notifying through SNS.
 
-**Unplanned finding: a keep-alive race.** Two views failed with 503 before the fault even started. Envoy reuses upstream connections; uvicorn closes idle ones after 5 seconds. At one request every 5 s, Envoy occasionally sent a request down a connection uvicorn was closing, and got a reset. The api never saw the request. Real low-traffic users would hit this too. The fix (a longer uvicorn keep-alive, a one-line change) is a known gap, not yet done.
-**AWS equivalent.** The classic ALB 502: the target's keep-alive timeout is shorter than the load balancer's idle timeout. The rule is "the backend must outlast the proxy".
+Gap: the action group has no email receiver. Firing is verified; delivery is **untested**.
+
+**Unplanned finding: a keep-alive race.** Two views failed with 503 before the fault. Envoy reuses upstream connections; uvicorn closes idle ones after 5 s. At one request every 5 s, Envoy sometimes sent into a closing connection. Real low-traffic users would hit this. The fix (longer uvicorn keep-alive) is a known gap, not yet done.
+**AWS equivalent.** The classic ALB 502: target keep-alive shorter than the load balancer's idle timeout. The backend must outlast the proxy.
 
 ## Experiment 3: saturate the queue
 
 **The question.** Does the worker scale out when jobs pile up, and what happens to a job that can never succeed?
-
-**Background.** KEDA watches the queue length and sets the worker's replica count. KEDA itself handles 0 to 1 (activation). From 1 to N it creates and drives a standard Kubernetes HPA with a target of 5 queued jobs per pod.
-**AWS equivalent.** An SQS-depth target-tracking policy for ECS or an EKS worker scaled by KEDA (the same tool).
+**Background.** KEDA watches queue length. It handles 0 to 1 itself, then drives a standard HPA targeting 5 queued jobs per pod.
+**AWS equivalent.** An SQS-depth target-tracking policy for ECS, or KEDA on EKS (the same tool).
 
 ### 3a: scale-out (verified)
 
-We paused the worker to 0 using KEDA's paused-replicas annotation, sent a burst, then unpaused.
+We paused the worker to 0, sent a burst, then unpaused. A script bug (it waited for 8 rows; the burst is the seed plus 7) left the worker paused about 10.7 hours. Nothing was lost, since the queue keeps messages 7 days. Lesson: every "pause" step needs a timeout and an owner for un-pausing.
 
-- **A script bug.** The script waited for 8 upload rows, but a burst is the seed plus 7. It never saw the condition and left the worker paused for about 10.7 hours. Nothing was lost: queue messages are kept 7 days, and the work would simply have waited. Lesson: any "pause" step needs a timeout and an owner for un-pausing.
-- **On unpause (14:33 UTC):** KEDA activated 0 to 1 within 16 s. The HPA then read 8 queued against a target of 5 per pod, computed ceil(8/5) = 2, and had 2 of 2 pods Ready 3 seconds later. The queue was empty about 6 seconds after that.
-- **The twist:** the first pod processed all 8 jobs. The second pod arrived after the work was done. Scale-in back to 1 followed after the HPA's default 5-minute stabilization window.
+On unpause KEDA went 0 to 1 in 16 s. The HPA saw 8 queued against a target of 5, computed 2 pods, and both were Ready 3 s later. But pod 1 had already processed all 8 jobs, and the queue was empty about 6 s after pod 2 appeared. Scale-in followed after the 5-minute stabilization window. This proved criterion A1 ("worker scales above 1") with real uploads, even though the plan had predicted no scale-out. (Graph quirk: PromQL `increase()` on a new pod's counter shows 0.)
 
-This proved acceptance criterion A1 ("worker scales above 1") with real uploads. We had expected to leave it as a gap, because steady bursts of small jobs drain inside one 15 s HPA sync.
-
-**The big lesson.** Queue-based autoscaling reacts in tens of seconds. For small, fast jobs the backlog is gone before the new pod exists. Autoscaling protects you from sustained load, not tiny spikes. A small gotcha: the PromQL `increase()` on a brand-new pod's counter shows 0, so the new pod looked idle in the graph.
+**The big lesson.** Queue autoscaling reacts in tens of seconds, so for small fast jobs the backlog is gone before the new pod exists. Autoscaling is for sustained load, not spikes.
 
 ### 3b: the poison message (verified)
 
-We inject one queue message pointing at an image ID that has no record. It can never succeed.
+We injected one message pointing at an image ID with no record. It can never succeed.
 
-What happened, exactly as designed:
+- The worker failed and left the message; after the 60 s visibility timeout it reappeared. That is at-least-once delivery.
+- On the 5th delivery (about 4 minutes in) the worker dropped it, so one bad message can't block the queue.
+- `WorkerStuckJob` fired 4 min 20 s after the send and resolved 24 min after the send. It watches a "poison" counter and the oldest message's delivery count, which climbs 1, 2, 3, 4 as an early warning.
+- No side effects: one worker, no record created.
 
-1. The worker failed and did not delete the message. After the visibility timeout (60 s) the queue showed it again, so it was retried. This is at-least-once delivery. The four failures came about 60 s apart.
-2. On the 5th delivery (about 4 minutes in) the worker gave up and dropped the message, so one bad message can't block the queue forever.
-3. `WorkerStuckJob` fired 4 min 20 s after the send and resolved 24 min later. The alert watches two signals: a "poison" counter, and how many times the oldest message has been delivered. The second signal is an early warning: it climbs 1, 2, 3, 4 before anything is dropped.
-4. There were no side effects: one worker throughout, and no record was created for the fake ID.
-
-**AWS equivalent.** SQS visibility timeout plus a `maxReceiveCount` redrive policy into a dead-letter queue. **One difference worth noticing:** this project has no dead-letter queue. A dropped message is only counted and logged, not kept. That's fine for a message pointing at a missing record. A real system would park it in a DLQ to inspect later.
+**AWS equivalent.** SQS visibility timeout plus a `maxReceiveCount` redrive policy into a dead-letter queue. **Difference:** this project has no DLQ. A dropped message is counted and logged, not kept. Fine for a missing record; a real system would park it for inspection.
 
 ## Operational finding: GitHub cron is best-effort
 
-The "nightly stop" is meant to run at 06:17 UTC, but scheduled workflows on this repo ran 8 to 16 hours late. It really fires mid-afternoon or evening. So cost control based on GitHub cron is unreliable. **AWS equivalent.** EventBridge Scheduler is punctual; GitHub cron is not guaranteed. A cost guardrail that must run on time belongs in the cloud provider's scheduler, not in the CI system.
+The "nightly stop" is meant for 06:17 UTC, but scheduled workflows on this repo ran 8 to 16 hours late. Cost control on GitHub cron is unreliable.
+**AWS equivalent.** EventBridge Scheduler is punctual. A guardrail that must run on time belongs in the cloud provider's scheduler, not the CI system.
 
 ## Check yourself
 
 1. Why did removing one role break uploads but not views?
-2. The api was failing 100% of uploads. Why didn't the page alert fire, and was that a bug?
-3. In 3a, the HPA scaled to 2 pods, yet pod 2 did nothing. Why, and when does queue autoscaling pay off?
+2. The api failed 100% of uploads. Why didn't the page alert fire, and was that a bug?
+3. In 3a the HPA scaled to 2 pods, yet pod 2 did nothing. Why, and when does queue autoscaling pay off?
 4. A message has no matching record. What stops it looping forever?
 
 ---
 
 Answers:
 1. Uploads write a blob (needs that role). Views use the table and a cached key.
-2. Burn-rate alerts measure budget spent over a window. 29 minutes of healthy traffic diluted the 1-hour window. Intended, not a bug. The ticket alert and the fast experiment rule did fire.
-3. Scale-out arrived after pod 1 had drained 8 small jobs. It matters for sustained load.
-4. A retry limit: the worker gives up on the 5th delivery and drops it (verified in 3b). The alert tells a human it happened.
+2. Burn-rate alerts measure budget spent over a window. 29 minutes of healthy traffic diluted the 1-hour window. Intended, not a bug; the ticket and fast rules fired.
+3. Scale-out arrived after pod 1 drained 8 small jobs. It pays off for sustained load.
+4. A retry limit: the worker drops it on the 5th delivery (verified in 3b). The alert tells a human.
 
 ## Interview angle
 
-"We broke least-privilege IAM on purpose and found that the failure was contained to one path, the alert's severity followed budget burn rather than error rate, and we restored via Terraform. We also learned queue autoscaling helps sustained load, not short spikes." Likely follow-up: "Your page alert didn't fire at 100% errors. Is your alerting broken?" Answer: no, it is a multi-window burn-rate design, and the ticket and fast rules did fire.
+"We removed one IAM role on purpose: the failure stayed on one path, alert severity followed budget burn rather than error rate, and Terraform restored it. We also learned queue autoscaling helps sustained load, not spikes." Follow-up: "Your page alert didn't fire at 100% errors; is alerting broken?" No: it is a burn-rate design, and the ticket and fast rules fired.
 
 ## Gaps noticed
 
-- Alert delivery is untested (no email receiver on the action group).
-- The keep-alive fix is not yet applied or verified (needs a run with 0 `UC` resets).
-- The "orphan record" claim for failed uploads is design-verified only; no table or queue counts were taken.
-- No dead-letter queue: dropped messages are counted but not kept.
-- A ratio alert is blind at zero traffic (from the earlier explainer); the experiment 2 pre-flight showed 0 background requests on the edge.
+- Alert delivery untested (no email receiver).
+- Keep-alive fix not yet applied or verified.
+- Failed-upload "no orphan record" is design-verified only.
+- No dead-letter queue.
