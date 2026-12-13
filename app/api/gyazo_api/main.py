@@ -166,6 +166,9 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
             "height": record.height,
             "url": f"{settings.public_base_url}/i/{record.id}",
             "thumbnail_url": signed(s, record.thumb_blob) if record.thumb_blob else None,
+            # Model output: untrusted plain text. The web UI renders it as text, never HTML.
+            "overview": record.overview,
+            "overview_status": record.overview_status,
         }
 
     if settings.static_dir and settings.static_dir.is_dir():

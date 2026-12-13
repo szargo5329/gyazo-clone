@@ -46,6 +46,9 @@ export type ImageStatus = {
   width: number | null
   height: number | null
   thumbnail_url: string | null
+  // AI overview (M-AI): untrusted plain text; null for images from before M-AI.
+  overview?: string | null
+  overview_status?: 'pending' | 'ready' | 'failed' | null
 }
 
 export async function getStatus(id: string, fetchImpl: typeof fetch = fetch): Promise<ImageStatus> {
@@ -54,13 +57,18 @@ export async function getStatus(id: string, fetchImpl: typeof fetch = fetch): Pr
   return (await res.json()) as ImageStatus
 }
 
-/** Poll until the worker finishes or the attempts run out; the link works either way. */
+/** True while the worker (thumbnail) or the AI overview is still working. */
+export function stillProcessing(s: ImageStatus): boolean {
+  return s.status === 'pending' || s.overview_status === 'pending'
+}
+
+/** Poll until the worker and the overview finish or the attempts run out; the link works either way. */
 export async function waitForProcessing(
   id: string,
-  { attempts = 15, intervalMs = 1000, fetchImpl = fetch as typeof fetch, sleep = defaultSleep } = {},
+  { attempts = 45, intervalMs = 1000, fetchImpl = fetch as typeof fetch, sleep = defaultSleep } = {},
 ): Promise<ImageStatus> {
   let last = await getStatus(id, fetchImpl)
-  for (let i = 1; i < attempts && last.status === 'pending'; i++) {
+  for (let i = 1; i < attempts && stillProcessing(last); i++) {
     await sleep(intervalMs)
     last = await getStatus(id, fetchImpl)
   }

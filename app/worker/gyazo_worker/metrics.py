@@ -25,6 +25,8 @@ RESULTS = ("ok", "error", "invalid", "poison", "malformed")
 
 # Thumbnails of images up to 10 MB: tens of ms to a few seconds, plus storage round trips.
 DURATION_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+OVERVIEW_RESULTS = ("ok", "cache_hit", "failed")
+OVERVIEW_BUCKETS = (0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 20.0, 35.0)
 
 QUEUE_DEPTH_INTERVAL = 15.0  # seconds; one queue-properties call per interval at most
 
@@ -57,6 +59,34 @@ class WorkerMetrics:
         )
         for result in RESULTS:  # export every series at 0 so rate() works from the start
             self.jobs.labels(result)
+        # AI overview (M-AI, D-043). Cost is computed from token counts and list prices.
+        self.overview_requests = Counter(
+            "worker_overview_requests_total",
+            "AI overview attempts, by result (ok, cache_hit, failed).",
+            ["result"],
+            registry=registry,
+        )
+        self.overview_tokens = Counter(
+            "worker_overview_tokens_total",
+            "Model tokens used for overviews, by kind (in, out).",
+            ["kind"],
+            registry=registry,
+        )
+        self.overview_cost = Counter(
+            "worker_overview_cost_usd_total",
+            "Estimated model spend for overviews in USD (tokens x list price, D-043).",
+            registry=registry,
+        )
+        self.overview_latency = Histogram(
+            "worker_overview_latency_seconds",
+            "Time to generate one overview with a model call (cache hits excluded).",
+            buckets=OVERVIEW_BUCKETS,
+            registry=registry,
+        )
+        for result in OVERVIEW_RESULTS:
+            self.overview_requests.labels(result)
+        for kind in ("in", "out"):
+            self.overview_tokens.labels(kind)
 
 
 class QueueDepthPoller:

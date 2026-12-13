@@ -62,6 +62,10 @@ class ImageRecord:
     width: int | None = None
     height: int | None = None
     thumb_blob: str | None = None
+    # AI overview (M-AI): plain text from the worker; status pending | ready | failed,
+    # or None for images processed before M-AI.
+    overview: str | None = None
+    overview_status: str | None = None
 
 
 class Store(Protocol):
@@ -83,6 +87,8 @@ def record_from_entity(entity: dict[str, Any]) -> ImageRecord:
         width=entity.get("width"),
         height=entity.get("height"),
         thumb_blob=entity.get("thumb_blob"),
+        overview=entity.get("overview"),
+        overview_status=entity.get("overview_status"),
     )
 
 
