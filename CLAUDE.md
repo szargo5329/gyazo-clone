@@ -65,6 +65,12 @@ docs/             spec, decisions, diagrams/, runbooks
 - Measure CPU headroom with `kubectl describe node` (Allocated resources), never by summing container requests; check it before adding any workload or add-on.
 - Experiments follow the run rules in `experiments/README.md` (scripted evidence capture, gate on the last event).
 
+## Orchestration rules (from the M4 lessons)
+- Experiment and ops scripts: a timeout on every wait and an `EXIT` trap for every undo step; check wait conditions against the tool's real output first (details in `experiments/README.md`).
+- New Azure resource types: check provider registration in the plan (`az provider show -n <ns> --query registrationState`) and ask for any registration with the IAM/billable batch. azurerm 5.x doesn't register providers and ci-apply can't.
+- While a long-running step is in flight, any new owner message first triggers a status check of that step (read the background task's output) before answering.
+- Third-party libraries that read their own config (env vars, kwargs): at least one test exercises the library's real config resolution, not a mock of it.
+
 ## Retro rules (from M1)
 - Label every claim: **verified** (evidence: run ID, command output), **design-verified** (read the code/docs only) or **untested**. A no-op apply proves "no drift", never "CI created it" or "the write path works".
 - Dependabot: major-version action bumps go to the reviewer. Anything touching `apply.yml` also needs one manual `workflow_dispatch` apply run (gate approved by the owner, or by the orchestrator when the plan qualifies under D-038) before it counts as proven.

@@ -24,6 +24,16 @@ Here the fault is a single `kubectl` command, so no tool is needed yet; see D-03
   (`PodScheduled`, `Initialized`, `ContainersReady`, `Ready`) (M3 retro P6).
 - Gate each next step on the **last** event of the previous one (e.g. the 8th upload row), not
   the first (M3 retro P8).
+- Every wait in a run script has a timeout, and every undo step (unpause, restore, scale back)
+  runs from an `EXIT` trap, so a stuck or killed script still undoes the fault. Before the
+  run, check each wait condition against the real output of the tool it watches, from a
+  sample run or the tool's own footer (M4 retro P1).
+- Write results from the archived data, never from memory: every number and time comes from a
+  command run against `data/`. Evidence that isn't archived is labelled "observed live, not
+  archived" (M4 retro P2).
+- Recompute time-dependent predictions (for example alert-fire windows from the actual load
+  time before the fault) at the moment of the fault, and write them into the run log before
+  reading the outcome (M4 retro P3).
 
 ## Template
 Each experiment has its own folder `NN-short-name/` with:

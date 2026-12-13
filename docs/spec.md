@@ -247,7 +247,9 @@ Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables 
 | ~~Docker base images pinned by tag; no image scan (M2 table)~~ | 2026-11-28 | Verified: build runs 46189147068, 46191048494 and 46212944836 succeeded on `main` (push events). In `build.yml` the `build` job runs Trivy with exit-code 1 and saves the scanned image as an artifact; `push` has `needs: build` and pushes that artifact, so each pushed image passed the gate |
 | ~~Entra signing path, upload rate limit, body cap, Cilium CIDR, forwarded IP, D-029 reader grant, ci-apply write path, ABAC negative test (M1/M2 tables)~~ | 2026-11-25 to 11-28 | See the struck-through rows in the M1 and M2 tables |
 
-### M4 — complete with gaps (pending owner sign-off)
+### M4 — complete with gaps (signed off 2026-12-12)
+Signed off by the owner on 2026-12-12 ("Sign off, approve all"; orchestrator-reported chat quote). The owner also ratified D-041 and approved retro proposals P1–P6 and the removal of the load templates.
+
 M4 work merged in PRs #41–#61 (last: ad01a4e). Plan and criteria: [`docs/m4-plan.md`](m4-plan.md). Decisions D-037 to D-041. Evidence: [`docs/evidence/2026-12-06-keda-addon/`](evidence/2026-12-06-keda-addon/), [`docs/evidence/2026-12-09-m4-observability/`](evidence/2026-12-09-m4-observability/) and the experiment results ([2](../experiments/02-break-storage/results.md), [3](../experiments/03-saturate-queue/results.md)). Retro: [`docs/retro/m4.md`](retro/m4.md). Explainers: [`docs/learning/m4.md`](learning/m4.md) and the two interim ones beside it.
 
 Evidence, by acceptance criterion (`docs/m4-plan.md`; spec verification: "Trace spans API→queue→worker; burn-rate alert fires in experiment"):
@@ -317,7 +319,7 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | `aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable. Options: Azure-side schedule (Automation runbook or Logic App), or a second, earlier cron. | orchestrator proposes, owner decides (new resource or workflow) | Before M-AI (cost) |
 | SLI blind at zero traffic (ratio 0/0); no synthetic probe. | orchestrator | M9 known gaps (documented with risk) |
 | No dead-letter queue: poison jobs are counted and logged, not kept. | orchestrator | M9 known gaps (fine for missing-record jobs; revisit if M-AI adds failure modes worth inspecting) |
-| Load templates (`deploy/manifests/experiments`) still installed in the cluster: 3 suspended CronJobs and NetworkPolicy `load`. | orchestrator; `kubectl delete` asked | Next session with the owner, or before M-AI |
+| Load templates (`deploy/manifests/experiments`) still installed in the cluster: 3 suspended CronJobs and NetworkPolicy `load`. | orchestrator; deletion approved by the owner 2026-12-12 | Next cluster start (start of M-AI): the cluster was Stopped at sign-off |
 | KEDA operator ServiceAccount annotation (workload identity client ID) applied by hand, not in IaC: the AKS add-on owns that object. | orchestrator | M9 known gaps (documented; re-apply after an add-on upgrade resets it) |
 | `checkov` can't parse `modules/monitoring/alerts.tf` (rule `for` attribute), so that file isn't scanned; checkov 3.4.14 has no checks for the resource type anyway. | orchestrator | M9 known gaps |
 | Upload atomicity (orphan blob): carried "M4 if time allows". Not done. | orchestrator | M9 known gaps (re-targeted at M4 close: pace) |
