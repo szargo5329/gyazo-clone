@@ -57,7 +57,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Alternatives:** Azure Managed Prometheus/Grafana + App Insights (less to run, more Azure-specific, cost per GB).
 - **Why:** Portable skills, full control for experiments, no per-GB ingest bill. Trade-off: we operate it.
 
-## D-010 Ansible: optional M8 self-hosted GitHub runner VM in the VNet — Accepted (cuttable)
+## D-010 Ansible: optional M8 self-hosted GitHub runner VM in the VNet — Accepted (cuttable); superseded by D-042 (M8 required)
 - **Why:** Gives Ansible genuine OS-level work (packages, runner service, hardening) and enables private-network CI later. Run from WSL (Ansible control node doesn't run natively on Windows).
 
 ## D-011 DNS / TLS: public IP DNS label + Let's Encrypt HTTP-01 — Accepted with risk (researched 2026-11-20)
@@ -809,3 +809,31 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     - "Loki [M7]" planned items in `docs/diagrams/delivery.drawio` and `runtime.drawio`: removed in the M9 diagram cleanup.
     - The "M7" trigger in two checkov skip comments in `infra/terraform/modules/storage/main.tf`: reworded the next time that file is edited (a `.tf` edit needs the full suite and infra review).
     - D-009 still lists Loki: left as history; this entry supersedes it for M7.
+
+## D-043 AI overview model: gpt-4.1-mini on Azure OpenAI, DataZoneStandard, Entra-only — Proposed (orchestrator, 2026-12-13; researcher-sourced; owner approves the resources and IAM)
+- **Context:** M-AI needs short vision overviews of screenshots: keyless, in our own subscription, cheap. The region is centralus (`envs/dev/terraform.tfvars`). The researcher checked current Microsoft Learn pages and the Azure Retail Prices API on 2026-12-13.
+  - centralus offers only GlobalStandard and DataZoneStandard deployments for the small vision models. There is no regional Standard.
+  - `Microsoft.CognitiveServices` is not registered on the subscription (`az provider show`: NotRegistered, 2026-12-13), and azurerm 5.14.0 doesn't register it.
+- **Decision:**
+  - `azurerm_cognitive_account`: kind `OpenAI`, `S0`, `custom_subdomain_name` set (needed for Entra auth), `local_auth_enabled = false`.
+  - Deployment: `gpt-4.1-mini` version `2025-04-14`, SKU `DataZoneStandard` (US processing), capacity 10 (10k tokens/min, which is also an abuse cap), `version_upgrade_option = "OnceCurrentVersionExpired"`.
+  - Role **Cognitive Services OpenAI User** (inference only; it can't read keys or create deployments) at account scope for the worker UAMI and a new CI eval UAMI. It is added to the bootstrap ABAC allowlist first, and the owner applies bootstrap.
+- **Cost (researcher estimate):**
+  - Prices: $0.44 per 1M input tokens and $1.76 per 1M output tokens (DataZone, centralus).
+  - A 1080p screenshot is about 2.5k image tokens, plus about 300 prompt tokens and at most 150 output tokens. That is about $0.002 per image.
+  - A 30-image eval run is about $0.05. Continuous demo load at 1 upload/min is about $0.12/h.
+  - The account has no base fee. This is negligible against the $50 budget (D-017), and the cost metric tracks it.
+- **Privacy (spec M-AI questions):**
+  - **Provider retention and training:** inputs are not used to train models and are not available to OpenAI. Chat completions are stateless and store nothing. We use no Responses, Assistants or stored-completions APIs.
+  - **Abuse monitoring stays on.** Flagged samples can be reviewed by authorised Microsoft staff and are kept in the resource's geography. The opt-out ("modified abuse monitoring") needs Limited Access eligibility that a personal subscription is unlikely to have, and it isn't offered for models released on or after 2026-11-01. Accepted risk: real screenshots can reach Microsoft reviewers if flagged. Evals use only synthetic screenshots.
+  - **Blob vs memory:** overviews are generated from the bytes the worker has already downloaded, in memory. There is no extra copy.
+  - **Retention:** overviews live in the image's table row and in a hash-keyed cache table, and are deleted with the data at teardown (M9). There is no separate retention policy, matching the M2 retention gap.
+  - **Private endpoints:** not now. Public endpoint with Entra-only auth. A private endpoint plus private DNS is a fixed monthly cost for a week-long demo, and listed under "Later".
+- **Alternatives:**
+  - GlobalStandard: about 10 % cheaper, but processing may be anywhere in the world.
+  - gpt-4.1-nano: about 3× cheaper, weaker on small text; reconsider if evals pass with it.
+  - gpt-5-mini and gpt-5.4-mini: reasoning tokens bill as output and add latency, a poor fit for a short caption.
+  - gpt-4o-mini: about 37k tokens per readable 1080p image, so more expensive per image.
+  - A third-party API with a key: rejected, because the spec prefers keyless and in-subscription.
+- **Lifecycle:** this model version retires 2027-04-14, after the project ends. Microsoft auto-upgrades at retirement. `OnceCurrentVersionExpired` keeps the version fixed until then, so the eval baseline doesn't shift.
+- **Sources:** researcher report, 2026-12-13 (Learn: region availability, model retirements, data privacy, abuse monitoring, RBAC; Retail Prices API; azurerm v5.14.0 resource docs). Image-token figures use OpenAI's vision guide as a proxy and are checked against `usage.prompt_tokens` on the first real call.
