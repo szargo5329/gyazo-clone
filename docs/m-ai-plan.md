@@ -129,6 +129,8 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 | Keep-alive race (503 `UC`) | A one-line change in work item 4 (`--timeout-keep-alive 75`). Its "0 `UC`" proof is **not** an M-AI close condition: it is captured if experiment 5's baseline shows it, otherwise at M9. |
 | `aks-power` cron drift (trigger "before M-AI") | **Re-targeted to M9 teardown.** Reason: the project now ends on 12/21 with a full teardown, so an Azure-side schedule would live for about a week. The orchestrator stops the cluster at the end of each working session instead (D-038 class 2). |
 | Alert email receiver, promtool required check | Still owner items, carried in the M4 table. |
+| `/security-review` on #70 (new, M-AI) | The built-in command diffs the main checkout's current branch, and #70 was built in a separate worktree, so the same checklist and false-positive filter ran through a subagent on the branch diff: no findings at 8/10 confidence or higher. **Accepted deviation, pending owner acknowledgement at M-AI close.** Close by: M-AI close (owner ack), or run the built-in command on the main checkout after merge. |
+| Overview double-pay on redelivery (new, #70 review) | If a job outlives the 60 s visibility timeout (slow model plus slow token fetch), the message is redelivered and the overview may be paid for twice. Bounded by the 25 s retry budget and per-phase timeouts; the `worker_overview_cost_usd_total` metric shows it. Known gap, recorded at M-AI close. |
 
 ## Out of scope for M-AI (to "Later" or M9 known gaps)
 Private endpoints (the D-043 privacy section records the trade-off). A larger eval set. Batch scoring. Multi-model comparison. Streaming. Overview editing.
