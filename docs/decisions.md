@@ -793,3 +793,15 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Drive the load from several in-cluster pods, bypassing the gateway: it would create a backlog, but it doesn't go through the public LB, which A1 requires, and it adds a load tool for one data point.
   - Re-run the paused variant with 16 jobs to show the max-3 cap: cheap, but it proves the cap, not live scaling. It is optional and listed in the experiment follow-ups.
 - **Close by:** during M-AI load (slow jobs), capture the replica count and `SuccessfulRescale` events. If replicas still never exceed 1 there, record that as an M-AI finding.
+
+## D-042 Remaining scope: keep Helm (M5), make Ansible (M8) required, drop Loki (M7) — Accepted (owner, 2026-12-13)
+- **Context:** after M4 the orchestrator proposed skipping M5, M7 and M8 for pace. The owner said the project is a resume piece built around tools named in internal job postings (Ansible, Prometheus, Grafana, ArgoCD) and that they learn a tool by using it.
+- **Decision (owner's words, orchestrator-reported):** "Don't drop Helm, that's important, I need to learn it, which I do by using it. You can drop Loki." Ansible is on the postings, so M8 is no longer optional.
+  - Remaining order: M-AI → M5 Helm → M6 ArgoCD + experiment 4 → M8 Ansible runner VM → M9 README, demo, teardown.
+  - M7 Loki moves to "Later".
+- **Alternatives:**
+  - Skip M5 and point ArgoCD at the kustomize manifests: faster, but it drops a tool the owner wants to learn hands-on.
+  - Keep M7: Loki isn't on the postings, it would be self-hosted on a single node with little CPU headroom, and app-log export is off for privacy (D-040).
+  - Keep M8 optional: it is the only place Ansible appears, and Ansible is on the postings.
+- **Why:** the project's purpose is hands-on experience with the posted tools, so scope follows the postings, not pace alone.
+- **Consequences:** M8 adds a small VM, which is a new paid resource; its creation is asked for when M8 starts. Success criteria are unchanged: M7 was not in them.
