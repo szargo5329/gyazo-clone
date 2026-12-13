@@ -857,7 +857,14 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - the runner is ephemeral (one job, then it re-registers), so nothing persists between jobs;
   - no secrets or cloud credentials on the VM; anything cloud-facing still uses OIDC inside the job;
   - the repo setting "require approval for all outside contributors" stays on for fork workflows.
+- **Enforcement (the rule above is not self-enforcing):** anyone with write access, including Dependabot, can push a branch whose workflow file targets the self-hosted label, and GitHub runs the branch's workflow file. Today only the owner and Dependabot have write access. Controls, built in M8:
+  - a CI check that fails if any workflow triggered by `pull_request`, `pull_request_target` or a non-`main` push uses a self-hosted `runs-on`;
+  - the self-hosted job runs in a GitHub Environment with the owner as required reviewer, so a job is approved before it is dispatched to the VM;
+  - a CODEOWNERS rule on `.github/workflows/**`. A required review on `main` can't be satisfied by a single-owner repo (you can't approve your own PR), so this is documentation, not a gate;
+  - runner groups with repository and workflow restrictions need an organisation; the repo is under a personal account, so they are not available.
+- **"Nothing persists":** each job gets a just-in-time (JIT) runner config minted by the operator's `gh` session at Ansible run time (no PAT or app key on the VM). The runner user has no sudo and no Docker group, and the work directory is wiped after each job. The VM's managed identity, if any, is reachable from a job through IMDS, so it gets no roles beyond what the job needs (decided at M8 start). Continuous re-registration without a credential on the VM is an open item for the M8-start ask.
+- **Why:** keeps the portfolio public and free, and limits the runner to reviewed code on `main` or the owner's manual dispatch, behind an approval.
 - **Alternatives:**
   - B: make the repo private for M8. Rejected: hides the portfolio and loses free public-repo Actions minutes.
   - C: GitHub-hosted runners only, Ansible against a VM without a runner. Rejected: the runner is the M8 learning goal and a resume tool.
-- **Not covered by this approval:** the VM itself (size, public IP and NSG rule, cost), its identity and any IAM, and the runner registration flow. Those are asked for at M8 start with the researcher's options (D-042 scope; researcher notes in the M-AI session, 2026-12-13).
+- **Not covered by this approval:** the VM itself (size, public IP and NSG rule, cost), its identity and any IAM, and the runner registration flow. Those are asked for at M8 start with the researcher's options (D-042 scope). The researcher's 2026-12-13 notes (B2ats_v2 or B2als_v2; public IP limited to the owner's IP plus `az ssh vm` with Entra; no Bastion on cost) are not in the repo yet: M8 starts with a fresh researcher run that writes them into the M8 plan.
