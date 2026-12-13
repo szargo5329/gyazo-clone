@@ -36,7 +36,7 @@ variable "model_version" {
 }
 
 variable "sku_name" {
-  description = "Deployment SKU. D-043 chose DataZoneStandard (US data zone), but centralus has 0 DataZoneStandard quota for gpt-4.1-mini on this subscription, so the default is GlobalStandard (global processing). Owner re-approval of the switch is pending (D-043)."
+  description = "Deployment SKU. centralus has 0 DataZoneStandard quota for gpt-4.1-mini on this subscription, so the default is GlobalStandard (global processing; owner-approved 2026-12-13, D-043)."
   type        = string
   default     = "GlobalStandard"
 

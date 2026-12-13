@@ -36,10 +36,9 @@ resource "azurerm_cognitive_deployment" "overview" {
     version = var.model_version
   }
 
-  # Pay per token either way. D-043 chose DataZoneStandard (US processing), but the
-  # subscription has 0 DataZoneStandard quota for this model in centralus, so the default
-  # is GlobalStandard (processing may be anywhere). Owner re-approval of the switch is
-  # pending (D-043).
+  # Pay per token either way. The subscription has 0 DataZoneStandard quota for this
+  # model in centralus, so the default is GlobalStandard (processing may be anywhere;
+  # owner-approved 2026-12-13, D-043).
   sku {
     name     = var.sku_name
     capacity = var.capacity
