@@ -92,7 +92,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
   - Add **Cognitive Services OpenAI User** to the ABAC allowlist.
   - A new `id-gyazo-ci-eval` UAMI with federated credentials for `pull_request` and `ref:refs/heads/main`, and no roles in bootstrap PR 1. Its role is granted **at account scope only**, in bootstrap PR 2 after the main apply (work item 2b). The "worker and eval UAMIs only, account scope only" rule is a review convention, not something ABAC enforces: once the role is allowlisted, ci-apply could grant it to any non-CI service principal in `rg-<env>`, which allows inference only. Adding the eval UAMI to `ci_principal_ids` is what stops ci-apply from granting it the role, so item 2b needs the owner.
 - **Provider registration:** `Microsoft.CognitiveServices` (owner-approved; the M4 lesson).
-- **Destroy check.** azurerm purges soft-deleted Cognitive accounts on destroy by default. Confirm `ci-apply` can purge before relying on CI teardown (untested; M9 known gap if not).
+- **Destroy check.** The provider `features { cognitive_account { purge_soft_delete_on_destroy = true } }` block in `envs/dev/versions.tf` sets purging explicitly (true is also the default). Confirm `ci-apply` can purge before relying on CI teardown (untested; M9 known gap if not).
 - **Manifests:** the worker ConfigMap gets the endpoint and deployment name. No NetworkPolicy change is needed, because the worker already has TCP 443 egress to 0.0.0.0/0 (`deploy/manifests/networkpolicy.yaml`).
 
 ## Work items (in order) and owner asks
@@ -100,23 +100,23 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 | # | Item | Who | Ask? |
 |---|---|---|---|
 | 0 | This plan + D-043 + schedule target 12/21 merged | orchestrator | Plan approval |
-| 1 | Register `Microsoft.CognitiveServices` | owner, or orchestrator on the owner's yes | **Yes** (batched) |
+| 1 | Register `Microsoft.CognitiveServices` | orchestrator, on the owner's yes | **Done** 2026-12-13: approved by the owner (orchestrator-reported), `registrationState` Registered |
 | 2a | Bootstrap PR 1: role allowlist (with a review rule: worker and eval UAMIs only, account scope only), CI eval UAMI, federated credentials, the UAMI added to `ci_principal_ids`. Delete invariant reviewed: ci-apply could delete the eval UAMI's assignment, which breaks evals but is not an escalation; accepted. Fresh review; **applied locally after owner approval** (approved 2026-12-13) | infra-writer → orchestrator | Approved |
 | 3 | Main Terraform PR: account + deployment (capacity 50) + worker role + an explicit purge-on-destroy setting. **Quota checked first** (`az cognitiveservices usage list`, 2026-12-13): DataZoneStandard gpt-4.1-mini 0/0, GlobalStandard 0/200. Plan read before merge; apply through the gate. | infra-writer | Approved; SKU switch needs re-approval (D-043) |
 | 2b | Bootstrap PR 2: Cognitive Services OpenAI User for the eval UAMI **at account scope** (needs the account ID from item 3) | infra-writer → orchestrator | Approved |
 | 4 | App PR: processor, cache, metrics, API field, web render, prompt; `/security-review`; keep-alive fix folded in (`--timeout-keep-alive 75`, M4 gap) | orchestrator | No (code); deploy follows D-038 class 3 |
-| 5 | Evals PR: dataset script, labels, scorer, judge, workflow; first baseline run | orchestrator | Spend within the $2 ceiling; required-check decision (owner) |
+| 5 | Evals PR: dataset script, labels, scorer, judge, workflow; first baseline run | orchestrator | Spend ceiling (pending approval); **required-check decision (owner) is a precondition for B4**: until `evals` is required on `main`, B4 is recorded as "check goes red, merge not blocked" |
 | 6 | Deploy: image pins + worker ConfigMap via `kubectl apply -k` from clean main | orchestrator | Class 3 if `kubectl diff` qualifies |
 | 7 | B1/B6 live evidence: one owner upload through the public URL, re-upload for the cache, PromQL capture | orchestrator; the owner does the upload | — |
 | 8 | B4 threshold-drop demo PR (closed unmerged) | orchestrator | — |
 | 9 | Experiment 5 plan → review → run → results | orchestrator; infra-writer for manifests | **Yes**: the fault injection and the load-template re-install are approved in the session where they run |
 | 10 | Tutor explainer `docs/learning/m-ai.md`; spec milestone status + known gaps; retro; auditor | tutor / orchestrator | Sign-off |
 
-**Schedule risk (reviewer, pm):** items 1–3 are owner-gated and the throughput quota was a surprise, so the Tue 12/15 close is a risk, not a promise. **Fallback** if the model can't be deployed by Mon evening (for example capacity errors despite the quota): deploy **gpt-4.1-nano** on the same GlobalStandard SKU. This is a model change, not a SKU change. Keep the judge, because the spec requires it.
+**Schedule risk (reviewer, pm):** items 1–3 are owner-gated and the throughput quota was a surprise, so the Tue 12/15 close is a risk, not a promise. **Fallback** if the model can't be deployed by Mon evening (for example capacity errors despite the quota): deploy **gpt-4.1-nano** on the same GlobalStandard SKU. This is a model change, not a SKU change. Keep the judge, because the spec requires it. This fallback is a new model deployment, so it needs owner approval.
 
 **Day plan:**
-- **Sun 12/13:** items 0–2.
-- **Mon 12/14:** items 3–6.
+- **Sun 12/13:** items 0, 1, 2a.
+- **Mon 12/14:** item 3 (after the SKU approval), 2b, 4–6.
 - **Tue 12/15:** items 7–10.
 - **M5 Helm** drafting can start Tue in its own worktree (`deploy/helm/**` only), read-only on `deploy/manifests`.
 
