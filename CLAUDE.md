@@ -20,7 +20,7 @@ infra/terraform/  main Terraform (modules/ + envs/dev)
 deploy/manifests/ raw k8s manifests (M3) → deploy/helm/ (M5) → deploy/argocd/ (M6)
 observability/    dashboards, alert rules, SLO definitions
 experiments/      failure experiments: plan + results per experiment
-ansible/          M8 optional runner VM config
+ansible/          M8 runner VM config
 docs/             spec, decisions, diagrams/, runbooks
 ```
 

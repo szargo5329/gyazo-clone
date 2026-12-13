@@ -92,7 +92,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M8 Ansible | 1 d | | | |
 | M9 README, demo, teardown | 1 d | | | |
 
-Start and done dates come from the git log and the milestone status headings below; they are calendar days, not hours worked.
+Started = the previous milestone's done date (inferred; M0 from the first commit), so Actual includes any gaps between milestones. Done = the milestone status heading or sign-off merge. All are calendar days, not hours worked.
 
 ## Milestone status
 
