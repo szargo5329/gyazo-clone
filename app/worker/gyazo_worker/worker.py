@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from azure.core.exceptions import ResourceNotFoundError
 from opentelemetry import propagate, trace
@@ -32,6 +32,9 @@ from opentelemetry.trace import Link, Span, SpanKind, Status, StatusCode
 
 from .metrics import QueueDepthPoller, WorkerMetrics, start_metrics_server
 from .processor import InvalidImageError, Processor, ThumbnailProcessor
+
+if TYPE_CHECKING:
+    from .overview import OverviewStep
 from .tracing import configure_tracing
 
 log = logging.getLogger("gyazo_worker")
@@ -90,7 +93,11 @@ def _give_up(job: Job, backend: Backend, error: str) -> str:
 
 
 def handle(
-    job: Job, backend: Backend, processor: Processor, metrics: WorkerMetrics | None = None
+    job: Job,
+    backend: Backend,
+    processor: Processor,
+    metrics: WorkerMetrics | None = None,
+    overview: OverviewStep | None = None,
 ) -> str:
     """Process one job. Returns the outcome for logs/tests: done | failed | retry.
 
@@ -100,7 +107,7 @@ def handle(
     m = metrics or default_metrics()
     start = time.perf_counter()
     with _process_span(job) as span:
-        outcome, result = _handle(job, backend, processor)
+        outcome, result = _handle(job, backend, processor, overview)
         span.set_attribute("gyazo.job.result", result)  # fixed set: ok, error, invalid, poison
         if result != "ok":
             span.set_status(Status(StatusCode.ERROR, result))
@@ -109,7 +116,9 @@ def handle(
     return outcome
 
 
-def _handle(job: Job, backend: Backend, processor: Processor) -> tuple[str, str]:
+def _handle(
+    job: Job, backend: Backend, processor: Processor, overview: OverviewStep | None = None
+) -> tuple[str, str]:
     """handle() without metrics: returns (outcome, metrics result label)."""
     image_id = job.image_id
     try:
@@ -119,7 +128,8 @@ def _handle(job: Job, backend: Backend, processor: Processor) -> tuple[str, str]
             log.error("poison job id=%s dequeued %d times", image_id, job.dequeue_count)
             return _give_up(job, backend, "too many attempts"), "poison"
         try:
-            result = processor.process(backend.download(blob_name(image_id)))
+            data = backend.download(blob_name(image_id))
+            result = processor.process(data)
         except InvalidImageError as e:
             trace.get_current_span().record_exception(e)
             log.warning("invalid image id=%s: %s", image_id, e)
@@ -133,8 +143,18 @@ def _handle(job: Job, backend: Backend, processor: Processor) -> tuple[str, str]
                 "height": result.height,
                 "format": result.format,
                 "thumb_blob": thumb_blob_name(image_id),
+                **({"overview_status": "pending"} if overview else {}),
             },
         )
+        if overview is not None:
+            # After the thumbnail is safe: a model failure only marks the overview failed
+            # (run() never raises), and a crash here redelivers the job, where the cache
+            # avoids paying twice for a call that already finished.
+            overview_status, text = overview.run(data)
+            backend.update_record(
+                image_id,
+                {"overview_status": overview_status, **({"overview": text} if text else {})},
+            )
         backend.delete(job)
     except Exception as e:
         trace.get_current_span().record_exception(e)
@@ -324,6 +344,23 @@ class AzureBackend:
         with _tracer.start_as_current_span("table.update", kind=SpanKind.CLIENT):
             self._table.update_entity(entity, mode=self._merge)
 
+    def get_cached_overview(self, digest: str) -> str | None:
+        # Cache rows share the images table under "ovh-<sha256>": image IDs are 22
+        # alphanumerics, so the two key spaces can't collide (docs/m-ai-plan.md).
+        try:
+            entity = self._table.get_entity(f"ovh-{digest}", "overview")
+        except ResourceNotFoundError:
+            return None
+        text = entity.get("text")
+        return text if isinstance(text, str) and text else None
+
+    def put_cached_overview(self, digest: str, text: str) -> None:
+        from azure.data.tables import UpdateMode
+
+        entity = {"PartitionKey": f"ovh-{digest}", "RowKey": "overview", "text": text}
+        with _tracer.start_as_current_span("table.upsert", kind=SpanKind.CLIENT):
+            self._table.upsert_entity(entity, mode=UpdateMode.REPLACE)
+
     def queue_depth(self) -> int:
         # Get Queue Metadata: the service's approximate count, not exact (by design).
         # Blocking call on the job loop, so bound the stall: `timeout` is the server-side
@@ -382,6 +419,7 @@ def run(
     stopper: Stopper,
     idle_sleep: float = 2.0,
     metrics: WorkerMetrics | None = None,
+    overview: OverviewStep | None = None,
 ) -> None:
     m = metrics or default_metrics()
     depth = QueueDepthPoller(backend.queue_depth, m)
@@ -402,7 +440,7 @@ def run(
             time.sleep(idle_sleep)
             continue
         for job in jobs:
-            handle(job, backend, processor, m)
+            handle(job, backend, processor, m, overview)
             if stopper.stopped:
                 break
 
@@ -414,7 +452,35 @@ def main() -> None:
     configure_tracing()  # no-op without APPLICATIONINSIGHTS_CONNECTION_STRING
     start_metrics_server(int(os.environ.get("METRICS_PORT") or "0"))
     metrics = default_metrics()
-    run(AzureBackend(metrics), ThumbnailProcessor(), Stopper(), metrics=metrics)
+    backend = AzureBackend(metrics)
+    run(
+        backend,
+        ThumbnailProcessor(),
+        Stopper(),
+        metrics=metrics,
+        overview=overview_from_env(backend, metrics),
+    )
+
+
+def overview_from_env(cache: Any, metrics: WorkerMetrics) -> OverviewStep | None:
+    """The AI overview step, or None when AZURE_OPENAI_ENDPOINT is unset (local, tests)."""
+    endpoint = os.environ.get("AZURE_OPENAI_ENDPOINT", "")
+    if not endpoint:
+        log.info("AI overview disabled: AZURE_OPENAI_ENDPOINT not set")
+        return None
+    from .overview import DEFAULT_API_VERSION, AzureOpenAIModel, OverviewStep, Prices
+
+    deployment = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini")
+    model = AzureOpenAIModel(
+        endpoint,
+        deployment,
+        api_version=os.environ.get("AZURE_OPENAI_API_VERSION", DEFAULT_API_VERSION),
+    )
+    prices = Prices(
+        input_per_m=float(os.environ.get("OVERVIEW_PRICE_IN_PER_M", "0.40")),
+        output_per_m=float(os.environ.get("OVERVIEW_PRICE_OUT_PER_M", "1.60")),
+    )
+    return OverviewStep(model, cache, metrics, prices=prices, model_name=deployment)
 
 
 if __name__ == "__main__":

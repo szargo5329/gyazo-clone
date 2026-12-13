@@ -36,13 +36,20 @@ locals {
   # resourceGroups/read (built-in definition, read with az role definition list on
   # 2026-12-05). No read of telemetry. Review rule: api and worker identities only,
   # appi-gyazo-<env> scope only (ABAC can't enforce scope below the RG).
+  #
+  # Cognitive Services OpenAI User (D-043): inference only (data actions on deployments);
+  # can't read keys, create deployments or change the account. Review rule: assignees are
+  # the worker UAMI (granted by the main config via ci-apply) and id-gyazo-ci-eval (granted
+  # by bootstrap, since ci-apply can't grant to CI identities) only; scope is the Azure
+  # OpenAI account only, never rg scope (ABAC can't enforce scope below the RG).
   delegable_role_names = toset([
     "Network Contributor",
     "Storage Blob Data Contributor",
     "Storage Queue Data Message Sender",
     "Storage Queue Data Message Processor",
-    "Storage Queue Data Reader",    # worker queue-depth metric + KEDA scaler, queue scope (D-032, D-039)
-    "Monitoring Metrics Publisher", # api/worker trace export, App Insights scope (D-039)
+    "Storage Queue Data Reader",      # worker queue-depth metric + KEDA scaler, queue scope (D-032, D-039)
+    "Monitoring Metrics Publisher",   # api/worker trace export, App Insights scope (D-039)
+    "Cognitive Services OpenAI User", # worker UAMI inference, AI account scope (D-043)
     "Storage Table Data Contributor",
     "Storage Blob Delegator",
     "Key Vault Secrets User",
@@ -61,18 +68,23 @@ locals {
   # Set operators matter: for one value X vs {a,b}, ForAnyOfAnyValues:GuidEquals = "X is one of",
   # ForAnyOfAllValues:GuidNotEquals = "X is none of" (Microsoft's documented exclusion form).
   # ForAnyOfAnyValues:GuidNotEquals would be "X != a OR X != b", which is always true. Caught in review.
-  # The PrincipalId exclusion covers every CI identity (plan, apply, push, aks-power), so
+  # The PrincipalId exclusion covers every CI identity (plan, apply, push, aks-power, eval), so
   # ci-apply can never grant an allowlisted role to any of them. Add new CI identities here.
   # Deletes have no PrincipalId check (the documented delete form only constrains the role):
   # ci-apply can delete an allowlisted-role assignment from anyone, but none of the CI
   # identities' assignments in rg-<env> use allowlisted roles, so it can't strip them.
   # Invariant: if a CI identity is ever given an allowlisted role in rg-<env> (e.g. AcrPull),
   # ci-apply could delete that assignment. Revisit this condition before doing so.
+  # Accepted exception (D-043): once id-gyazo-ci-eval holds Cognitive Services OpenAI User
+  # (allowlisted) on the AI account in rg-<env> (follow-up bootstrap PR), ci-apply could
+  # delete that assignment. Impact is limited to breaking evals (a visible red check), no
+  # escalation: ci-apply still can't grant anything to a CI identity or outside the allowlist.
   ci_principal_ids = join(", ", [
     azurerm_user_assigned_identity.ci_apply.principal_id,
     azurerm_user_assigned_identity.ci_plan.principal_id,
     azurerm_user_assigned_identity.ci_push.principal_id,
     azurerm_user_assigned_identity.ci_aks_power.principal_id,
+    azurerm_user_assigned_identity.ci_eval.principal_id,
   ])
 
   rbac_admin_condition = <<-EOT
@@ -206,7 +218,7 @@ resource "azurerm_role_assignment" "ci_apply_state_contributor" {
 
 # Lets the main config create the workload identities' role assignments, but only
 # for the allowlisted roles, only to service principals, and never to any CI
-# identity (plan, apply, push, aks-power: no self-grant of image/secret access). It cannot grant
+# identity (plan, apply, push, aks-power, eval: no self-grant of image/secret access). It cannot grant
 # Owner/Contributor/RBAC admin. This *narrows* CI's power rather than eliminating it:
 # Contributor can still create resources that carry their own identity. Reviewed by a human
 # at every apply via the `apply` environment.

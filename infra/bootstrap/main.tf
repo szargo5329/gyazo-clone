@@ -172,3 +172,38 @@ resource "azurerm_federated_identity_credential" "ci_aks_power" {
   audience                  = [local.github_oidc_audience]
   subject                   = "repo:${var.github_subject_repo}:environment:aks-power"
 }
+
+# ci-eval: runs the M-AI eval suite (inference only) on PRs and on main (D-043).
+# Unlike the other CI identities, its subjects are the pull_request event and the main
+# branch, not a GitHub Environment: evals must run on PR code to gate prompt changes, and a
+# reviewer-gated environment would block every PR. Trade-off: any same-repo PR branch can
+# mint this token (fork PRs get no OIDC token). It has no role assignments yet; the only
+# planned grant is inference (Cognitive Services OpenAI User) at AI account scope, in a
+# follow-up bootstrap change once the main config has created the account. The
+# deployment's 10k tokens/min capacity caps spend.
+resource "azurerm_user_assigned_identity" "ci_eval" {
+  name                = "id-gyazo-ci-eval"
+  resource_group_name = azurerm_resource_group.platform.name
+  location            = azurerm_resource_group.platform.location
+  tags                = local.platform_tags
+}
+
+resource "azurerm_federated_identity_credential" "ci_eval_pull_request" {
+  name                      = "github-pull-request"
+  user_assigned_identity_id = azurerm_user_assigned_identity.ci_eval.id
+  issuer                    = local.github_oidc_issuer
+  audience                  = [local.github_oidc_audience]
+  subject                   = "repo:${var.github_subject_repo}:pull_request"
+}
+
+# Azure rejects concurrent federated-credential writes on one identity, so create these
+# one after the other.
+resource "azurerm_federated_identity_credential" "ci_eval_main" {
+  name                      = "github-branch-main"
+  user_assigned_identity_id = azurerm_user_assigned_identity.ci_eval.id
+  issuer                    = local.github_oidc_issuer
+  audience                  = [local.github_oidc_audience]
+  subject                   = "repo:${var.github_subject_repo}:ref:refs/heads/main"
+
+  depends_on = [azurerm_federated_identity_credential.ci_eval_pull_request]
+}

@@ -71,13 +71,13 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 | M5 | Helm chart replaces manifests | 1 d | `helm lint`/template diff; redeploy no downtime |
 | M6 | ArgoCD GitOps; CI bumps image tag; experiment 4 (bad deploy + rollback) | 1–2 d | Git commit → synced deploy; rollback documented |
 | ~~M7~~ | ~~Logs (Loki) correlated with traces~~ Dropped 2026-12-13 (D-042); moved to "Later" | — | — |
-| M8 | Ansible-configured self-hosted runner VM in VNet | 1 d | Playbook idempotent (2nd run = 0 changes); runner picks up a job |
+| M8 | Ansible-configured self-hosted runner VM in VNet | 1 d | Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044) |
 | M9 | README, write-ups, cost notes, teardown | 1 d | Fresh-read review; `az resource list` empty after destroy |
 
 Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`az aks stop`) when not working, budget alert, teardown at the end.
 
 ## Schedule
-**Target: all required milestones done, including the M9 demo and verified teardown, by Thursday 2026-12-17** (owner, 2026-12-13). Kept by the `pm` agent.
+**Target: all required milestones done, including the M9 demo and verified teardown, by Monday 2026-12-21** (owner, 2026-12-13; moved from Thursday 2026-12-17 after the first `pm` forecast). Kept by the `pm` agent.
 
 | Milestone | Estimate | Started | Done | Actual (calendar days) |
 |---|---|---|---|---|
