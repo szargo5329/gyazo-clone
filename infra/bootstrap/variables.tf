@@ -38,3 +38,14 @@ variable "env" {
     error_message = "Only the dev environment exists."
   }
 }
+
+variable "openai_eval_grant_enabled" {
+  description = <<-EOT
+    Grant id-gyazo-ci-eval Cognitive Services OpenAI User on the Azure OpenAI account
+    oai-gyazo-<env> (created by the main config, D-043). Default true is the steady state, so a
+    routine bootstrap apply never plans to remove the grant. Set false only for the first
+    bootstrap apply of a from-scratch rebuild, before the main config has created the account.
+  EOT
+  type        = bool
+  default     = true
+}

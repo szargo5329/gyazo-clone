@@ -75,9 +75,9 @@ locals {
   # identities' assignments in rg-<env> use allowlisted roles, so it can't strip them.
   # Invariant: if a CI identity is ever given an allowlisted role in rg-<env> (e.g. AcrPull),
   # ci-apply could delete that assignment. Revisit this condition before doing so.
-  # Accepted exception (D-043): once id-gyazo-ci-eval holds Cognitive Services OpenAI User
-  # (allowlisted) on the AI account in rg-<env> (follow-up bootstrap PR), ci-apply could
-  # delete that assignment. Impact is limited to breaking evals (a visible red check), no
+  # Accepted exception (D-043): id-gyazo-ci-eval holds Cognitive Services OpenAI User
+  # (allowlisted) on the AI account in rg-<env> (ci_eval_openai_user below), so ci-apply
+  # could delete that assignment. Impact is limited to breaking evals (a visible red check), no
   # escalation: ci-apply still can't grant anything to a CI identity or outside the allowlist.
   ci_principal_ids = join(", ", [
     azurerm_user_assigned_identity.ci_apply.principal_id,
@@ -328,4 +328,30 @@ resource "azurerm_role_definition" "aks_pip_reader" {
   }
 
   assignable_scopes = [azurerm_resource_group.env.id]
+}
+
+# ---------------------------------------------------------------------------
+# ci-eval: inference against the Azure OpenAI account for the M-AI eval suite (D-043).
+# ---------------------------------------------------------------------------
+
+# Scope is the account only, never rg-<env>: the role allows inference on every
+# deployment of every OpenAI account in its scope. The account is created by the main
+# config, so its ID is built from the env RG and the fixed name in modules/ai rather than
+# looked up with a data source (a lookup would fail a from-scratch rebuild, where
+# bootstrap runs before the account exists). If modules/ai renames the account, update
+# local.openai_account_id. On a rebuild, pass -var=openai_eval_grant_enabled=false on the
+# first bootstrap apply, then apply again with the default after the main config has
+# created the account. Granted here because ci-apply can never grant to a CI identity.
+locals {
+  openai_account_id = "${azurerm_resource_group.env.id}/providers/Microsoft.CognitiveServices/accounts/oai-gyazo-${var.env}"
+}
+
+resource "azurerm_role_assignment" "ci_eval_openai_user" {
+  count = var.openai_eval_grant_enabled ? 1 : 0
+
+  scope                = local.openai_account_id
+  role_definition_name = "Cognitive Services OpenAI User"
+  principal_id         = azurerm_user_assigned_identity.ci_eval.principal_id
+  principal_type       = "ServicePrincipal"
+  description          = "CI evals (PRs and main): inference only on the Azure OpenAI account oai-gyazo-${var.env} (D-043)."
 }
