@@ -5,6 +5,7 @@
 resource "azurerm_cognitive_account" "this" {
   #checkov:skip=CKV_AZURE_134:Public endpoint with Entra-only auth by decision (D-043); private endpoint + private DNS deferred for cost (docs/spec.md Later).
   #checkov:skip=CKV_AZURE_247:Outbound is restricted with an empty FQDN allowlist (no egress at all), stricter than the check's non-empty-allowlist test (D-043).
+  #checkov:skip=CKV_AZURE_238:No managed identity: the account makes no outbound calls (outbound restricted, no CMK, no linked storage), so an identity would only add an unused Entra principal (D-043).
   #checkov:skip=CKV2_AZURE_22:Platform-managed encryption keys; a customer-managed key adds Key Vault key management for no demo benefit (D-043).
   name                = "oai-gyazo-${var.env}"
   resource_group_name = var.resource_group_name
@@ -21,12 +22,6 @@ resource "azurerm_cognitive_account" "this" {
   # Data loss prevention: outbound access restricted with no FQDN allowlist, so the
   # account can call nothing. The worker sends image bytes inline; no URL fetches.
   outbound_network_access_restricted = true
-
-  # No role grants; present for checkov CKV_AZURE_238 and any later CMK or storage
-  # integration. Creates an Entra service principal that holds no permissions.
-  identity {
-    type = "SystemAssigned"
-  }
 
   tags = var.tags
 }
