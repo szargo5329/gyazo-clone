@@ -79,6 +79,20 @@ spec:
               value: images
             - name: PYTHONDONTWRITEBYTECODE
               value: "1" # read-only root filesystem, see api.yaml
+            # AI overview (M-AI, D-043). Values live in worker-ai.env (ConfigMap
+            # worker-ai, hash-suffixed by kustomize). No key: the worker gets an Entra
+            # token as its workload identity. Without AZURE_OPENAI_ENDPOINT the overview
+            # step is off.
+            - name: AZURE_OPENAI_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: worker-ai
+                  key: AZURE_OPENAI_ENDPOINT
+            - name: AZURE_OPENAI_DEPLOYMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: worker-ai
+                  key: AZURE_OPENAI_DEPLOYMENT
           # Memory is set by the decompression-bomb cap (D-020): a 40 MP image decodes
           # to about 160 MiB as RGBA, and the RGB/RGBA conversion briefly holds a second
           # copy, so peak is roughly 320 MiB plus the interpreter. The limit leaves room
