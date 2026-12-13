@@ -810,7 +810,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     - The "M7" trigger in two checkov skip comments in `infra/terraform/modules/storage/main.tf`: reworded the next time that file is edited (a `.tf` edit needs the full suite and infra review).
     - D-009 still lists Loki: left as history; this entry supersedes it for M7.
 
-## D-043 AI overview model: gpt-4.1-mini on Azure OpenAI, Entra-only — Proposed (orchestrator, 2026-12-13; researcher-sourced). The owner approved the provider registration, the resources and the IAM on 2026-12-13 ("I approve"; orchestrator-reported) for DataZoneStandard. The switch to GlobalStandard (quota) is pending owner approval.
+## D-043 AI overview model: gpt-4.1-mini on Azure OpenAI, Entra-only — Proposed (orchestrator, 2026-12-13; researcher-sourced). The owner approved the provider registration, the resources and the IAM on 2026-12-13 ("I approve"; orchestrator-reported) for DataZoneStandard. The switch to GlobalStandard (quota) is **pending owner approval: nothing on GlobalStandard is applied until the owner approves it in-session**, and plan work item 3 is gated on that.
 - **Context:** M-AI needs short vision overviews of screenshots: keyless, in our own subscription, cheap. The region is centralus (`envs/dev/terraform.tfvars`). The researcher checked current Microsoft Learn pages and the Azure Retail Prices API on 2026-12-13.
   - centralus offers only GlobalStandard and DataZoneStandard deployments for the small vision models. There is no regional Standard.
   - `Microsoft.CognitiveServices` is not registered on the subscription (`az provider show`: NotRegistered, 2026-12-13), and azurerm 5.14.0 doesn't register it.
@@ -825,7 +825,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     - the worker UAMI, through ci-apply, after the allowlist change;
     - a new CI eval UAMI, through a second bootstrap PR after the account exists.
   - The allowlist entry carries a review rule: those two assignees only, account scope only. The delete invariant is accepted: ci-apply could delete the eval UAMI's assignment, which breaks evals but is not an escalation.
-  - The eval UAMI's federated subjects are `pull_request` and `ref:refs/heads/main`. Fork and Dependabot PRs get no OIDC token. A same-repo PR could call the model, bounded by the inference-only role and the throughput cap; only the owner has write access.
+  - The eval UAMI's federated subjects are `pull_request` and `ref:refs/heads/main`. This is an exception to D-012, where CI identities use environment subjects: a PR run can't be pinned to a branch, and an environment's branch policy would block PR runs. Fork and Dependabot PRs get no OIDC token. A same-repo PR could call the model, bounded by the inference-only role and the throughput cap; only the owner has write access.
   - **Destroy:** `purge_soft_delete_on_destroy = true` is set explicitly, because teardown intends full deletion and an unpurged account keeps the custom subdomain. Whether ci-apply holds the purge permission is checked in the M9 teardown checklist.
 - **Cost (researcher estimate):**
   - Prices: $0.40 per 1M input tokens and $1.60 per 1M output tokens (GlobalStandard; DataZone is $0.44 / $1.76; centralus Retail Prices API).
@@ -835,15 +835,17 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - The account has no base fee. This is negligible against the $50 budget (D-017), and the cost metric tracks it.
 - **Privacy (spec M-AI questions):**
   - **Provider retention and training:** inputs are not used to train models and are not available to OpenAI. Chat completions are stateless and store nothing. We use no Responses, Assistants or stored-completions APIs.
+  - **Processing location (GlobalStandard):** prompts and images in transit may be processed outside the US. Data at rest stays in the US. Accepted for the same reason as below: evals are synthetic, and the demo uploads are the owner's own non-sensitive screenshots.
   - **Abuse monitoring stays on.** Flagged samples can be reviewed by authorised Microsoft staff and are kept in the resource's geography. The opt-out ("modified abuse monitoring") needs Limited Access eligibility that a personal subscription is unlikely to have, and it isn't offered for models released on or after 2026-11-01. Accepted risk: real screenshots can reach Microsoft reviewers if flagged. Evals use only synthetic screenshots.
   - **Blob vs memory:** overviews are generated from the bytes the worker has already downloaded, in memory. There is no extra copy.
   - **Retention:** overviews live in the image's table row and in a hash-keyed cache table, and are deleted with the data at teardown (M9). There is no separate retention policy, matching the M2 retention gap.
   - **Private endpoints:** not now. Public endpoint with Entra-only auth. A private endpoint plus private DNS is a fixed monthly cost for a week-long demo, and listed under "Later".
 - **Alternatives:**
-  - GlobalStandard: about 10 % cheaper, but processing may be anywhere in the world.
+  - DataZoneStandard: US-only processing, but our quota is 0 (2026-12-13). Requesting quota has an uncontrolled lead time. The SKU is a variable, so switching later is one line.
   - gpt-4.1-nano: about 3× cheaper, weaker on small text; reconsider if evals pass with it.
   - gpt-5-mini and gpt-5.4-mini: reasoning tokens bill as output and add latency, a poor fit for a short caption.
   - gpt-4o-mini: about 37k tokens per readable 1080p image, so more expensive per image.
   - A third-party API with a key: rejected, because the spec prefers keyless and in-subscription.
+- **"Page" in the spec:** `/i/{id}` is deliberately only a redirect to the image (D-004), so "the page renders without an overview" means the web UI's result panel. The overview is shown there and returned by `GET /api/images/{id}`.
 - **Lifecycle:** this model version retires 2027-04-14, after the project ends. Microsoft auto-upgrades at retirement. `OnceCurrentVersionExpired` keeps the version fixed until then, so the eval baseline doesn't shift.
 - **Sources:** researcher report, 2026-12-13 (Learn: region availability, model retirements, data privacy, abuse monitoring, RBAC; Retail Prices API; azurerm v5.14.0 resource docs). Image-token figures use OpenAI's vision guide as a proxy and are checked against `usage.prompt_tokens` on the first real call.

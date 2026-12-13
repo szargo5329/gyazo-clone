@@ -12,7 +12,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 |---|---|---|
 | B1 | An uploaded screenshot gets an AI overview | One real upload through the public URL (web UI, owner key), using a **synthetic or non-sensitive** screenshot (D-043 abuse-monitoring note). The web UI's result panel shows the overview as **plain text**, and `GET /api/images/{id}` returns it, with `overview_status` going `pending → ready`. The `/i/{id}` short link stays a redirect to the image, so it has no page to render an overview on. The overview is shown in the uploader UI and the API. The App Insights trace shows `queue.process` → `overview.generate` → the model call as one operation. |
 | B2 | Keyless model access | The account has `local_auth_enabled = false`: Terraform state attribute and `az cognitiveservices account show` read-back. The worker calls it with its workload identity (no key in any env, secret or manifest; `kubectl get deploy worker -o yaml` shows only endpoint and deployment name). |
-| B3 | The eval suite is green in CI with pass rate, cost/image and latency recorded | The `evals` workflow run on the M-AI PR: OIDC login as the CI eval identity, 30 labeled synthetic screenshots, job summary table with pass rate, mean and p95 latency, and cost per image. Each run's summary line is appended to `evals/results/history.csv` in the PR that changes the prompt or model, because artifacts expire. Also: changing a processor file **and** changing the model setting each trigger a run (two run IDs). |
+| B3 | The eval suite is green in CI with pass rate, cost/image and latency recorded | The `evals` workflow run on the M-AI PR: OIDC login as the CI eval identity, 30 labeled synthetic screenshots, job summary table with pass rate, mean and p95 latency, and cost per image. Artifacts expire, so after a green run its summary line is copied into `evals/results/history.csv` in a follow-up commit. `evals/results/**` is excluded from the trigger list, so recording a result doesn't start another run. The skip step fetches the base ref explicitly, so the diff works on push-to-main and on shallow clones. Model-change trigger evidence: one PR changing `variables.tf` in the AI Terraform module (`ai_deployment_*`) and one changing the worker ConfigMap key `AZURE_OPENAI_DEPLOYMENT`; both runs must start. Also: changing a processor file **and** changing the model setting each trigger a run (two run IDs). |
 | B4 | A prompt change that drops below threshold fails the build | A demo PR that degrades the prompt (for example "answer in one word"). The `evals` check goes **red** on the pass-rate threshold. The PR is closed unmerged; its run ID goes in the evidence. |
 | B5 | Privacy and retention decisions are documented before the first real call | D-043 is merged **before** the apply that creates the deployment. |
 | B6 | Cache, output cap and cost metric | Re-uploading the same bytes produces no second model call: the cache-hit counter increments and the token counter doesn't. `max_tokens` is in code and tests. The `overview_cost_usd_total` and `overview_tokens_total` series show up in Managed Prometheus (PromQL capture). |
@@ -37,7 +37,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
   5. Delete the job.
 
   A model failure marks only `overview_status=failed`; the job is still deleted. A crash mid-overview redelivers the job, the thumbnail step is idempotent, and the cache prevents a second charge when the first call finished.
-- **Cache.** The cache key is the SHA-256 of the image bytes. Cache entries live in the existing `images` table under PartitionKey `ovh-<sha256>` (image IDs are 22 alphanumerics, so they can't collide). That needs no new table, no infra change and no new role. A hit copies the text and makes no call.
+- **Cache.** The cache key is the SHA-256 of the image bytes. Cache entries live in the existing `images` table under PartitionKey `ovh-<sha256>` (image IDs are 22 alphanumerics, so they can't collide). That needs no new table, no infra change and no new role. A hit copies the text and makes no call. Known gap: cache rows aren't removed when an image is (there is no delete feature today; teardown removes them). A test asserts `/api/images/{id}` can't return a cache row: cache keys fail the image-ID check.
 - **Metrics:**
   - `overview_requests_total{result}`, with result one of ok / failed / cache_hit;
   - `overview_tokens_total{kind=in|out}`;
@@ -68,7 +68,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 - **CI (`.github/workflows/evals.yml`).**
   - The workflow runs on every `pull_request` and `push` to main, with no workflow-level `paths:`. A first step diffs the changed files against the base and **skips the eval body** unless one of these changed:
     - `app/worker/gyazo_worker/prompt.py`, `overview*.py` or `processor*.py`;
-    - `evals/**`;
+    - `evals/**`, except `evals/results/**`;
     - the AI Terraform module (model, version, SKU);
     - the worker ConfigMap in `deploy/manifests/`.
 
@@ -84,7 +84,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 **Infra (infra-writer).**
 - **Main config:**
   - `azurerm_cognitive_account`: kind `OpenAI`, `S0`, `custom_subdomain_name`, `local_auth_enabled = false`, the repo's standard tags.
-  - `azurerm_cognitive_deployment`: `gpt-4.1-mini` `2025-04-14`, `DataZoneStandard`, capacity 10, `version_upgrade_option = "OnceCurrentVersionExpired"`.
+  - `azurerm_cognitive_deployment`: `gpt-4.1-mini` `2025-04-14`, SKU from variable `ai_deployment_sku` (default `GlobalStandard`; `DataZoneStandard` has 0 quota, D-043), capacity from variable `ai_deployment_capacity` (default 50), `version_upgrade_option = "OnceCurrentVersionExpired"`. **Not applied until the owner approves the SKU switch** (D-043).
   - The worker's role assignment, after the bootstrap allowlist change.
   - Outputs: the endpoint and deployment name for the worker ConfigMap.
 - **Bootstrap (owner applies locally):**
@@ -111,7 +111,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 | 9 | Experiment 5 plan → review → run → results | orchestrator; infra-writer for manifests | **Yes**: the fault injection and the load-template re-install are approved in the session where they run |
 | 10 | Tutor explainer `docs/learning/m-ai.md`; spec milestone status + known gaps; retro; auditor | tutor / orchestrator | Sign-off |
 
-**Schedule risk (reviewer, pm):** items 1–3 are owner-gated and the throughput quota was a surprise, so the Tue 12/15 close is a risk, not a promise. **Fallback** if the model can't be deployed by Mon evening: deploy gpt-4.1-nano on GlobalStandard and keep the judge (the spec requires it). The pm re-forecasts at each milestone close.
+**Schedule risk (reviewer, pm):** items 1–3 are owner-gated and the throughput quota was a surprise, so the Tue 12/15 close is a risk, not a promise. **Fallback** if the model can't be deployed by Mon evening (for example capacity errors despite the quota): deploy **gpt-4.1-nano** on the same GlobalStandard SKU. This is a model change, not a SKU change. Keep the judge, because the spec requires it.
 
 **Day plan:**
 - **Sun 12/13:** items 0–2.
