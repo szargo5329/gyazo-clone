@@ -770,7 +770,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - A real `configure_azure_monitor` run and the Entra token flow are **untested** until the deploy (A2 evidence).
 - **Status:** design-verified, with unit tests (212 pass) covering redaction, exception-text hardening, carrier handling, parent linkage and header capture.
 
-## D-041 Accept M4 A1 (worker scales on queue length) as "observed once", without a live-traffic re-run — Accepted (orchestrator, on the owner's delegation, 2026-12-11 UTC)
+## D-041 Accept M4 A1 (worker scales on queue length) as "observed once", without a live-traffic re-run — Accepted (orchestrator, on the owner's delegation, 2026-12-11 UTC); ratified by the owner at M4 sign-off, 2026-12-12
 - **Context:**
   - A1 asks for replicas to go from the minimum to more than 1 and back, under an open-loop burst through the public load balancer.
   - Experiment 3a-1 showed 0 → 1 → 2 → 1 on a real 8-job backlog, but that backlog built up while KEDA was paused, not under live traffic (`experiments/03-saturate-queue/results.md`). The HPA's first reading came 3 s after KEDA's 0 → 1, so the scale-out depended on timing.
