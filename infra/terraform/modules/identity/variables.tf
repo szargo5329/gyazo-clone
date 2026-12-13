@@ -43,6 +43,11 @@ variable "app_insights_id" {
   type        = string
 }
 
+variable "openai_account_id" {
+  description = "ID of the Azure OpenAI account (scope of the worker's Cognitive Services OpenAI User grant, D-043)."
+  type        = string
+}
+
 variable "oidc_issuer_url" {
   description = "OIDC issuer URL of the AKS cluster (issuer of the federated credentials)."
   type        = string

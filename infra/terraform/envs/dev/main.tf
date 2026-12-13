@@ -108,6 +108,20 @@ module "monitoring" {
   tags                      = local.tags
 }
 
+# Azure OpenAI account + gpt-4.1-mini deployment for the M-AI overview (D-043). Needs the
+# Microsoft.CognitiveServices resource provider registered first (owner step). The
+# worker's role on it is granted in the identity module; that role must be on the
+# bootstrap ABAC allowlist, so this applies after the bootstrap change.
+module "ai" {
+  source = "../../modules/ai"
+
+  env                 = var.env
+  suffix              = random_string.suffix.result
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = var.location
+  tags                = local.tags
+}
+
 module "identity" {
   source = "../../modules/identity"
 
@@ -120,6 +134,7 @@ module "identity" {
   images_table_id     = module.storage.images_table_id
   key_vault_id        = module.keyvault.id
   app_insights_id     = module.monitoring.app_insights_id
+  openai_account_id   = module.ai.account_id
   oidc_issuer_url     = module.aks.oidc_issuer_url
   tags                = local.tags
 }
