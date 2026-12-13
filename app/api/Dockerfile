@@ -45,4 +45,4 @@ EXPOSE 8000 9100
 # (D-028). Every other peer's forwarded headers are ignored: under compose the peer is a
 # Docker bridge address, so locally the headers are simply not trusted, which is harmless.
 # uvicorn 0.54 accepts comma-separated IPs and CIDRs here.
-CMD ["uvicorn", "gyazo_api.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "10.244.0.0/16"]
+CMD ["uvicorn", "gyazo_api.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "75", "--proxy-headers", "--forwarded-allow-ips", "10.244.0.0/16"]
