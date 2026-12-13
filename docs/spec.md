@@ -44,7 +44,7 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
   - The page renders without an overview.
   - A failure experiment: the model endpoint is unavailable, and uploads and views still succeed.
 
-## Later (only after M6, each optional)
+## Later (only after the required milestones, each optional)
 - Semantic search / RAG / agents over overviews (one model call per image is not RAG).
 - Loki logs correlated with traces (was M7; dropped by D-042). App-log export is also off for privacy (D-040), so it would first need a log-content decision.
 - Private endpoints for storage/Key Vault (cost vs. security trade-off, see decisions). The M-AI privacy decision may pull this forward.
@@ -226,7 +226,7 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | P11 hook not registered; cloud key = local key | unchanged (owner; before M-AI for the key) | |
 | Dsv6 quota 10 → 16 vCPU (D-037) | M9 known gaps unless an upgrade fails | Not needed while `node_max_count` = 2 and upgrades run at 1 node. |
 
-M7 note: D-039 replaces Tempo with App Insights, so M7's "log → trace link in Grafana" would become a Log Analytics/App Insights correlation if M7 is kept (the owner may cut M5–M8 for pace; pending).
+M7 note: D-039 replaces Tempo with App Insights, so M7's "log → trace link in Grafana" would become a Log Analytics/App Insights correlation if M7 were kept. M7 was dropped on 2026-12-13 (D-042); the log-to-trace idea is under "Later".
 
 Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables and the D-entries):
 

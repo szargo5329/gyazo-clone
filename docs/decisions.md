@@ -702,7 +702,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Python: `azure-monitor-opentelemetry` with `credential=ManagedIdentityCredential(client_id=...)` and sampling via `OTEL_TRACES_SAMPLER`. The newer `microsoft-opentelemetry` distro is revisited once its exporter is GA.
   - The connection string is an identifier once local auth is off. It's still kept out of git and supplied at deploy time.
   - Trace context is propagated manually, because azure-storage-queue only traces its own HTTP calls and a queue message has no headers. The api injects W3C `traceparent`/`tracestate` into the message JSON. The worker extracts it (tolerating a missing or malformed carrier) and uses it as the parent of its process span, with a link to the producer span. This follows the OTel messaging conventions for single-message processing and gives one tree in the App Insights transaction view.
-  - **M7 impact:** M7 ("log → trace link in Grafana") assumed Tempo; if M7 is kept it becomes a Log Analytics/App Insights correlation (see the spec M4 re-targeting note).
+  - **M7 impact:** M7 ("log → trace link in Grafana") assumed Tempo; if M7 is kept it becomes a Log Analytics/App Insights correlation (see the spec M4 re-targeting note). (M7 later dropped, D-042.)
 - **Decision — SLO and alerts:**
   - The SLI is edge availability from Envoy proxy metrics. A `azmonitoring.coreos.com/v1` PodMonitor scrapes `:19001/stats/prometheus` with a `metricRelabelings` keep-list (cost control), ~~plus a NetworkPolicy admitting the scraper~~. **Dropped (2026-12-06, verified with `kubectl get networkpolicy -A`):** `envoy-gateway-system` has no NetworkPolicy, so the scraper can already reach :19001. Any Ingress policy that selected the proxy pods would isolate them and block the public listeners unless it allowed them too. That is the edge default-deny change already re-targeted to M9.
   - `azurerm_monitor_alert_prometheus_rule_group` scoped to `amw-gyazo-dev` and the cluster, with multi-window burn-rate rules for a 99.5% SLO and a stuck-job rule.
@@ -801,7 +801,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - M7 Loki moves to "Later".
 - **Alternatives:**
   - Skip M5 and point ArgoCD at the kustomize manifests: faster, but it drops a tool the owner wants to learn hands-on.
-  - Keep M7: Loki isn't on the postings, it would be self-hosted on a single node with little CPU headroom, and app-log export is off for privacy (D-040).
+  - Keep M7 (orchestrator's rationale; the owner's recorded reason is the instruction above): Loki isn't on the postings, it would be self-hosted on a single node with little CPU headroom, and app-log export is off for privacy (D-040).
   - Keep M8 optional: it is the only place Ansible appears, and Ansible is on the postings.
 - **Why:** the project's purpose is hands-on experience with the posted tools, so scope follows the postings, not pace alone.
 - **Consequences:** M8 adds a small VM, which is a new paid resource; its creation is asked for when M8 starts. Success criteria are unchanged: M7 was not in them.
