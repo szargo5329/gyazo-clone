@@ -702,7 +702,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Python: `azure-monitor-opentelemetry` with `credential=ManagedIdentityCredential(client_id=...)` and sampling via `OTEL_TRACES_SAMPLER`. The newer `microsoft-opentelemetry` distro is revisited once its exporter is GA.
   - The connection string is an identifier once local auth is off. It's still kept out of git and supplied at deploy time.
   - Trace context is propagated manually, because azure-storage-queue only traces its own HTTP calls and a queue message has no headers. The api injects W3C `traceparent`/`tracestate` into the message JSON. The worker extracts it (tolerating a missing or malformed carrier) and uses it as the parent of its process span, with a link to the producer span. This follows the OTel messaging conventions for single-message processing and gives one tree in the App Insights transaction view.
-  - **M7 impact:** M7 ("log → trace link in Grafana") assumed Tempo; if M7 is kept it becomes a Log Analytics/App Insights correlation (see the spec M4 re-targeting note).
+  - **M7 impact:** M7 ("log → trace link in Grafana") assumed Tempo; if M7 is kept it becomes a Log Analytics/App Insights correlation (see the spec M4 re-targeting note). (M7 later dropped, D-042.)
 - **Decision — SLO and alerts:**
   - The SLI is edge availability from Envoy proxy metrics. A `azmonitoring.coreos.com/v1` PodMonitor scrapes `:19001/stats/prometheus` with a `metricRelabelings` keep-list (cost control), ~~plus a NetworkPolicy admitting the scraper~~. **Dropped (2026-12-06, verified with `kubectl get networkpolicy -A`):** `envoy-gateway-system` has no NetworkPolicy, so the scraper can already reach :19001. Any Ingress policy that selected the proxy pods would isolate them and block the public listeners unless it allowed them too. That is the edge default-deny change already re-targeted to M9.
   - `azurerm_monitor_alert_prometheus_rule_group` scoped to `amw-gyazo-dev` and the cluster, with multi-window burn-rate rules for a 99.5% SLO and a stuck-job rule.
@@ -793,3 +793,19 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Drive the load from several in-cluster pods, bypassing the gateway: it would create a backlog, but it doesn't go through the public LB, which A1 requires, and it adds a load tool for one data point.
   - Re-run the paused variant with 16 jobs to show the max-3 cap: cheap, but it proves the cap, not live scaling. It is optional and listed in the experiment follow-ups.
 - **Close by:** during M-AI load (slow jobs), capture the replica count and `SuccessfulRescale` events. If replicas still never exceed 1 there, record that as an M-AI finding.
+
+## D-042 Remaining scope: keep Helm (M5), make Ansible (M8) required, drop Loki (M7) — Accepted (owner, 2026-12-13)
+- **Context:** after M4 the orchestrator proposed skipping M5, M7 and M8 for pace. The owner said the project is a resume piece built around tools named in internal job postings (Ansible, Prometheus, Grafana, ArgoCD) and that they learn a tool by using it.
+- **Decision (owner's words, orchestrator-reported):** "Don't drop Helm, that's important, I need to learn it, which I do by using it. You can drop Loki." M8 is no longer optional. The orchestrator's revised plan, which the owner answered, had already promoted M8 because Ansible is on the postings. The owner amended only Helm and Loki, so M8 being required is the orchestrator's reading of that reply (orchestrator-reported); it is reconfirmed with the owner when M8 starts.
+  - Remaining order: M-AI → M5 Helm → M6 ArgoCD + experiment 4 → M8 Ansible runner VM → M9 README, demo, teardown.
+  - M7 Loki moves to "Later".
+- **Alternatives:**
+  - Skip M5 and point ArgoCD at the kustomize manifests: faster, but it drops a tool the owner wants to learn hands-on.
+  - Keep M7 (orchestrator's rationale; the owner's recorded reason is the instruction above): Loki isn't on the postings, it would be self-hosted on a single node with little CPU headroom, and app-log export is off for privacy (D-040).
+  - Keep M8 optional: it is the only place Ansible appears, and Ansible is on the postings.
+- **Why:** the project's purpose is hands-on experience with the posted tools, so scope follows the postings, not pace alone.
+- **Consequences:** M8 adds a small VM, which is a new paid resource; its creation is asked for when M8 starts. Success criteria are unchanged: M7 was not in them.
+  - Stale M7/Loki leftovers, deferred (owner: orchestrator):
+    - "Loki [M7]" planned items in `docs/diagrams/delivery.drawio` and `runtime.drawio`: removed in the M9 diagram cleanup.
+    - The "M7" trigger in two checkov skip comments in `infra/terraform/modules/storage/main.tf`: reworded the next time that file is edited (a `.tf` edit needs the full suite and infra review).
+    - D-009 still lists Loki: left as history; this entry supersedes it for M7.

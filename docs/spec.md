@@ -44,8 +44,9 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
   - The page renders without an overview.
   - A failure experiment: the model endpoint is unavailable, and uploads and views still succeed.
 
-## Later (only after M6, each optional)
+## Later (only after the required milestones, each optional)
 - Semantic search / RAG / agents over overviews (one model call per image is not RAG).
+- Loki logs correlated with traces (was M7; dropped by D-042). App-log export is also off for privacy (D-040), so it would first need a log-content decision.
 - Private endpoints for storage/Key Vault (cost vs. security trade-off, see decisions). The M-AI privacy decision may pull this forward.
 - CDN (Azure Front Door, the CloudFront equivalent): skipped for now. Images are served through per-view SAS links that expire within 5 minutes, which a shared cache works against. The monthly base fee would also take most of the $50 budget for a one-user demo. Worth it at real scale with public or long-lived content.
 
@@ -69,8 +70,8 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 | M-AI | AI screenshot overview: vision model (preferably keyless via workload identity; an API key would live in Key Vault and needs its own decision), eval suite in CI, privacy/retention decisions, cache + cost metric, graceful failure (see "AI overview"). After M4 because it needs the queue worker and traces. | 2–3 d | Eval suite green in CI with pass rate, cost/image and latency recorded; a prompt change that drops below threshold fails the build; model-down experiment (5): upload/view still work |
 | M5 | Helm chart replaces manifests | 1 d | `helm lint`/template diff; redeploy no downtime |
 | M6 | ArgoCD GitOps; CI bumps image tag; experiment 4 (bad deploy + rollback) | 1–2 d | Git commit → synced deploy; rollback documented |
-| M7 | Logs (Loki) correlated with traces | 0.5–1 d | Log → trace link in Grafana |
-| M8 | *(optional)* Ansible-configured self-hosted runner VM in VNet | 1 d | Playbook idempotent (2nd run = 0 changes); runner picks up a job |
+| ~~M7~~ | ~~Logs (Loki) correlated with traces~~ Dropped 2026-12-13 (D-042); moved to "Later" | — | — |
+| M8 | Ansible-configured self-hosted runner VM in VNet | 1 d | Playbook idempotent (2nd run = 0 changes); runner picks up a job |
 | M9 | README, write-ups, cost notes, teardown | 1 d | Fresh-read review; `az resource list` empty after destroy |
 
 Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`az aks stop`) when not working, budget alert, teardown at the end.
@@ -225,7 +226,7 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | P11 hook not registered; cloud key = local key | unchanged (owner; before M-AI for the key) | |
 | Dsv6 quota 10 → 16 vCPU (D-037) | M9 known gaps unless an upgrade fails | Not needed while `node_max_count` = 2 and upgrades run at 1 node. |
 
-M7 note: D-039 replaces Tempo with App Insights, so M7's "log → trace link in Grafana" would become a Log Analytics/App Insights correlation if M7 is kept (the owner may cut M5–M8 for pace; pending).
+M7 note: D-039 replaces Tempo with App Insights, so M7's "log → trace link in Grafana" would become a Log Analytics/App Insights correlation if M7 were kept. M7 was dropped on 2026-12-13 (D-042); the log-to-trace idea is under "Later".
 
 Closed during M3 (summary; full evidence in the bullets above, the M1/M2 tables and the D-entries):
 
