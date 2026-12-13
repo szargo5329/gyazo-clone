@@ -796,7 +796,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 
 ## D-042 Remaining scope: keep Helm (M5), make Ansible (M8) required, drop Loki (M7) — Accepted (owner, 2026-12-13)
 - **Context:** after M4 the orchestrator proposed skipping M5, M7 and M8 for pace. The owner said the project is a resume piece built around tools named in internal job postings (Ansible, Prometheus, Grafana, ArgoCD) and that they learn a tool by using it.
-- **Decision (owner's words, orchestrator-reported):** "Don't drop Helm, that's important, I need to learn it, which I do by using it. You can drop Loki." Ansible is on the postings, so M8 is no longer optional.
+- **Decision (owner's words, orchestrator-reported):** "Don't drop Helm, that's important, I need to learn it, which I do by using it. You can drop Loki." M8 is no longer optional. The orchestrator's revised plan, which the owner answered, had already promoted M8 because Ansible is on the postings. The owner amended only Helm and Loki, so M8 being required is the orchestrator's reading of that reply (orchestrator-reported); it is reconfirmed with the owner when M8 starts.
   - Remaining order: M-AI → M5 Helm → M6 ArgoCD + experiment 4 → M8 Ansible runner VM → M9 README, demo, teardown.
   - M7 Loki moves to "Later".
 - **Alternatives:**
@@ -805,3 +805,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Keep M8 optional: it is the only place Ansible appears, and Ansible is on the postings.
 - **Why:** the project's purpose is hands-on experience with the posted tools, so scope follows the postings, not pace alone.
 - **Consequences:** M8 adds a small VM, which is a new paid resource; its creation is asked for when M8 starts. Success criteria are unchanged: M7 was not in them.
+  - Stale M7/Loki leftovers, deferred (owner: orchestrator):
+    - "Loki [M7]" planned items in `docs/diagrams/delivery.drawio` and `runtime.drawio`: removed in the M9 diagram cleanup.
+    - The "M7" trigger in two checkov skip comments in `infra/terraform/modules/storage/main.tf`: reworded the next time that file is edited (a `.tf` edit needs the full suite and infra review).
+    - D-009 still lists Loki: left as history; this entry supersedes it for M7.
