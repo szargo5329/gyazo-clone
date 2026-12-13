@@ -11,6 +11,7 @@ M5, and ArgoCD applies it in M6.
 | `secretproviderclass.yaml` | SecretProviderClass `owner-api-key` (names the secret, holds no value; allowlisted in the `block_secrets` hook). Key Vault `owner-api-key` mounted as a file through the Secrets Store CSI add-on, as the api identity. Never synced to a Kubernetes Secret |
 | `api.yaml` | API Deployment (1 replica) + ClusterIP Service `api:80` → 8000 |
 | `worker.yaml` | Worker Deployment (no `spec.replicas`: KEDA owns the count; no Service, no probes; see the header comment) |
+| `worker-ai.env` | AI overview settings (M-AI, D-043): `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT`. Rendered by the `configMapGenerator` in `kustomization.yaml` into ConfigMap `worker-ai-<hash>` (a value change rolls the worker); `worker.yaml` reads each key with `configMapKeyRef`. Non-secret: the account is Entra-only, the worker calls it as its workload identity |
 | `networkpolicy.yaml` | Default deny in and out; API ingress only from the Envoy proxy pods of Gateway `edge/public` (namespace `envoy-gateway-system` + proxy pod labels, `deploy/edge`); api/worker port 9100 only from the managed Prometheus collector (`kube-system`, `rsName: ama-metrics`); egress DNS + TCP 443 |
 | `kustomization.yaml` | File list, common labels, `images:` pinned by digest (hand-pinned now; CI later) |
 | `monitoring/` | PodMonitors (`azmonitoring.coreos.com/v1`) for api and worker on the named `metrics` port (9100), and for the Gateway's Envoy proxies (`:19001/stats/prometheus`, keep-list of the SLI series only, D-039). Its own kustomization because the CRD comes from the AKS metrics add-on (D-032); apply after the add-on is enabled: `kubectl apply -k deploy/manifests/monitoring` |
@@ -24,9 +25,9 @@ M5, and ArgoCD applies it in M6.
    `az keyvault secret set --vault-name kv-gyazo-dev-px0x8 --name owner-api-key --value <key>`.
    Without it the api pod stays in `ContainerCreating` with a CSI mount error.
 3. Images pushed to `acrgyazodevpx0x8.azurecr.io/gyazo-api` and `/gyazo-worker` and
-   pinned by digest in `kustomization.yaml` (currently from build.yml run 48448931052,
-   main commit b924f10, the OTel tracing builds from #46; they take effect at the next
-   apply, which is `kubectl apply -k deploy/appinsights` now that traces are live; deployed 2026-12-10 from 1c0fc78). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
+   pinned by digest in `kustomization.yaml` (currently from build.yml run 49159106977,
+   main commit a1cdad0, the AI overview builds from #70; they take effect at the next
+   apply, which is `kubectl apply -k deploy/appinsights` now that traces are live). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
    (and the same for `gyazo-worker`).
 4. Your IP is in the API server's authorized ranges (D-021).
 

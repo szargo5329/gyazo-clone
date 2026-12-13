@@ -18,14 +18,28 @@ resources:
   - worker.yaml
   - networkpolicy.yaml
 
-# Digests from build.yml push run 48455713587 (main commit ff26269, #51: force OTEL logs/metrics exporters off),
+# Worker AI overview settings (M-AI, D-043): endpoint and deployment name, non-secret.
+# The hash suffix rolls the worker when a value changes; worker.yaml reads the keys with
+# configMapKeyRef (not envFrom, which the deploy/appinsights overlay patch would replace:
+# envFrom has no merge key, env merges by name).
+configMapGenerator:
+  - name: worker-ai
+    namespace: gyazo
+    options:
+      labels:
+        app.kubernetes.io/name: gyazo-worker-ai
+        app.kubernetes.io/component: ai-config
+    envs:
+      - worker-ai.env
+
+# Digests from build.yml push run 49159106977 (main commit a1cdad0, #70: AI screenshot overview),
 # pinned by hand for now. Each is the image index tagged with the commit SHA.
 # CI will maintain them later:
 #   kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:...
 images:
   - name: gyazo-api
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-api
-    digest: sha256:279907a74ed4abda1047e338ca908492223c3d861271b65aea7139f15bf65f2c
+    digest: sha256:e6c6dd82ee60a372565568437d7898937257bca2c78ba909afac02f295dbce79
   - name: gyazo-worker
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-worker
-    digest: sha256:788a5ec9632c47a71455bf5a76bd3c52be12a65f7ebcb6b384c65edf7d591b49
+    digest: sha256:b281ce1b5b0a0b8cdbc611237939ad0e23c0f241d56557633926eb041b715638
