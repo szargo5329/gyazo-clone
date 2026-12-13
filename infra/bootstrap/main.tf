@@ -177,10 +177,10 @@ resource "azurerm_federated_identity_credential" "ci_aks_power" {
 # Unlike the other CI identities, its subjects are the pull_request event and the main
 # branch, not a GitHub Environment: evals must run on PR code to gate prompt changes, and a
 # reviewer-gated environment would block every PR. Trade-off: any same-repo PR branch can
-# mint this token (fork PRs get no OIDC token). It has no role assignments yet; the only
-# planned grant is inference (Cognitive Services OpenAI User) at AI account scope, in a
-# follow-up bootstrap change once the main config has created the account. The
-# deployment's 10k tokens/min capacity caps spend.
+# mint this token (fork PRs get no OIDC token). Its only role is inference (Cognitive
+# Services OpenAI User) at AI account scope (roles.tf, gated by openai_eval_grant_enabled).
+# The deployment's capacity of 50 (50k tokens/min, D-043) rate-caps abuse; billing is per
+# token.
 resource "azurerm_user_assigned_identity" "ci_eval" {
   name                = "id-gyazo-ci-eval"
   resource_group_name = azurerm_resource_group.platform.name
