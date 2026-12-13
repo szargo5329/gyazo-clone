@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { OverviewText } from './Overview'
 import { KEY_STORAGE, UploadError, pickImage, uploadImage, waitForProcessing, type ImageStatus } from './api'
 
 type State =
@@ -135,6 +136,7 @@ export default function App() {
                 `Ready · ${state.status.width}×${state.status.height}`}
             </p>
             {state.status?.thumbnail_url && <img src={state.status.thumbnail_url} alt="Thumbnail" />}
+            {state.status && <OverviewText status={state.status} />}
           </div>
         )}
       </section>

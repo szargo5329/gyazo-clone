@@ -897,3 +897,43 @@ def test_tracing_really_disables_distro_logs_and_metrics(monkeypatch, distro_cal
     assert effective[DISABLE_LOGGING_ARG] is True
     assert effective[DISABLE_METRICS_ARG] is True
     assert effective[DISABLE_TRACING_ARG] is False
+
+
+# --- AI overview (M-AI) ---------------------------------------------------------------
+
+
+def test_status_includes_overview_fields(client, store):
+    image_id = upload(client, PNG).json()["id"]
+    body = client.get(f"/api/images/{image_id}").json()
+    assert body["overview"] is None and body["overview_status"] is None
+    rec = store.records[image_id]
+    rec.status, rec.overview_status = "ready", "ready"
+    rec.overview = "<script>alert(1)</script> A login page."
+    body = client.get(f"/api/images/{image_id}").json()
+    # Returned verbatim as a JSON string; escaping is the renderer's job (plain text).
+    assert body["overview"] == "<script>alert(1)</script> A login page."
+    assert body["overview_status"] == "ready"
+
+
+@pytest.mark.parametrize("key", ["ovh-" + "a" * 64, "ovh-abc"])
+def test_overview_cache_rows_are_not_reachable(client, store, key):
+    # Cache rows share the images table under "ovh-<sha256>"; the ID check rejects them.
+    store.records[key] = ImageRecord(
+        id=key, status="ready", content_type="", size=0, created_at="", overview="cached"
+    )
+    assert client.get(f"/api/images/{key}").status_code == 404
+
+
+def test_record_from_entity_reads_overview():
+    from gyazo_api.storage import record_from_entity
+
+    base = {
+        "PartitionKey": "A" * 22,
+        "status": "ready",
+        "content_type": "image/png",
+        "size": 1,
+        "created_at": "t",
+    }
+    assert record_from_entity(base).overview_status is None
+    rec = record_from_entity({**base, "overview": "x", "overview_status": "ready"})
+    assert (rec.overview, rec.overview_status) == ("x", "ready")
