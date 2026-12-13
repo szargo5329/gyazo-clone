@@ -849,3 +849,15 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **"Page" in the spec:** `/i/{id}` is deliberately only a redirect to the image (D-004), so "the page renders without an overview" means the web UI's result panel. The overview is shown there and returned by `GET /api/images/{id}`.
 - **Lifecycle:** this model version retires 2027-04-14, after the project ends. Microsoft auto-upgrades at retirement. `OnceCurrentVersionExpired` keeps the version fixed until then, so the eval baseline doesn't shift.
 - **Sources:** researcher report, 2026-12-13 (Learn: region availability, model retirements, data privacy, abuse monitoring, RBAC; Retail Prices API; azurerm v5.14.0 resource docs). Image-token figures use OpenAI's vision guide as a proxy and are checked against `usage.prompt_tokens` on the first real call.
+
+## D-044 M8 self-hosted runner on a public repo: keep the repo public, lock the runner down (option A) — Accepted (owner, 2026-12-13: "I approve, and go with option A, the recommended approach"; orchestrator-reported)
+- **Context:** M8 (required, D-042) configures a self-hosted GitHub Actions runner VM with Ansible. The repo is public. GitHub warns against self-hosted runners on public repos, because a fork pull request could run code on the machine.
+- **Decision (option A):** keep the repo public (it is the portfolio) and lock the runner down:
+  - only jobs triggered by `workflow_dispatch` or push to `main` use the self-hosted label; no `pull_request` job ever targets it;
+  - the runner is ephemeral (one job, then it re-registers), so nothing persists between jobs;
+  - no secrets or cloud credentials on the VM; anything cloud-facing still uses OIDC inside the job;
+  - the repo setting "require approval for all outside contributors" stays on for fork workflows.
+- **Alternatives:**
+  - B: make the repo private for M8. Rejected: hides the portfolio and loses free public-repo Actions minutes.
+  - C: GitHub-hosted runners only, Ansible against a VM without a runner. Rejected: the runner is the M8 learning goal and a resume tool.
+- **Not covered by this approval:** the VM itself (size, public IP and NSG rule, cost), its identity and any IAM, and the runner registration flow. Those are asked for at M8 start with the researcher's options (D-042 scope; researcher notes in the M-AI session, 2026-12-13).
