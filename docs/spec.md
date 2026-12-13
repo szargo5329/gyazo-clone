@@ -76,6 +76,24 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 
 Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`az aks stop`) when not working, budget alert, teardown at the end.
 
+## Schedule
+**Target: all required milestones done, including the M9 demo and verified teardown, by Thursday 2026-12-17** (owner, 2026-12-13). Kept by the `pm` agent.
+
+| Milestone | Estimate | Started | Done | Actual (calendar days) |
+|---|---|---|---|---|
+| M0 | 0.5 d | 2026-11-16 | 2026-11-16 | ~1 |
+| M1 | 1–2 d | 2026-11-16 | 2026-11-21 | ~5 |
+| M2 | 1–2 d | 2026-11-21 | 2026-11-23 | ~2 |
+| M3 | 2 d | 2026-11-23 | 2026-12-05 | ~12 |
+| M4 | 2 d | 2026-12-05 | 2026-12-12 | ~7 |
+| M-AI | 2–3 d | | | |
+| M5 Helm | 1 d | | | |
+| M6 ArgoCD + exp 4 | 1–2 d | | | |
+| M8 Ansible | 1 d | | | |
+| M9 README, demo, teardown | 1 d | | | |
+
+Started = the previous milestone's done date (inferred; M0 from the first commit), so Actual includes any gaps between milestones. Done = the milestone status heading or sign-off merge. All are calendar days, not hours worked.
+
 ## Milestone status
 
 ### M1 — complete with gaps (2026-11-21)
