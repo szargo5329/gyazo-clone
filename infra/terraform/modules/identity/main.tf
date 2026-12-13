@@ -101,6 +101,12 @@ locals {
       role  = "Monitoring Metrics Publisher"
       scope = var.app_insights_id
     }
+    # M-AI overview (D-043): inference only (no key read, no deployment management).
+    # Account scope, the narrowest the role supports.
+    openai_user = {
+      role  = "Cognitive Services OpenAI User"
+      scope = var.openai_account_id
+    }
   }
 
   # Read the owner API key only (same vault scope as the api's grant). No storage roles:

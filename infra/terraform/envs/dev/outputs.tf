@@ -54,6 +54,21 @@ output "app_insights_connection_string" {
   sensitive   = true
 }
 
+output "openai_endpoint" {
+  description = "Azure OpenAI endpoint for the worker ConfigMap (non-secret; Entra auth only, D-043)."
+  value       = module.ai.endpoint
+}
+
+output "openai_deployment_name" {
+  description = "Azure OpenAI deployment name for the worker ConfigMap (D-043)."
+  value       = module.ai.deployment_name
+}
+
+output "openai_account_id" {
+  description = "Resource ID of the Azure OpenAI account (scope of the CI eval identity's Cognitive Services OpenAI User grant in infra/bootstrap, D-043)."
+  value       = module.ai.account_id
+}
+
 output "aks_cluster_name" {
   description = "AKS cluster name (az aks get-credentials -n)."
   value       = module.aks.name

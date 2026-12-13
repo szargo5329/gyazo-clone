@@ -22,7 +22,16 @@ terraform {
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    # Explicit, though true is also the provider default. Teardown (M9) intends full
+    # deletion: an Azure OpenAI account left soft-deleted keeps its custom subdomain and
+    # lingers for the retention period. Whether ci-apply holds the purge permission
+    # (Microsoft.CognitiveServices/locations/resourceGroups/deletedAccounts/delete) is
+    # verified at M9 (D-043).
+    cognitive_account {
+      purge_soft_delete_on_destroy = true
+    }
+  }
 
   # Shared keys are disabled on the storage accounts, so data-plane calls use Entra ID.
   storage_use_azuread = true

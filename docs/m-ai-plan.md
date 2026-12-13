@@ -80,7 +80,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
     - Fork PRs get no OIDC token (design-verified).
     - Dependabot PRs also get none. If a trigger-listed file changed and there is no token, the job **fails** rather than skipping, so a prompt change can't pass green without running. Dependabot never touches those files.
     - A same-repo PR can edit the workflow and call the model, which is bounded by the inference-only role and the throughput cap. Only the owner has write access. Accepted in D-043.
-  - **Spend:** eval and demo token spend is bounded by a ceiling **proposed, pending owner approval: $2 total for M-AI**. The orchestrator stops and asks if Cost Management shows more.
+  - **Spend:** eval and demo token spend is bounded by an owner-approved ceiling (2026-12-13): **$2 total for M-AI**. The orchestrator stops and asks if Cost Management shows more.
 
 **Infra (infra-writer).**
 - **Main config:**
@@ -102,10 +102,10 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 | 0 | This plan + D-043 + schedule target 12/21 merged | orchestrator | Plan approval |
 | 1 | Register `Microsoft.CognitiveServices` | orchestrator, on the owner's yes | **Done** 2026-12-13: approved by the owner (orchestrator-reported), `registrationState` Registered |
 | 2a | Bootstrap PR 1: role allowlist (with a review rule: worker and eval UAMIs only, account scope only), CI eval UAMI, federated credentials, the UAMI added to `ci_principal_ids`. Delete invariant reviewed: ci-apply could delete the eval UAMI's assignment, which breaks evals but is not an escalation; accepted. Fresh review; **applied locally after owner approval** (approved 2026-12-13) | infra-writer → orchestrator | Approved |
-| 3 | Main Terraform PR: account + deployment (capacity 50) + worker role + an explicit purge-on-destroy setting. **Quota checked first** (`az cognitiveservices usage list`, 2026-12-13): DataZoneStandard gpt-4.1-mini 0/0, GlobalStandard 0/200. Plan read before merge; apply through the gate. | infra-writer | Approved; SKU switch needs re-approval (D-043) |
+| 3 | Main Terraform PR: account + deployment (capacity 50) + worker role + an explicit purge-on-destroy setting. **Quota checked first** (`az cognitiveservices usage list`, 2026-12-13): DataZoneStandard gpt-4.1-mini 0/0, GlobalStandard 0/200. Plan read before merge; apply through the gate. | infra-writer | Approved, including GlobalStandard (owner, 2026-12-13, D-043) |
 | 2b | Bootstrap PR 2: Cognitive Services OpenAI User for the eval UAMI **at account scope** (needs the account ID from item 3) | infra-writer → orchestrator | Approved |
 | 4 | App PR: processor, cache, metrics, API field, web render, prompt; `/security-review`; keep-alive fix folded in (`--timeout-keep-alive 75`, M4 gap) | orchestrator | No (code); deploy follows D-038 class 3 |
-| 5 | Evals PR: dataset script, labels, scorer, judge, workflow; first baseline run | orchestrator | Spend ceiling (pending approval); **required-check decision (owner) is a precondition for B4**: until `evals` is required on `main`, B4 is recorded as "check goes red, merge not blocked" |
+| 5 | Evals PR: dataset script, labels, scorer, judge, workflow; first baseline run | orchestrator | Spend within the $2 ceiling (owner-approved); **required-check decision (owner) is a precondition for B4**: until `evals` is required on `main`, B4 is recorded as "check goes red, merge not blocked" |
 | 6 | Deploy: image pins + worker ConfigMap via `kubectl apply -k` from clean main | orchestrator | Class 3 if `kubectl diff` qualifies |
 | 7 | B1/B6 live evidence: one owner upload through the public URL, re-upload for the cache, PromQL capture | orchestrator; the owner does the upload | — |
 | 8 | B4 threshold-drop demo PR (closed unmerged) | orchestrator | — |
@@ -116,7 +116,7 @@ Verification: "Eval suite green in CI with pass rate, cost/image and latency rec
 
 **Day plan:**
 - **Sun 12/13:** items 0, 1, 2a.
-- **Mon 12/14:** item 3 (after the SKU approval), 2b, 4–6.
+- **Mon 12/14:** item 3 (SKU approved 2026-12-13), 2b, 4–6.
 - **Tue 12/15:** items 7–10.
 - **M5 Helm** drafting can start Tue in its own worktree (`deploy/helm/**` only), read-only on `deploy/manifests`.
 
