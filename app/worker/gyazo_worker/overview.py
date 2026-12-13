@@ -5,8 +5,13 @@ Never fails the job: any error marks only ``overview_status=failed``.
 
 - Cache: SHA-256 of the image bytes → overview text, so a re-upload costs nothing.
 - Bounded cost: ``max_tokens`` cap, image downscaled to a 1536 px long edge, and at most
-  ``ATTEMPTS`` calls with a capped back-off, so the worst case (~35 s) stays inside the
-  60 s job visibility timeout and can't cause a duplicate delivery.
+  ``ATTEMPTS`` calls with a capped back-off. No retry starts once ``RETRY_BUDGET_SECONDS``
+  have passed, which keeps the usual worst case near 35 s, inside the 60 s job visibility
+  timeout. This is not a hard deadline: httpx timeouts are per phase (a slowly trickling
+  response can run past 15 s) and the Entra token fetch has its own retries. If the job
+  does outlive the visibility timeout, the message is redelivered and the overview may be
+  paid for twice (known gap, docs/m-ai-plan.md).
+- An empty answer is billed but not cached, so a re-upload of that image pays again.
 - Keyless: the model is called with an Entra token from the workload identity.
 - Spans and logs carry no overview text and no image ID (D-040 redaction).
 """
@@ -35,7 +40,9 @@ _tracer = trace.get_tracer("gyazo_worker")
 MAX_EDGE = 1536  # long edge sent to the model; more pixels cost tokens, not accuracy
 MAX_OUTPUT_TOKENS = 150
 MAX_STORED_CHARS = 600  # hard cap on what reaches the table, whatever the model returns
-TIMEOUT_SECONDS = 15.0
+TIMEOUT_SECONDS = 15.0  # per httpx phase (connect is 5 s), not a total deadline
+CONNECT_TIMEOUT_SECONDS = 5.0
+RETRY_BUDGET_SECONDS = 25.0  # no retry starts after this much time in the step
 ATTEMPTS = 2  # one retry
 MAX_BACKOFF_SECONDS = 5.0
 DEFAULT_API_VERSION = "2024-10-21"
@@ -116,16 +123,26 @@ def call_with_retries(
     fn: Callable[[], Overview],
     attempts: int = ATTEMPTS,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    budget: float = RETRY_BUDGET_SECONDS,
 ) -> Overview:
-    """Call ``fn``; retry only RetryableError, at most ``attempts`` calls in total."""
+    """Call ``fn``; retry only RetryableError, at most ``attempts`` calls in total.
+
+    A retry is skipped when it could only start after ``budget`` seconds.
+    """
+    start = clock()
     for attempt in range(1, attempts + 1):
         try:
             return fn()
         except RetryableError as e:
             if attempt == attempts:
                 raise
-            wait = e.retry_after if e.retry_after is not None else 1.0
-            sleep(min(max(wait, 0.0), MAX_BACKOFF_SECONDS))
+            wait = min(
+                max(e.retry_after if e.retry_after is not None else 1.0, 0.0), MAX_BACKOFF_SECONDS
+            )
+            if clock() - start + wait > budget:
+                raise
+            sleep(wait)
     raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -150,6 +167,7 @@ class AzureOpenAIModel:
         client: Any = None,
     ) -> None:
         if client is None:
+            import openai
             from azure.identity import DefaultAzureCredential, get_bearer_token_provider
             from openai import AzureOpenAI
 
@@ -159,7 +177,7 @@ class AzureOpenAIModel:
                     DefaultAzureCredential(), ENTRA_SCOPE
                 ),
                 api_version=api_version,
-                timeout=TIMEOUT_SECONDS,
+                timeout=openai.Timeout(TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
                 max_retries=0,  # retries are ours: bounded and capped (call_with_retries)
             )
         self._client = client

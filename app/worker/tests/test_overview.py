@@ -142,6 +142,20 @@ def test_retry_is_bounded_and_backoff_capped():
     assert sleeps == [MAX_BACKOFF_SECONDS]  # Retry-After 60 s capped at 5 s
 
 
+def test_no_retry_after_budget_is_spent():
+    now = [0.0]
+    calls = []
+
+    def fn():
+        calls.append(1)
+        now[0] += 24.5  # a slow first attempt
+        raise RetryableError("InternalServerError")
+
+    with pytest.raises(RetryableError):
+        call_with_retries(fn, sleep=lambda s: None, clock=lambda: now[0])
+    assert len(calls) == 1  # 24.5 s + 1 s back-off would start past the 25 s budget
+
+
 def test_retry_recovers_on_second_attempt():
     outcomes = [RetryableError("InternalServerError"), OK]
     assert call_with_retries(lambda: _pop(outcomes), sleep=lambda s: None) == OK
@@ -341,7 +355,8 @@ def test_real_client_config_resolution(monkeypatch):
     client = model._client
     assert isinstance(client, openai.AzureOpenAI)
     assert client.max_retries == 0  # our own bounded retry is the only one
-    assert client.timeout == 15.0
+    assert client.timeout.read == 15.0 and client.timeout.connect == 5.0
+    assert client._api_version == "2024-10-21"
     assert client.api_key in (None, "", "<missing API key>")  # Entra token only, no key
     assert "oai.example.invalid" in str(client.base_url)
 

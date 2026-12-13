@@ -59,7 +59,8 @@ export async function getStatus(id: string, fetchImpl: typeof fetch = fetch): Pr
 
 /** True while the worker (thumbnail) or the AI overview is still working. */
 export function stillProcessing(s: ImageStatus): boolean {
-  return s.status === 'pending' || s.overview_status === 'pending'
+  // A job given up after the thumbnail (poison) leaves the overview 'pending': stop then.
+  return s.status === 'pending' || (s.status === 'ready' && s.overview_status === 'pending')
 }
 
 /** Poll until the worker and the overview finish or the attempts run out; the link works either way. */

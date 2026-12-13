@@ -71,3 +71,14 @@ describe('waitForProcessing', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('stillProcessing', () => {
+  it('waits for the overview only while the image is ready', async () => {
+    const { stillProcessing } = await import('./api')
+    const base = { id: 'a', content_type: 'image/png', size: 1, width: 1, height: 1, url: '', thumbnail_url: null }
+    expect(stillProcessing({ ...base, status: 'pending' } as ImageStatus)).toBe(true)
+    expect(stillProcessing({ ...base, status: 'ready', overview_status: 'pending' } as ImageStatus)).toBe(true)
+    expect(stillProcessing({ ...base, status: 'failed', overview_status: 'pending' } as ImageStatus)).toBe(false)
+    expect(stillProcessing({ ...base, status: 'ready', overview_status: 'ready' } as ImageStatus)).toBe(false)
+  })
+})
