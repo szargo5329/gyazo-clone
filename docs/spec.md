@@ -77,7 +77,7 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`az aks stop`) when not working, budget alert, teardown at the end.
 
 ## Schedule
-**Target: all required milestones done, including the M9 demo and verified teardown, by Thursday 2026-12-17** (owner, 2026-12-13). Kept by the `pm` agent.
+**Target: all required milestones done, including the M9 demo and verified teardown, by Monday 2026-12-21** (owner, 2026-12-13; moved from Thursday 2026-12-17 after the first `pm` forecast). Kept by the `pm` agent.
 
 | Milestone | Estimate | Started | Done | Actual (calendar days) |
 |---|---|---|---|---|
