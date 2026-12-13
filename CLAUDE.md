@@ -49,6 +49,7 @@ docs/             spec, decisions, diagrams/, runbooks
 - `infra-writer` — writes Terraform/manifests/Helm per these conventions; runs fmt/validate.
 - `reviewer` — read-only review of a diff for security, IAM, cost, correctness.
 - `auditor` — read-only check of the orchestrator's *process* (delegation, review coverage, evidence behind claims) before anything is presented for approval.
+- `pm` — read-only scope and schedule keeper: run at each milestone start and close, and before any work not in the current milestone plan; forecasts from actual pace against the target date in `docs/spec.md` → "Schedule".
 - `tutor` — teaches the owner: explains concepts, PRs, decisions and dashboards on request (why first, AWS equivalents, repo-anchored, check-yourself questions); writes only under `docs/learning/`. At each milestone close it writes `docs/learning/mN.md`.
 
 ## Orchestration rules (from the M1 lessons)

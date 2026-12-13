@@ -796,7 +796,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 
 ## D-042 Remaining scope: keep Helm (M5), make Ansible (M8) required, drop Loki (M7) — Accepted (owner, 2026-12-13)
 - **Context:** after M4 the orchestrator proposed skipping M5, M7 and M8 for pace. The owner said the project is a resume piece built around tools named in internal job postings (Ansible, Prometheus, Grafana, ArgoCD) and that they learn a tool by using it.
-- **Decision (owner's words, orchestrator-reported):** "Don't drop Helm, that's important, I need to learn it, which I do by using it. You can drop Loki." M8 is no longer optional. The orchestrator's revised plan, which the owner answered, had already promoted M8 because Ansible is on the postings. The owner amended only Helm and Loki, so M8 being required is the orchestrator's reading of that reply (orchestrator-reported); it is reconfirmed with the owner when M8 starts.
+- **Decision (owner's words, orchestrator-reported):** "Don't drop Helm, that's important, I need to learn it, which I do by using it. You can drop Loki." M8 is no longer optional. The orchestrator's revised plan, which the owner answered, had already promoted M8 because Ansible is on the postings. The owner amended only Helm and Loki, so M8 being required is the orchestrator's reading of that reply (orchestrator-reported); The owner confirmed it on 2026-12-13 ("Yes, Ansible should be required").
   - Remaining order: M-AI → M5 Helm → M6 ArgoCD + experiment 4 → M8 Ansible runner VM → M9 README, demo, teardown.
   - M7 Loki moves to "Later".
 - **Alternatives:**
