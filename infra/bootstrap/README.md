@@ -7,7 +7,7 @@ One-time, **human-only** Terraform config for the identity plane:
 - `id-gyazo-ci-plan` (read-only) and `id-gyazo-ci-apply` (write to `rg-gyazo-dev` only), each with a GitHub OIDC federated credential bound to a GitHub Environment (`plan` / `apply`). See `docs/decisions.md` D-012.
 - `id-gyazo-ci-push`: AcrPush on `rg-gyazo-dev` (push app images to the one registry there; no delete). Environment `push`. See D-024.
 - `id-gyazo-ci-aks-power`: custom role `gyazo AKS start-stop (dev)` on `rg-gyazo-dev` (read/start/stop AKS only). Environment `aks-power`, used by the nightly stop workflow. See D-025.
-- `id-gyazo-ci-eval`: no role assignments yet. Cognitive Services OpenAI User (inference only) on the Azure OpenAI account follows in a later bootstrap change, after the main config creates the account. Federated credentials for the `pull_request` event and the `main` branch (no environment: evals gate PRs). See D-043.
+- `id-gyazo-ci-eval`: Cognitive Services OpenAI User (inference only) on the Azure OpenAI account `oai-gyazo-dev` only, which the main config creates; the account ID is built from `rg-gyazo-dev` and the fixed name, not looked up. Gated by `openai_eval_grant_enabled` (default `true`). Federated credentials for the `pull_request` event and the `main` branch (no environment: evals gate PRs). See D-043.
 - Custom role `gyazo AKS public IP reader (dev)` (only `publicIPAddresses/read`, assignable only at `rg-gyazo-dev`), on the ci-apply allowlist. Not assigned here: the main config assigns it to the AKS control-plane identity. See D-029.
 - The operator (whoever runs bootstrap): AKS RBAC Cluster Admin and Monitoring Data Reader on `rg-gyazo-dev` (kubectl access; querying managed Prometheus from the Grafana dashboards, D-032). Storage Queue Data Reader is on the ci-apply allowlist for the worker's queue-depth metric (D-032).
 
@@ -32,6 +32,8 @@ terraform output
 ```
 
 Non-secret inputs (region, owner tag, GitHub repo) are variable defaults in `variables.tf`.
+
+**From-scratch rebuild:** the eval identity's OpenAI grant targets an account the main config creates, so the first bootstrap apply must skip it: `terraform plan -var=openai_eval_grant_enabled=false -out=bootstrap.tfplan`. After the main config's first apply has created `oai-gyazo-dev`, run bootstrap again with the defaults to add the grant.
 
 ## Before apply
 
