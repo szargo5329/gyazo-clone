@@ -53,7 +53,7 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 ## Success criteria (= definition of done)
 1. Clean subscription → running system using `infra/bootstrap`, `infra/terraform` and documented steps.
 2. Delivered via ArgoCD; CI uses GitHub OIDC (no long-lived Azure secrets in GitHub).
-3. Grafana dashboards, alerts, and ≥1 SLO (availability of `GET /i/*`, 99.5% over 7d, multi-window burn-rate alert) working against real traffic.
+3. Grafana dashboards, alerts, and ≥1 SLO (edge availability: 99.5% of requests on the public HTTPS listener (Envoy) are not 5xx, over 30 days, with a multi-window burn-rate alert; defined in `observability/slo.md`) working against real traffic. The SLI moved from the api's `GET /i/*` to the edge in D-039 ("Decision — SLO and alerts"), after experiment 1 showed client 503s that the api's metrics never counted. The edge SLI does not see DNS failures, failures after the 302 redirect to blob storage, or outages while there is no traffic (0/0 never fires).
 4. Five failure experiments run and written up (hypothesis, method, dashboards, recovery, lessons): 1 kill pod (M3); 2 break storage access (remove role assignment) and 3 saturate queue (M4); 4 bad deploy + rollback (M6); 5 model endpoint down (M-AI). Numbers are IDs from when each was planned, so 5 runs before 4.
 5. README: architecture diagram, cost notes, teardown steps, decisions log.
 6. AI overview live, with its eval suite gating CI (pass rate, cost per image and latency tracked).
