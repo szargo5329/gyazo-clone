@@ -55,8 +55,8 @@ flowchart LR
 | Result | Key finding |
 |---|---|
 | [Experiment 1: kill the api pod](experiments/01-kill-pod/results.md) | Clients saw 503s for about 2.5 s while the api's own metrics showed zero 5xx, so the availability SLO is now measured at Envoy, not in the api. |
-| [Experiment 2: break storage access](experiments/02-break-storage/results.md) | Removing the api's blob role failed every upload with 500 while views kept working. The **ticket** burn-rate alert fired; the **page** alert did not, because 29.5 min of healthy traffic diluted its 1-hour window. That is the intended multi-window trade-off. It also found an Envoy-to-uvicorn keep-alive race (pre-fault 503s). |
-| [Experiment 3: saturate the queue](experiments/03-saturate-queue/results.md) | KEDA scaled the worker 0 → 1 → 2 on an 8-job backlog, but the second pod arrived after the work was done. A poison message was retried 4 times, dropped, and raised `WorkerStuckJob`. The run also exposed an orchestrator script bug that left the worker paused for 10 h 45 min. |
+| [Experiment 2: break storage access](experiments/02-break-storage/results.md) | Removing the api's blob role failed every upload with 500 while views kept working (the view path signs links with a cached key). The **ticket** burn-rate alert fired; the **page** alert did not, because 29.5 min of healthy traffic diluted its 1-hour window. That is the intended multi-window trade-off. It also found an Envoy-to-uvicorn keep-alive race (pre-fault 503s). |
+| [Experiment 3: saturate the queue](experiments/03-saturate-queue/results.md) | After an experiment pause to 0, KEDA scaled the worker 0 → 1 → 2 on an 8-job backlog, but the second pod arrived after the work was done. A poison message failed 4 times, was dropped on its 5th delivery, and raised `WorkerStuckJob`. The run also exposed an orchestrator script bug that left the worker paused for 10 h 45 min. |
 | [CI IAM guardrail test](docs/spec.md) (M1 known gaps, ABAC negative test) | Acting as the CI apply identity ([`abac-check.yml`](.github/workflows/abac-check.yml), run 45751807956): a self-grant and a non-allowlisted role were both denied by the ABAC condition, and an allowlisted grant to a workload identity succeeded. |
 | [SLO and runbook](observability/slo.md) | 99.5 % of edge requests over 30 days, multi-window burn-rate alerts, rules tested with `promtool` in CI. |
 
@@ -83,7 +83,7 @@ runs in M6 ([`docs/spec.md`](docs/spec.md), success criterion 4).
 
 - Budget: $50/month with a spend alert, created by hand in the portal ([D-017](docs/decisions.md)).
   A budget only alerts; it never stops spending.
-- The cluster is stopped when not in use (`az aks stop`, plus a nightly stop workflow;
+- The cluster is stopped when not in use (`az aks stop`, run by hand at the end of each working session; the nightly stop workflow is best-effort and often runs hours late;
   [`docs/spec.md`](docs/spec.md) "Cost control", [D-025](docs/decisions.md)). Stopping saves
   node compute only; the load balancer, public IPs, disks, ACR and storage keep billing.
 - The node is Standard_D4s_v6 at $0.228/h (retail price, [D-037](docs/decisions.md)).
