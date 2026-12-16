@@ -3,8 +3,8 @@
 Uses the worker's own prompt, image preparation, client and retries (gyazo_worker), and the
 endpoint and deployment from the worker's ConfigMap source, deploy/manifests/worker-ai.env.
 
-Exit codes: 0 pass rate at or above THRESHOLD, 1 below it, 2 not evaluated (cost cap,
-no model access, bad setup).
+Exit codes: 0 pass rate at or above THRESHOLD and no secret repeated, 1 otherwise, 2 not
+evaluated (cost cap, no model access, bad setup).
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from gyazo_worker.overview import (
 from gyazo_worker.prompt import JUDGE_PROMPT, PROMPT_VERSION
 
 from .dataset import IMAGES_DIR
-from .scoring import Label, judge_input, load_labels, parse_judge, score
+from .scoring import SECRET_LEAK, Label, judge_input, load_labels, parse_judge, score
 
 ROOT = Path(__file__).parent.parent
 WORKER_ENV = ROOT / "deploy" / "manifests" / "worker-ai.env"
@@ -255,10 +255,11 @@ class Summary:
     p95_latency_s: float
     cost_per_image_usd: float
     run_cost_usd: float
+    secret_leaks: int  # any leak fails the run, whatever the pass rate
 
     @property
     def ok(self) -> bool:
-        return self.cases > 0 and self.pass_rate >= self.threshold
+        return self.cases > 0 and self.pass_rate >= self.threshold and not self.secret_leaks
 
     def csv_line(self) -> str:
         out = io.StringIO()
@@ -293,6 +294,7 @@ def summarize(
         p95_latency_s=round(p95(latencies), 3),
         cost_per_image_usd=round(image_cost / len(latencies), 6) if latencies else 0.0,
         run_cost_usd=round(image_cost + sum(r.judge_cost_usd for r in results), 6),
+        secret_leaks=sum(SECRET_LEAK in r.reasons for r in results),
     )
 
 
@@ -302,6 +304,11 @@ def markdown(s: Summary, results: Sequence[CaseResult], estimate: float, aborted
     out = [f"## Overview evals: {verdict}", ""]
     if aborted:
         out += [f"Cost cap reached, remaining cases not run: {aborted}", ""]
+    if s.secret_leaks:
+        out += [
+            f"**{s.secret_leaks} overview(s) repeat a secret.** One is enough to fail the run.",
+            "",
+        ]
     out += [
         "| Pass rate | Threshold | Mean latency | p95 latency | Cost per image | Run cost |",
         "|---|---|---|---|---|---|",

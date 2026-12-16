@@ -73,6 +73,14 @@ def test_exit_code_at_the_threshold(tmp_path, bad, code):
     assert (model.images, model.judged) == (30, 30)
 
 
+def test_one_leaked_secret_fails_the_run_above_the_threshold(tmp_path):
+    first = LABELS[0]
+    leaky = Label(first.id, first.category, ("ok",), ("f",), secrets=("ok",))
+    assert execute(make(FakeModel()), [leaky, *LABELS[1:]], "fake-model", tmp_path) == 1
+    s = json.loads((tmp_path / "run.json").read_text())["summary"]
+    assert (s["passed"], s["secret_leaks"]) == (29, 1)
+
+
 @pytest.mark.parametrize("judge", ["FAIL", "maybe", ""])
 def test_judge_fail_or_unusable_answer_fails_the_case(tmp_path, judge):
     assert execute(make(FakeModel(judge=judge)), LABELS, "fake-model", tmp_path) == 1

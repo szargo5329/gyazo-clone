@@ -1,1 +1,2 @@
-date_utc,run_id,commit,deployment,prompt_version,cases,passed,pass_rate,threshold,mean_latency_s,p95_latency_s,cost_per_image_usd,run_cost_usd
+date_utc,run_id,commit,deployment,prompt_version,cases,passed,pass_rate,threshold,mean_latency_s,p95_latency_s,cost_per_image_usd,run_cost_usd,secret_leaks
+2026-12-16T23:38:34Z,49933088329,b4ac70a7608a1b813729f829b02e752931967623,gpt-4.1-mini,1,30,23,0.7667,0.8,1.767,2.235,0.000771,0.025841,3
