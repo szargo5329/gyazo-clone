@@ -12,6 +12,9 @@ Never fails the job: any error marks only ``overview_status=failed``.
   does outlive the visibility timeout, the message is redelivered and the overview may be
   paid for twice (known gap, docs/m-ai-plan.md).
 - An empty answer is billed but not cached, so a re-upload of that image pays again.
+- Secrets: the prompt alone didn't stop the model from repeating a visible password (D-046), so
+  it lists the secrets it sees in a separate field and ``redact`` removes them from the text.
+  The list is never stored or logged. A secret the model doesn't list can still get through.
 - Keyless: the model is called with an Entra token from the workload identity.
 - Spans and logs carry no overview text and no image ID (D-040 redaction).
 """
@@ -21,10 +24,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import logging
+import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from opentelemetry import trace
@@ -32,13 +37,15 @@ from opentelemetry.trace import SpanKind, Status, StatusCode
 from PIL import Image
 
 from .metrics import WorkerMetrics
-from .prompt import PROMPT_VERSION, SYSTEM_PROMPT, USER_PROMPT
+from .prompt import PROMPT_VERSION, RESPONSE_FORMAT, SYSTEM_PROMPT, USER_PROMPT
 
 log = logging.getLogger("gyazo_worker.overview")
 _tracer = trace.get_tracer("gyazo_worker")
 
 MAX_EDGE = 1536  # long edge sent to the model; more pixels cost tokens, not accuracy
-MAX_OUTPUT_TOKENS = 150
+MAX_OUTPUT_TOKENS = 250  # the description plus the list of secrets
+REDACTED = "[hidden]"
+SECRET_PREFIX = 8  # this many characters of a secret left in the text means redaction failed
 MAX_STORED_CHARS = 600  # hard cap on what reaches the table, whatever the model returns
 TIMEOUT_SECONDS = 15.0  # per httpx phase (connect is 5 s), not a total deadline
 CONNECT_TIMEOUT_SECONDS = 5.0
@@ -119,6 +126,43 @@ def clean_text(text: str | None) -> str:
     return " ".join((text or "").split())[:MAX_STORED_CHARS]
 
 
+def _alnum(text: str) -> str:
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def redact(text: str, secrets: list[str]) -> str:
+    """Remove every listed secret from ``text``, however it is spaced, dashed or cased.
+
+    Returns "" (no overview) if the start of a long secret is still there, for example
+    because the model shortened it.
+    """
+    for secret in sorted(secrets, key=len, reverse=True):
+        chars = [re.escape(c) for c in secret if c.isalnum()]
+        if not chars:
+            continue
+        # Whole values only, so a short one such as a CVV doesn't blank part of a longer number.
+        pattern = r"(?<![^\W_])" + r"[\W_]*".join(chars) + r"(?![^\W_])"
+        text = re.sub(pattern, REDACTED, text, flags=re.IGNORECASE)
+    left = _alnum(text)
+    for secret in secrets:
+        start = _alnum(secret)[:SECRET_PREFIX]
+        if len(start) == SECRET_PREFIX and start in left:
+            return ""
+    return text
+
+
+def parse_description(content: str | None) -> str:
+    """The description without secrets, or "" if the answer isn't the expected JSON."""
+    try:
+        answer = json.loads(content or "")
+        secrets, description = answer["secrets"], answer["description"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    if not isinstance(description, str) or not isinstance(secrets, list):
+        return ""
+    return redact(description, [str(s) for s in secrets])
+
+
 def call_with_retries(
     fn: Callable[[], Overview],
     attempts: int = ATTEMPTS,
@@ -185,7 +229,7 @@ class AzureOpenAIModel:
 
     def describe(self, image_png: bytes) -> Overview:
         url = "data:image/png;base64," + base64.b64encode(image_png).decode("ascii")
-        return self._complete(
+        ov = self._complete(
             [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
@@ -197,16 +241,23 @@ class AzureOpenAIModel:
                 },
             ],
             MAX_OUTPUT_TOKENS,
+            response_format=RESPONSE_FORMAT,
         )
+        # Empty text means failed, never unredacted text. The tokens still count as spent.
+        return replace(ov, text=clean_text(parse_description(ov.text)))
 
     def complete_text(self, system: str, user: str, max_tokens: int = 5) -> Overview:
         """Text-only call, used by the eval judge."""
-        return self._complete(
+        ov = self._complete(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             max_tokens,
         )
+        return replace(ov, text=clean_text(ov.text))
 
-    def _complete(self, messages: list[dict[str, Any]], max_tokens: int) -> Overview:
+    def _complete(
+        self, messages: list[dict[str, Any]], max_tokens: int, **options: Any
+    ) -> Overview:
+        """One call. ``text`` is the raw answer: the callers parse and clean it."""
         import openai
 
         try:
@@ -215,6 +266,7 @@ class AzureOpenAIModel:
                 messages=messages,
                 max_tokens=max_tokens,
                 temperature=0,
+                **options,
             )
         except (openai.RateLimitError, openai.InternalServerError) as e:
             raise RetryableError(type(e).__name__, _retry_after(e)) from e
@@ -223,8 +275,13 @@ class AzureOpenAIModel:
         except openai.APIError as e:
             raise OverviewError(type(e).__name__) from e
         usage = getattr(r, "usage", None)
+        choice = r.choices[0] if r.choices else None
+        text = (choice.message.content if choice else "") or ""
+        # A structured answer that was cut off or filtered may still parse: don't trust it.
+        if options and getattr(choice, "finish_reason", None) != "stop":
+            text = ""
         return Overview(
-            text=clean_text(r.choices[0].message.content if r.choices else ""),
+            text=text,
             input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
             output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
         )

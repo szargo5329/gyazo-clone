@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -26,7 +27,9 @@ from gyazo_worker.overview import (
     cache_key,
     call_with_retries,
     clean_text,
+    parse_description,
     prepare_image,
+    redact,
 )
 from gyazo_worker.processor import ThumbnailProcessor
 from gyazo_worker.worker import Job, handle
@@ -231,7 +234,13 @@ def test_sdk_errors_map_to_retryable_or_final(exc, retryable, retry_after):
 
 def test_describe_sends_capped_deterministic_request_and_reads_usage():
     response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="  A login page.  "))],
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content=json.dumps({"secrets": [], "description": "  A login page.  "})
+                )
+            )
+        ],
         usage=SimpleNamespace(prompt_tokens=2790, completion_tokens=12),
     )
     client, completions = fake_client(response)
@@ -239,9 +248,57 @@ def test_describe_sends_capped_deterministic_request_and_reads_usage():
     assert out == Overview("A login page.", 2790, 12)
     kw = completions.kwargs
     assert kw["model"] == "gpt-4.1-mini"
-    assert kw["max_tokens"] == 150 and kw["temperature"] == 0
+    assert kw["max_tokens"] == 250 and kw["temperature"] == 0
+    schema = kw["response_format"]["json_schema"]
+    assert schema["strict"] and list(schema["schema"]["properties"]) == ["secrets", "description"]
     image_part = kw["messages"][1]["content"][1]
     assert image_part["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+KEY = "fake" * 5
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "expected"),
+    [
+        (f"API_KEY={KEY} is set.", [KEY], "API_KEY=[hidden] is set."),
+        ("Card 0000-1111-0000-1111.", ["0000 1111 0000 1111"], "Card [hidden]."),
+        ("Key FakeFake FAKEfakefake!", [KEY], "Key [hidden]!"),
+        ("CVV 123, order 91234.", ["123"], "CVV [hidden], order 91234."),
+        (f"A {KEY} and {KEY}b.", [KEY, KEY + "b"], "A [hidden] and [hidden]."),
+        ("A login page.", ["", "***"], "A login page."),
+        ("The key starts with fakefakefa...", [KEY], ""),  # shortened: no overview at all
+        (f"prefix{KEY}", [KEY], ""),  # glued to other text: not a whole value, so fail closed
+    ],
+)
+def test_redact(text, secrets, expected):
+    assert redact(text, secrets) == expected
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        "A login page.",
+        '{"secrets": ["fakefake"], "descr',  # cut off by max_tokens
+        '{"description": "A login page."}',
+        '{"secrets": null, "description": "A login page."}',
+        "[]",
+    ],
+)
+def test_unexpected_answer_gives_no_overview(content):
+    assert parse_description(content) == ""
+
+
+def test_describe_removes_listed_secrets():
+    content = json.dumps({"secrets": [KEY], "description": f"An editor with API_KEY={KEY}."})
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content))], usage=None
+    )
+    client, _ = fake_client(response)
+    out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
+    assert out.text == "An editor with API_KEY=[hidden]."
 
 
 # --- the step (B6) ---------------------------------------------------------------------
