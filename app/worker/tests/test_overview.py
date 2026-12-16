@@ -266,6 +266,7 @@ KEY = "fake" * 5
         (f"A {KEY} and {KEY}b.", [KEY, KEY + "b"], "A [hidden] and [hidden]."),
         ("A login page.", ["", "***"], "A login page."),
         ("The key starts with fakefakefa...", [KEY], ""),  # shortened: no overview at all
+        ("The key ends in wxyz56789.", ["abcdefghijkwxyz56789"], ""),
         (f"prefix{KEY}", [KEY], ""),  # glued to other text: not a whole value, so fail closed
     ],
 )

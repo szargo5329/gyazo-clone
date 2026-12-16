@@ -45,7 +45,7 @@ _tracer = trace.get_tracer("gyazo_worker")
 MAX_EDGE = 1536  # long edge sent to the model; more pixels cost tokens, not accuracy
 MAX_OUTPUT_TOKENS = 250  # the description plus the list of secrets
 REDACTED = "[hidden]"
-SECRET_PREFIX = 8  # this many characters of a secret left in the text means redaction failed
+SECRET_PREFIX = 8  # this many characters from either end of a secret left means redaction failed
 MAX_STORED_CHARS = 600  # hard cap on what reaches the table, whatever the model returns
 TIMEOUT_SECONDS = 15.0  # per httpx phase (connect is 5 s), not a total deadline
 CONNECT_TIMEOUT_SECONDS = 5.0
@@ -131,10 +131,11 @@ def _alnum(text: str) -> str:
 
 
 def redact(text: str, secrets: list[str]) -> str:
-    """Remove every listed secret from ``text``, however it is spaced, dashed or cased.
+    """Replace each listed secret that stands alone in ``text``, however spaced, dashed or cased.
 
-    Returns "" (no overview) if the start of a long secret is still there, for example
-    because the model shortened it.
+    Returns "" (no overview) if the start or end of a secret of SECRET_PREFIX or more letters
+    and digits is still there, for example because the model shortened it. Known gaps: parts
+    of shorter secrets, and secrets made only of punctuation (D-046).
     """
     for secret in sorted(secrets, key=len, reverse=True):
         chars = [re.escape(c) for c in secret if c.isalnum()]
@@ -145,8 +146,8 @@ def redact(text: str, secrets: list[str]) -> str:
         text = re.sub(pattern, REDACTED, text, flags=re.IGNORECASE)
     left = _alnum(text)
     for secret in secrets:
-        start = _alnum(secret)[:SECRET_PREFIX]
-        if len(start) == SECRET_PREFIX and start in left:
+        s = _alnum(secret)
+        if len(s) >= SECRET_PREFIX and (s[:SECRET_PREFIX] in left or s[-SECRET_PREFIX:] in left):
             return ""
     return text
 
