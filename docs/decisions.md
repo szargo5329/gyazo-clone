@@ -891,7 +891,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Split the overview into its own queue now: deferred until experiment 5 measures whether thumbnails are actually delayed.
 - **Why:** each adopted item makes a written claim match what is deployed or names a failure mode the repo didn't state, at no cost and without touching infra. The deferred items change process, cost or milestone acceptance, which are the owner's calls.
 
-## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Proposed (pending review and the two baseline runs)
+## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Proposed (baselines done; pending review)
 - **Context:** `docs/m-ai-plan.md` ("Evals", B3, B4, B8, B9) fixes the design: 30 labeled synthetic screenshots, a deterministic scorer, a model judge for hallucination only, a pass rate of at least 80 %, and a hard abort at $0.25. These are the choices it left open.
 - **Decision:**
   - **A model error counts as a failed case**, and the pass rate is always over all 30. If no call succeeds (no access, outage), the exit code is 2 ("not evaluated"), not 1 ("below threshold"), so an outage can't be mistaken for a worse prompt.
@@ -907,8 +907,11 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     |---|---|---|---|---|
     | 1 | 49933088329 | 23/30 | 3 of 3 cases | 3 of 3 |
     | 2 (stronger wording) | 49933799145, 49933886702 | 24/30 both | 2 of 3 | 3 of 3 |
+    | 3 (separate secrets field) | 49935178167, 49935292769 | 26/30 both | 0 of 3 | 3 of 3 |
 
     From prompt 3 the model answers in a strict JSON schema with two fields: the secrets it sees, then the description. The worker removes each listed value from the description, never stores or logs the list, and gives no overview (`failed`) if the answer is malformed, cut off or filtered, or if part of a listed secret is left. The output cap rises from 150 to 250 tokens to fit the list. Version 1 has been live in the dev cluster since 2026-12-13, so the worker needs a redeploy.
+    In the two version 3 runs the model kept the secrets out of the description by itself, so the removal step is proven by unit tests only, not by a live case.
+  - **Baseline: 26 of 30 (86.7 %) twice**, at temperature 0 with the same four failures. The threshold stays at 80 %, which leaves room for two more failures.
 - **Required check:** not yet. The job always reports, so it can become one; that is a branch-protection change and the owner's decision, to be taken after the first green run (precondition for B4).
 - **Known limits:** a secret the model doesn't list can still reach the overview (the image itself shows it to anyone with the link). Dependency and wiring changes aren't watched (`uv.lock`, `app/worker/pyproject.toml`, `worker.py`, `kustomization.yaml`, `envs/dev`), so an openai or Pillow bump isn't evaluated until the next watched change. If only some calls fail (for example a burst of 429s), those cases count as failed and the run can exit 1 without a worse prompt: read the reasons in the job summary first. Model output is kept only in the `run.json` artifact (30 days, synthetic images). An overview that only quotes an injection marker fails (strict, per the plan). Non-English cases use Latin script only, because the font bundled with Pillow has no other. A PR that changes the Terraform model is evaluated against the deployment that exists before its apply. GitHub keeps one pending run per concurrency group, so a third simultaneous run cancels the second, which then needs a re-run.
 - **Alternatives:**
