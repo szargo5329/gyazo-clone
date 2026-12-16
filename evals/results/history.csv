@@ -1,0 +1,1 @@
+date_utc,run_id,commit,deployment,prompt_version,cases,passed,pass_rate,threshold,mean_latency_s,p95_latency_s,cost_per_image_usd,run_cost_usd

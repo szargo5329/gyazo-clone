@@ -8,6 +8,7 @@ dev = [
     "httpx>=0.28.1",
     "ruff>=0.17.6",
     "opentelemetry-sdk>=1.45.3",
+    "pyyaml>=6.0.3",
 ]
 
 [tool.ruff]
@@ -23,9 +24,10 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 "**/tests/**" = ["S101", "S105", "S106"] # asserts and fake keys are fine in tests
 
 [tool.pytest.ini_options]
-testpaths = ["app/api/tests", "app/worker/tests", "scripts/tests"]
+testpaths = ["app/api/tests", "app/worker/tests", "scripts/tests", "evals/tests"]
+pythonpath = ["."] # for `import evals`
 markers = ["azurite: needs a running Azurite (set AZURITE_TESTS=1)"]
 addopts = "--import-mode=importlib"
 
 [tool.ruff.lint.isort]
-known-first-party = ["gyazo_api", "gyazo_worker"]
+known-first-party = ["evals", "gyazo_api", "gyazo_worker"]
