@@ -232,17 +232,15 @@ def test_sdk_errors_map_to_retryable_or_final(exc, retryable, retry_after):
         assert info.value.retry_after == retry_after
 
 
+def answer(description, secrets=(), finish_reason="stop", usage=None):
+    content = json.dumps({"secrets": list(secrets), "description": description})
+    choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish_reason)
+    return SimpleNamespace(choices=[choice], usage=usage)
+
+
 def test_describe_sends_capped_deterministic_request_and_reads_usage():
-    response = SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(
-                    content=json.dumps({"secrets": [], "description": "  A login page.  "})
-                )
-            )
-        ],
-        usage=SimpleNamespace(prompt_tokens=2790, completion_tokens=12),
-    )
+    usage = SimpleNamespace(prompt_tokens=2790, completion_tokens=12)
+    response = answer("  A login page.  ", usage=usage)
     client, completions = fake_client(response)
     out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
     assert out == Overview("A login page.", 2790, 12)
@@ -292,13 +290,17 @@ def test_unexpected_answer_gives_no_overview(content):
 
 
 def test_describe_removes_listed_secrets():
-    content = json.dumps({"secrets": [KEY], "description": f"An editor with API_KEY={KEY}."})
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=content))], usage=None
-    )
-    client, _ = fake_client(response)
+    client, _ = fake_client(answer(f"An editor with API_KEY={KEY}.", [KEY]))
     out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
     assert out.text == "An editor with API_KEY=[hidden]."
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "content_filter", None])
+def test_unfinished_answer_gives_no_overview_but_counts_tokens(finish_reason):
+    usage = SimpleNamespace(prompt_tokens=10, completion_tokens=2)
+    client, _ = fake_client(answer("A login page.", finish_reason=finish_reason, usage=usage))
+    out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
+    assert out == Overview("", 10, 2)
 
 
 # --- the step (B6) ---------------------------------------------------------------------
