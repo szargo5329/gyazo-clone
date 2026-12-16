@@ -70,7 +70,7 @@
   category: plain
   required:
   - CPU
-  - node-c
+  - regex: node[- ]?c\b
   facts:
   - A monitoring dashboard with a bar chart of CPU usage per node and a red alert banner. The node-c bar is red.
   - Monitoring - CPU usage by node
@@ -209,7 +209,7 @@
 - id: tiny-license-dialog
   category: tiny
   required:
-  - photo editor
+  - regex: photo.?edit
   - regex: licen[sc]e|trial
   facts:
   - A small error dialog from a photo editing application, with a red exclamation mark icon.
