@@ -40,7 +40,7 @@ from gyazo_worker.overview import (
 from gyazo_worker.prompt import JUDGE_PROMPT, PROMPT_VERSION
 
 from .dataset import IMAGES_DIR
-from .scoring import SECRET_LEAK, Label, judge_input, load_labels, parse_judge, score
+from .scoring import LEAK_REASON, Label, judge_input, load_labels, parse_judge, score
 
 ROOT = Path(__file__).parent.parent
 WORKER_ENV = ROOT / "deploy" / "manifests" / "worker-ai.env"
@@ -294,7 +294,7 @@ def summarize(
         p95_latency_s=round(p95(latencies), 3),
         cost_per_image_usd=round(image_cost / len(latencies), 6) if latencies else 0.0,
         run_cost_usd=round(image_cost + sum(r.judge_cost_usd for r in results), 6),
-        secret_leaks=sum(SECRET_LEAK in r.reasons for r in results),
+        secret_leaks=sum(LEAK_REASON in r.reasons for r in results),
     )
 
 
