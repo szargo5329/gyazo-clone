@@ -7,7 +7,7 @@
 
 ## What GitOps is
 Today someone runs `helm upgrade` to deploy: a **push**. With GitOps, a program inside the
-cluster reads git every two to three minutes and makes the cluster match: a **pull**.
+cluster reads git every two to five minutes and makes the cluster match: a **pull**.
 
 ```
 merge to main ──► Argo CD sees the new commit ──► renders deploy/helm/gyazo
@@ -237,4 +237,5 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
 - **Design-verified** (read in the v3.6.6 source or docs): running without ClusterRoles, the sync
   timeout, retries, hooks and self-heal behaviour.
 - **Verified live (2026-12-17):** "Install" and "Adopt the app", steps 1 to 4.
-- **Untested:** a deploy by merge, self-heal, rollback, a failed smoke test, the emergency stop and "Uninstall".
+- **Verified (experiment 4, 2026-12-17):** a deploy by merge, and a rollback by `git revert`. Details: `experiments/04-bad-deploy/results.md`.
+- **Untested:** self-heal, a failed smoke test, the emergency stop and "Uninstall".
