@@ -77,6 +77,9 @@ After the run, the orchestrator checked at 02:25: no start command left, worker 
 
 Each image view is also checked once per upload, after its description is final; all 56 returned 302.
 
+Percentiles use the nearest-rank method (always a measured value), so the p50 of an even number of
+uploads is slightly lower than the usual median.
+
 **Why faster?** The images of a burst wait for each other. Average time-to-thumbnail by order of
 completion in the burst:
 
@@ -98,20 +101,20 @@ which is the 1 s pause before the retry.
 | H5.1 | Uploads and views unaffected | **Confirmed** (verified) | 24 of 24 uploads 201, 226 of 226 views 302, 24 of 24 pages 200 (`fault.csv`). No 4xx or 5xx at the gateway during the run (`promql-edge-by-class.json`) |
 | H5.2 | Only the description is missing; that step takes 1.0–2.5 s at p50, at most 5 s | **Confirmed** (verified) | 24 of 24 images `ready` with description `failed`; p50 1.03 s, max 1.57 s |
 | H5.3 | Thumbnails are not slower | **Confirmed for a fast failure only** (verified) | Limit not crossed. Fault p95 5.66 s, inside the predicted 5–8 s. **Wrong estimate:** baseline p95 was 6.75 s, predicted 7–10 s |
-| H5.4 | No retries, 1 replica, all jobs `ok`, no alert | **Confirmed** (verified) | Highest dequeue count 1, HPA at 1, 56 jobs `ok` and 0 others. Alerts: see below |
+| H5.4 | No retries, 1 replica, all jobs `ok`, no alert | **Confirmed** (jobs and replicas verified; alerts checked by hand, not archived) | Highest dequeue count 1, HPA at 1, 56 jobs `ok` and 0 others. Alerts: see below |
 | H5.5 | The outage costs nothing | **Confirmed** (verified) | 0 tokens and $0 while the fault was active, and the same samples show all 24 failed descriptions |
 | H5.6 | It recovers without anyone | **Confirmed** (verified) | Restarted 2 s after the planned end (limit 60 s), 8 of 8 new uploads `ready`, all before the script removed the start command |
 
 **The alert check (H5.4)** was done by hand at 02:26:31 and again at 02:27:40, with a read-only query
 of Azure Monitor. Both times it returned no alerts for the past day. The same query over 30 days returned the three alerts of experiments
-2 and 3, so the query works. The values behind the alert rules also never came close: no poisoned job,
+2 and 3, so the query works. This is reported by the agent that ran it. The values behind the alert rules also never came close: no poisoned job,
 dequeue count 1, no 5xx. Three of the four rules were on; `EdgeErrorRatioExperiment` is off outside
 experiment 2. The query results are not archived.
 
 ## 5. Limits
 
-- **Fast failure only.** A name that doesn't resolve fails almost at once (about 0.1 s here,
-  without the 1 s pause). A model that is slow or hangs
+- **Fast failure only.** A name that doesn't resolve fails almost at once: each attempt took about
+  0.1 s here, so a failure with its retry and the 1 s pause between them took about 1.1 s. A model that is slow or hangs
   could hold the worker for about 35 s per image. By the plan's estimate, 3 workers would then manage about 5
   images a minute, below the upload limit of 10, so thumbnails would queue up. **Design-verified,
   untested.**
@@ -143,7 +146,7 @@ is the worker's own figure (tokens × list price), not the Azure bill.
 
 - **A broken dependency can make a system faster.** Nothing looked slow during this outage. Latency
   alone would not have shown it; the count of failed descriptions did.
-- **No alert fired, and none was going to.** We have rules for errors at the gateway and for stuck jobs,
+- **No alert fired (checked by hand, section 4), and none was going to.** We have rules for errors at the gateway and for stuck jobs,
   but none for failed descriptions (`observability/rules/slo.yml`). In a real outage like this, nobody
   would be told.
 - **Failed descriptions stay failed.** Nothing tries again after the model is back. The 24 fault images
