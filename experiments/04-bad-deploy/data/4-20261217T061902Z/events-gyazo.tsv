@@ -1,0 +1,34 @@
+2026-12-17T06:22:19Z	1	Scheduled	Pod/api-648b579859-lz6zm	Successfully assigned gyazo/api-648b579859-lz6zm to aks-system-37964184-vmss000009
+2026-12-17T06:22:19Z	1	SuccessfulCreate	ReplicaSet/api-648b579859	Created pod: api-648b579859-lz6zm
+2026-12-17T06:22:19Z	1	ScalingReplicaSet	Deployment/api	Scaled up replica set api-648b579859 from 0 to 1
+2026-12-17T06:22:20Z	1	Pulling	Pod/api-648b579859-lz6zm	Pulling image "acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:b7b8a6da416f60a9e42f3bf225f69e9690dc99fb7d949d4792e2f9c3516b82ca"
+2026-12-17T06:22:23Z	1	Pulled	Pod/api-648b579859-lz6zm	Successfully pulled image "acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:b7b8a6da416f60a9e42f3bf225f69e9690dc99fb7d949d4792e2f9c3516b82ca" in 2.872s (2.872s including waiting). Image size: 107219246 by
+2026-12-17T06:22:23Z	1	Created	Pod/api-648b579859-lz6zm	Container created
+2026-12-17T06:22:23Z	1	Started	Pod/api-648b579859-lz6zm	Container started
+2026-12-17T06:22:25Z	2	Unhealthy	Pod/api-648b579859-lz6zm	Startup probe failed: Get "http://10.244.0.81:8000/healthz": dial tcp 10.244.0.81:8000: connect: connection refused
+2026-12-17T06:22:26Z	1	ScalingReplicaSet	Deployment/api	Scaled down replica set api-7c89d6b9cf from 1 to 0
+2026-12-17T06:22:26Z	1	SuccessfulCreate	Job/smoke-postsync	Created pod: smoke-postsync-6kzk8
+2026-12-17T06:22:26Z	1	Scheduled	Pod/smoke-postsync-6kzk8	Successfully assigned gyazo/smoke-postsync-6kzk8 to aks-system-37964184-vmss000009
+2026-12-17T06:22:26Z	1	Killing	Pod/api-7c89d6b9cf-wh7pd	Stopping container api
+2026-12-17T06:22:26Z	1	SuccessfulDelete	ReplicaSet/api-7c89d6b9cf	Deleted pod: api-7c89d6b9cf-wh7pd
+2026-12-17T06:22:27Z	1	Pulling	Pod/smoke-postsync-6kzk8	Pulling image "acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70"
+2026-12-17T06:22:29Z	1	Pulled	Pod/smoke-postsync-6kzk8	Successfully pulled image "acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70" in 2.064s (2.064s including waiting). Image size: 81428868 b
+2026-12-17T06:22:29Z	1	Created	Pod/smoke-postsync-6kzk8	Container created
+2026-12-17T06:22:30Z	1	Started	Pod/smoke-postsync-6kzk8	Container started
+2026-12-17T06:22:36Z	1	Completed	Job/smoke-postsync	Job completed
+2026-12-17T06:26:22Z	1	ScalingReplicaSet	Deployment/api	Scaled up replica set api-8467cccb98 from 0 to 1
+2026-12-17T06:26:23Z	1	Scheduled	Pod/api-8467cccb98-frdcx	Successfully assigned gyazo/api-8467cccb98-frdcx to aks-system-37964184-vmss000009
+2026-12-17T06:26:23Z	1	SuccessfulCreate	ReplicaSet/api-8467cccb98	Created pod: api-8467cccb98-frdcx
+2026-12-17T06:29:20Z	5	Failed	Pod/api-8467cccb98-frdcx	Failed to pull image "acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:0000000000000000000000000000000000000000000000000000000000000000": [rpc error: code = NotFound desc = failed to pull and unpack image
+2026-12-17T06:29:20Z	5	Failed	Pod/api-8467cccb98-frdcx	Error: ErrImagePull
+2026-12-17T06:29:20Z	5	Pulling	Pod/api-8467cccb98-frdcx	Pulling image "acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+2026-12-17T06:31:34Z	21	BackOff	Pod/api-8467cccb98-frdcx	Back-off pulling image "acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+2026-12-17T06:31:34Z	21	Failed	Pod/api-8467cccb98-frdcx	Error: ImagePullBackOff
+2026-12-17T06:33:22Z	1	SuccessfulDelete	ReplicaSet/api-8467cccb98	Deleted pod: api-8467cccb98-frdcx
+2026-12-17T06:33:22Z	1	ScalingReplicaSet	Deployment/api	Scaled down replica set api-8467cccb98 from 1 to 0
+2026-12-17T06:33:24Z	1	Scheduled	Pod/smoke-postsync-6cm7r	Successfully assigned gyazo/smoke-postsync-6cm7r to aks-system-37964184-vmss000009
+2026-12-17T06:33:24Z	1	SuccessfulCreate	Job/smoke-postsync	Created pod: smoke-postsync-6cm7r
+2026-12-17T06:33:25Z	1	Started	Pod/smoke-postsync-6cm7r	Container started
+2026-12-17T06:33:25Z	1	Created	Pod/smoke-postsync-6cm7r	Container created
+2026-12-17T06:33:25Z	1	Pulled	Pod/smoke-postsync-6cm7r	Container image "acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70" already present on machine and can be accessed by the pod
+2026-12-17T06:33:30Z	1	Completed	Job/smoke-postsync	Job completed

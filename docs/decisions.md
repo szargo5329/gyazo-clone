@@ -1022,4 +1022,5 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Auto-sync on at 03:04:53: Synced, Healthy and Succeeded at 03:05:14 with no retry. The api and worker restarted once and replicas stayed at 1. The PostSync smoke Job passed all 15 checks, and the controller logged no `forbidden` lines.
   - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
   - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing, but it was outside the pre-approved classes and should have been asked first.
-  - **Untested:** a deploy triggered by a merge, self-heal, rollback by `git revert`, a failed smoke test, the emergency stop and the uninstall.
+  - Experiment 4 (2026-12-17 06:19 to 06:35, [results](../experiments/04-bad-deploy/results.md)): a deploy by merge, a bad image and the rollback by `git revert` are **verified**. A revert waits until the running sync has ended or timed out (420 s).
+  - **Untested:** self-heal, a failed smoke test, the emergency stop and the uninstall.
