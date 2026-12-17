@@ -1,7 +1,7 @@
-# Upload limits at the gateway (spec "Abuse limits", D-008, D-028). Field names checked
-# against the v1.10.0 CRD schema (gateway-crds-helm) and the translator source.
-# Scope: only the api-upload route (Exact /upload), today's single write path. A future
-# write route needs its own route and policy (see routes.yaml); it is not covered here.
+# Limits at the gateway (spec "Abuse limits", D-008, D-028). Field names checked against the
+# v1.10.0 CRD schema (gateway-crds-helm) and the translator source.
+# api-upload covers Exact /upload; api-owner covers the list, delete and every other request
+# with the owner key (see routes.yaml for what a future route needs).
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
@@ -50,3 +50,38 @@ spec:
         # requests matching no other rule, and every IPv4 client matches the rule above.
         # A shared ceiling would need a second, non-Distinct sourceCIDR rule; left out
         # until its interaction with the per-IP bucket is tested (D-028).
+---
+# Owner routes (routes.yaml, api-owner): slows key guessing, and bounds what a stolen key can
+# list or delete per minute. Same mechanism as api-upload above.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: api-owner
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-api
+    app.kubernetes.io/component: api
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: api-owner
+  # List and delete have no body. A larger one gets 413.
+  requestBuffer:
+    limit: 4Ki
+    mode: BufferAndLimit
+  rateLimit:
+    local:
+      rules:
+        # 60 per minute per client IP, in a separate bucket for each match of the route: list,
+        # delete, anything else with the key. By hand a delete is two clicks and a wait, and
+        # "Load more" fetches 20 images per request, so one person stays under one request
+        # per second. A guesser gets at most 60 x 3 here + 10 on /upload = 190 tries per
+        # minute per IP, hopeless against a random 32-byte key (docs/runbooks/owner-key.md).
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: 0.0.0.0/0
+          limit:
+            requests: 60
+            unit: Minute
