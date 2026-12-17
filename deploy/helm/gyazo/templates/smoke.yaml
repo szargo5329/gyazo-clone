@@ -1,0 +1,171 @@
+{{- if .Values.smoke.enabled }}
+# Service account for the in-cluster smoke test (D-030). Federated to id-gyazo-smoke-<env>
+# (infra/terraform/modules/identity, subject system:serviceaccount:gyazo:smoke), whose only
+# role is Key Vault Secrets User on the env vault. The Secrets Store CSI driver uses this
+# account's kubelet-issued token to read owner-api-key. See serviceaccounts.yaml for why
+# the default API token is not mounted.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smoke
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-smoke
+    app.kubernetes.io/component: smoke-test
+    {{- include "gyazo.labels" . | nindent 4 }}
+  annotations:
+    # The CSI driver takes the identity from the SecretProviderClass clientID; this
+    # documents it on the account too. The two must be the same value.
+    azure.workload.identity/client-id: {{ .Values.identity.smoke.clientId | quote }}
+    azure.workload.identity/tenant-id: {{ .Values.identity.tenantId | quote }}
+automountServiceAccountToken: false
+---
+# In-cluster post-deploy smoke test (D-030): scripts/smoke.py against the public URL, with
+# the owner API key read from Key Vault through the CSI driver as a file. The key never
+# leaves the cluster, and nobody (human or agent) handles it.
+#
+# A suspended CronJob used as a Job template. It never runs on its schedule; each run is
+#   kubectl -n gyazo create job smoke-$(date +%s) --from=cronjob/smoke
+# A plain Job is immutable and single-use: every run would need a delete + re-apply, and
+# every helm upgrade would start a run as a side effect. The CronJob template gives a
+# fresh, uniquely named Job per run from one reviewed spec. M6 (ArgoCD) reuses the
+# jobTemplate as a PostSync hook Job.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: smoke
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-smoke
+    app.kubernetes.io/component: smoke-test
+    {{- include "gyazo.labels" . | nindent 4 }}
+  annotations:
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image
+spec:
+  suspend: true # template only, never scheduled
+  schedule: "0 0 1 1 *" # required field; irrelevant while suspended
+  concurrencyPolicy: Forbid
+  # Jobs from `create job --from` are owned by the CronJob, so these limits can prune them.
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gyazo-smoke
+        app.kubernetes.io/component: smoke-test
+    spec:
+      backoffLimit: 0 # a failed smoke run is a result to read, not something to retry
+      activeDeadlineSeconds: 300 # smoke.py waits at most about 30 s for the worker
+      ttlSecondsAfterFinished: 3600 # logs stay readable for an hour, then Job and pod go
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gyazo-smoke
+            app.kubernetes.io/component: smoke-test
+            # No azure.workload.identity/use label: the container never calls Entra itself.
+            # The CSI driver gets this service account's token from the kubelet (CSIDriver
+            # tokenRequests), so the webhook-injected token would only put a usable
+            # federated credential inside the test process for no benefit.
+        spec:
+          serviceAccountName: smoke
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            {{- include "gyazo.podSecurityContext" . | nindent 12 }}
+          containers:
+            - name: smoke
+              image: {{ .Values.images.registry }}/gyazo-smoke@{{ .Values.images.smoke.digest }}
+              imagePullPolicy: IfNotPresent
+              # The public hostname, so DNS, the Let's Encrypt certificate, Envoy routes and
+              # policies, the api, the worker and the storage SAS path are all exercised.
+              # What this does NOT exercise (the Azure LB): deploy/manifests/smoke/README.md.
+              args: [{{ .Values.publicBaseUrl | quote }}]
+              env:
+                - name: PUBLIC_BASE_URL
+                  value: {{ .Values.publicBaseUrl | quote }}
+                - name: OWNER_API_KEY_FILE
+                  value: /mnt/secrets-store/owner-api-key
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1" # read-only root filesystem
+              resources:
+                {{- toYaml .Values.smoke.resources | nindent 16 }}
+              securityContext:
+                {{- include "gyazo.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: owner-api-key
+                  mountPath: /mnt/secrets-store
+                  readOnly: true
+          volumes:
+            - name: owner-api-key
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  # Same Key Vault secret as the api, read as id-gyazo-smoke-<env>.
+                  # Applied separately: see deploy/helm/README.md.
+                  secretProviderClass: smoke-owner-api-key
+---
+# Network policy for the smoke pods. The namespace default-deny (networkpolicy.yaml)
+# already applies; this policy keeps the smoke rules self-contained.
+#
+# Ingress: none (nothing connects to a smoke pod).
+# Egress:
+#   - DNS to CoreDNS (also allowed namespace-wide by allow-dns in networkpolicy.yaml).
+#   - The gateway's Envoy proxy pods on TCP 10443. From inside the cluster, Cilium's
+#     kube-proxy replacement translates the LoadBalancer Service's public IP to a proxy pod
+#     before policy is checked, so the policy sees a pod destination on the container port,
+#     not the PIP on 443. Envoy Gateway v1.10.0 maps listener port 443 to container port
+#     10443 (privileged ports + 10000, internal/gatewayapi/listener.go). Same proxy labels
+#     as the api ingress rule (D-028).
+#   - TCP 443 to 0.0.0.0/0: SAS and thumbnail URLs go straight to Blob storage, and the
+#     public IP if traffic ever does leave the node. Under Cilium a CIDR rule matches only
+#     addresses outside the cluster (verified 2026-11-27, D-027), so it opens no pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-smoke
+    app.kubernetes.io/component: smoke-test
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-smoke
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: public
+              gateway.envoyproxy.io/owning-gateway-namespace: edge
+      ports:
+        - protocol: TCP
+          port: 10443
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

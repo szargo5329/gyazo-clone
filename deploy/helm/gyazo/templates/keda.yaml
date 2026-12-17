@@ -1,0 +1,45 @@
+{{- if .Values.keda.enabled }}
+# Worker autoscaling on queue length with the managed KEDA add-on (D-039). The operator
+# reads the queue as id-gyazo-keda-dev (Storage Queue Data Reader on this queue only).
+# Any TriggerAuthentication naming that identity can use it, so don't add others casually.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: worker-queue
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-worker
+    app.kubernetes.io/component: worker
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podIdentity:
+    provider: azure-workload
+    identityId: {{ .Values.identity.keda.clientId | quote }}
+---
+# KEDA turns this into an HPA (keda-hpa-worker) that it owns; Helm never sees the HPA.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-worker
+    app.kubernetes.io/component: worker
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: worker
+  pollingInterval: 30
+  cooldownPeriod: 300 # only used for the step to 0 replicas
+  minReplicaCount: {{ .Values.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.maxReplicas }}
+  triggers:
+    - type: azure-queue
+      metadata:
+        accountName: {{ .Values.storage.accountName | quote }}
+        queueName: {{ .Values.storage.queue | quote }}
+        queueLength: {{ .Values.keda.queueLength | quote }} # desired replicas = ceil(messages / this)
+        cloud: AzurePublicCloud
+      authenticationRef:
+        name: worker-queue
+{{- end }}
