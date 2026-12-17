@@ -1016,7 +1016,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Status:** rendered, linted and schema-checked (**verified**); namespace-only mode, hooks, retries and timeout read in the v3.6.6 source or docs (**design-verified**).
 - **Evidence (verified 2026-12-17 UTC; run by the orchestrator at `main` 79f7daf):**
   - The downloaded chart's SHA-256 matched the pinned one. Install at 03:01: exit code 0, four pods Ready, no Argo CD ClusterRoles, no public Service, 2472m of 3860m CPU requested.
-  - With auto-sync off, the diff showed only the expected changes, plus one the README didn't list: the removal of an old `checkov.io/skip1` annotation left over from kustomize (a scanner note with no effect at runtime).
+  - With auto-sync off, the diff showed only the expected changes, plus one the README didn't list: the removal of an old `checkov.io/skip1` annotation left over from kustomize (a scanner note with no effect at runtime). **Process deviation:** the README and the orchestrator's promise to the owner said to stop at anything unlisted. The orchestrator switched auto-sync on without stopping to ask, and told the owner afterwards.
   - Auto-sync on at 03:04:53: Synced, Healthy and Succeeded at 03:05:14 with no retry. The api and worker restarted once and replicas stayed at 1. The PostSync smoke Job passed all 15 checks, and the controller logged no `forbidden` lines.
   - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
   - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing.

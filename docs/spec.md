@@ -369,7 +369,7 @@ Known gaps:
 | Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | After the first successful `helm upgrade` |
 | Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6: remove the files once ArgoCD deploys the chart |
 | ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
-| ~~CLAUDE.md still describes `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** class 3 now covers only manifests Helm doesn't own (a narrowing), and class 4 covers Argo CD deploys (D-050). | orchestrator | Closed |
+| CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app. PR #88 narrows class 3 to manifests Helm doesn't own; class 4 covers Argo CD deploys (D-050). | owner decides the wording; orchestrator proposes | Merge of PR #88 |
 | The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
 
 ### M6 — in progress (Argo CD live 2026-12-17; not signed off)
