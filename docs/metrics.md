@@ -32,7 +32,7 @@ The scrape setup (backend, ServiceMonitor or annotations, NetworkPolicy) is not 
 
 Histogram buckets (seconds): 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10.
 
-- `route` is the matched route **template**, e.g. `/i/{image_id}`, never the real path.
+- `route` is the matched route **template**, e.g. `/i/{image_id}` or `/v/{image_id}`, never the real path.
   - A request that matches no route is `unmatched`.
   - Everything served by the web UI mount (`index.html`, assets, SPA 404s) is `static`.
   - `upload_guard`'s early 401/411/413 still get `route="/upload"`.

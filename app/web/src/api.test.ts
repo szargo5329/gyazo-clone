@@ -28,9 +28,10 @@ describe('uploadImage', () => {
   })
 
   it.each([
-    [401, 'API key'],
+    [401, 'upload key'],
     [413, 'too large'],
     [415, 'PNG, JPEG'],
+    [429, 'Too many'],
     [500, '500'],
   ])('maps HTTP %i to a readable error', async (status, text) => {
     const fetchImpl = vi.fn(async () => json({ detail: 'x' }, status))

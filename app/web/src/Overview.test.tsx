@@ -14,7 +14,7 @@ describe('OverviewText', () => {
 
   it('renders nothing extra when the overview failed or is absent', () => {
     expect(renderToStaticMarkup(<OverviewText status={{ status: 'ready', overview_status: 'failed', overview: null }} />)).toContain(
-      'Overview unavailable',
+      'Description unavailable',
     )
     expect(renderToStaticMarkup(<OverviewText status={{ status: 'ready', overview_status: null, overview: null }} />)).toBe('')
   })
@@ -25,6 +25,6 @@ describe('OverviewText', () => {
     ).toBe('')
     expect(
       renderToStaticMarkup(<OverviewText status={{ status: 'ready', overview_status: 'pending', overview: null }} />),
-    ).toContain('Generating overview')
+    ).toContain('Writing a description')
   })
 })
