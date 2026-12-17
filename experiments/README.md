@@ -66,6 +66,6 @@ Each experiment has its own folder `NN-short-name/` with:
 | 2 | [Break storage access](02-break-storage/plan.md): remove the api's blob role assignment under load; edge SLO alerts fire; restore through Terraform | M4 | **Done** 2026-12-11: [results](02-break-storage/results.md) (uploads 500 about 2 min after the delete, views unaffected, no data loss; experiment and ticket alerts fired, page did not (burn-rate dilution); Terraform restore (uploads back 40 s after the role write); keep-alive race found) |
 | 3 | [Saturate the queue](03-saturate-queue/plan.md): pause KEDA and build an upload backlog (3a); one poison message fires the stuck-job alert (3b) | M4 | **Done** 2026-12-11: [results](03-saturate-queue/results.md) (KEDA 0→1→2 on an 8-job paused backlog, A1 observed once, not under live traffic; worker paused 10 h 45 min by an orchestrator script bug, one burst instead of two; poison retried 4×, dropped on the 5th; WorkerStuckJob fired at 4 min 20 s, resolved at 24 min) |
 | 4 | Bad deploy + rollback | M6 | Not planned |
-| 5 | Model endpoint down: uploads and views still succeed | M-AI | Not planned |
+| 5 | [Model endpoint down](05-model-down/plan.md): uploads and views still succeed, time-to-thumbnail against a baseline | M-AI | Planned, not run |
 
 Numbers are the IDs from when each was planned, so 5 runs before 4.

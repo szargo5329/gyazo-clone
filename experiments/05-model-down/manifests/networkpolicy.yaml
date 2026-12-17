@@ -1,0 +1,49 @@
+# Same rules as NetworkPolicy `load` (deploy/manifests/experiments/networkpolicy.yaml, which
+# explains each one), for the probe pods only. Ingress: none. Egress: DNS, the gateway's Envoy
+# pods, and the gateway's public IP. It changes nothing for existing pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: model-probe
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-model-probe
+    app.kubernetes.io/component: experiment-load
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-model-probe
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: public
+              gateway.envoyproxy.io/owning-gateway-namespace: edge
+      ports:
+        - protocol: TCP
+          port: 10443
+    - to:
+        - ipBlock:
+            cidr: 172.169.202.160/32 # pip-gyazo-dev (Gateway edge/public address)
+      ports:
+        - protocol: TCP
+          port: 443
