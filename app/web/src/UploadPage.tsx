@@ -8,7 +8,7 @@ import { addRecent, dropRecent, readKey, readRecent } from './storage'
 type Props = {
   /** Opens the key dialog; resume runs once a key is saved, and never if it's cancelled. */
   askForKey: (reason: string, resume: () => void) => void
-  /** True while the key dialog is open: pastes belong to its input. */
+  /** True while the key dialog is open: pastes belong to its input, drops are ignored. */
   paused: boolean
 }
 
@@ -62,10 +62,11 @@ export function UploadPage({ askForKey, paused }: Props) {
   )
 
   // Paste or drop anywhere on the page (the Gyazo flow: screenshot → Ctrl+V). Listening on
-  // the window also stops a near miss from replacing the page with the dropped file.
+  // the window also stops a near miss from replacing the page with the dropped file, so the
+  // drag listeners stay on while the dialog is open.
   useEffect(() => {
-    if (paused) return
     const onPaste = (e: ClipboardEvent) => {
+      if (paused) return
       const file = pickImage(e.clipboardData?.files)
       if (file) {
         e.preventDefault()
@@ -75,7 +76,7 @@ export function UploadPage({ askForKey, paused }: Props) {
     const onDragOver = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
-      setDragging(true)
+      if (!paused) setDragging(true)
     }
     const onDragLeave = (e: DragEvent) => {
       if (e.relatedTarget === null) setDragging(false) // left the window, not just an element
@@ -84,7 +85,7 @@ export function UploadPage({ askForKey, paused }: Props) {
       if (!hasFiles(e)) return
       e.preventDefault()
       setDragging(false)
-      void send(pickImage(e.dataTransfer?.files))
+      if (!paused) void send(pickImage(e.dataTransfer?.files))
     }
     window.addEventListener('paste', onPaste)
     window.addEventListener('dragover', onDragOver)

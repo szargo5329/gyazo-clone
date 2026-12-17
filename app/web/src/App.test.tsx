@@ -311,6 +311,40 @@ describe('upload and key dialog', () => {
     expect(uploads).toEqual([KEY])
   })
 
+  it('ignores a file dropped while the key dialog is open, without leaving the page', async () => {
+    open('/')
+    paste() // no key yet, so the dialog opens
+    await screen.findByRole('dialog')
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(drop, { dataTransfer: { types: ['Files'], files: [png()] } })
+    act(() => void window.dispatchEvent(drop))
+    expect(drop.defaultPrevented).toBe(true) // otherwise the browser opens the file
+    expect(uploads).toEqual([])
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('ignores a second paste during an upload, and stays put if the owner left meanwhile', async () => {
+    localStorage.setItem(KEY_STORAGE, KEY)
+    images = { [A]: image(), [B]: image({ id: B }) }
+    let finish = () => {}
+    const fetchNow = fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/upload') await new Promise<void>((resolve) => (finish = resolve))
+      return fetchNow(url, init)
+    })
+    open('/')
+    paste()
+    paste()
+    act(() => {
+      history.pushState(null, '', `/v/${B}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await act(async () => finish())
+    await waitFor(() => expect(readRecent()).toEqual([A]))
+    expect(uploads).toEqual([KEY])
+    expect(location.pathname).toBe(`/v/${B}`)
+  })
+
   it('has no interactive element inside another', () => {
     const { container } = open('/')
     expect(container.querySelector('button button, a button, button a, a a')).toBeNull()
