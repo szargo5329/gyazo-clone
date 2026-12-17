@@ -64,6 +64,36 @@ export async function getStatus(
   return (await res.json()) as ImageStatus
 }
 
+/** An upload in the owner's history. "deleting": a delete that didn't finish (D-048). */
+export type HistoryItem =
+  | (ImageStatus & { created_at: string })
+  | (Omit<ImageStatus, 'status'> & { created_at: string; status: 'deleting' })
+
+export type HistoryPage = { items: HistoryItem[]; next_cursor: string | null }
+
+/** One page of all uploads, newest first. Needs the owner key, sent as a header only. */
+export async function listImages(
+  apiKey: string,
+  cursor: string | null = null,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<HistoryPage> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  const res = await fetchImpl(`/api/images${query}`, { headers: { 'X-API-Key': apiKey }, signal })
+  if (!res.ok) throw new UploadError(res.status, MESSAGES[res.status] ?? `Loading failed (${res.status}).`)
+  return (await res.json()) as HistoryPage
+}
+
+/** Delete an image. Already gone (404) counts as done, so a retry is safe. */
+export async function deleteImage(id: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const res = await fetchImpl(`/api/images/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'X-API-Key': apiKey },
+  })
+  if (!res.ok && res.status !== 404)
+    throw new UploadError(res.status, MESSAGES[res.status] ?? `Delete failed (${res.status}).`)
+}
+
 /** True while the worker (thumbnail) or the AI overview is still working. */
 export function stillProcessing(s: ImageStatus): boolean {
   // A job given up after the thumbnail (poison) leaves the overview 'pending': stop then.

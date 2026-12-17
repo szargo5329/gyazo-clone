@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { HistoryPage } from './HistoryPage'
 import { ImagePage } from './ImagePage'
 import { KeyDialog } from './KeyDialog'
 import { Link } from './Link'
 import { UploadPage } from './UploadPage'
 import { parseRoute, usePathname } from './router'
-import { saveKey } from './storage'
+import { readKey, saveKey } from './storage'
 import { useTheme } from './theme'
 
 export default function App() {
@@ -12,6 +13,7 @@ export default function App() {
   const route = parseRoute(pathname)
   const [theme, toggleTheme] = useTheme()
   const [dialog, setDialog] = useState<{ reason: string | null } | null>(null)
+  const [keyVersion, setKeyVersion] = useState(0) // remounts the history with the new key
   const resume = useRef<(() => void) | null>(null)
 
   const askForKey = useCallback((reason: string, then: () => void) => {
@@ -27,12 +29,15 @@ export default function App() {
   const onSave = (key: string) => {
     const then = resume.current
     saveKey(key)
+    setKeyVersion((n) => n + 1)
     closeDialog()
     then?.()
   }
 
   useEffect(() => {
-    document.title = route.page === 'image' ? 'Shared image · gyazo-clone' : 'gyazo-clone'
+    document.title = { image: 'Shared image · gyazo-clone', history: 'History · gyazo-clone', upload: 'gyazo-clone' }[
+      route.page
+    ]
   }, [route.page])
 
   // After an in-app page change, move focus to the new page, as a full load would.
@@ -51,9 +56,15 @@ export default function App() {
           gyazo-clone
         </Link>
         <div className="tools">
-          {route.page === 'image' && (
+          {route.page !== 'upload' && (
             <Link className="quiet" href="/">
               New upload
+            </Link>
+          )}
+          {/* A visitor of a shared image has no key, and no use for this link. */}
+          {(route.page === 'upload' || (route.page === 'image' && readKey())) && (
+            <Link className="quiet" href="/history">
+              History
             </Link>
           )}
           <button type="button" className="quiet" onClick={() => setDialog({ reason: null })}>
@@ -70,7 +81,9 @@ export default function App() {
         </div>
       </header>
       {route.page === 'image' ? (
-        <ImagePage key={route.id} id={route.id} />
+        <ImagePage key={route.id} id={route.id} askForKey={askForKey} />
+      ) : route.page === 'history' ? (
+        <HistoryPage key={keyVersion} askForKey={askForKey} />
       ) : (
         <UploadPage askForKey={askForKey} paused={dialog !== null} />
       )}

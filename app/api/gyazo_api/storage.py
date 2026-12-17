@@ -10,13 +10,19 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from azure.core import MatchConditions
 from azure.core.credentials import AzureNamedKeyCredential
-from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
-from azure.data.tables import TableServiceClient
+from azure.core.exceptions import (
+    ResourceExistsError,
+    ResourceModifiedError,
+    ResourceNotFoundError,
+)
+from azure.data.tables import TableServiceClient, UpdateMode
 from azure.storage.blob import (
     BlobSasPermissions,
     BlobServiceClient,
@@ -31,6 +37,17 @@ from opentelemetry.trace import SpanKind
 from .config import Settings
 
 PARTITION_ROW = "meta"  # one entity per image: PartitionKey=<id>, RowKey="meta"
+# History index (D-048), in the same table: PartitionKey="idx", RowKey=<inverted ms>_<id>, so
+# the newest upload sorts first. Image IDs are 22 characters, so the key can't collide.
+INDEX_PARTITION = "idx"
+MAX_MS = 10**13 - 1  # 13 digits: enough until the year 2286
+
+CACHE_PREFIX = "ovh-"  # cached overviews, "ovh-<sha256>" (gyazo_worker.worker)
+
+DELETING = "deleting"  # status of a half-deleted image: public routes treat it as gone
+# What survives the first delete step: enough to finish a retry, nothing about the content.
+TOMBSTONE_FIELDS = ("content_type", "size", "created_at", "overview_key")
+CONFLICT_ATTEMPTS = 5  # re-reads when another writer changed the row in between
 
 # Spans here carry fixed names and attributes only: never image IDs, blob names or URLs.
 _tracer = trace.get_tracer("gyazo_api.storage")
@@ -52,6 +69,12 @@ def job_message(image_id: str) -> str:
     return json.dumps(body)
 
 
+def index_row_key(image_id: str, created_at: str) -> str:
+    """Derived from the record alone, so upload, backfill and delete agree on it."""
+    ms = int(datetime.fromisoformat(created_at).timestamp() * 1000)
+    return f"{MAX_MS - ms:013d}_{image_id}"
+
+
 @dataclass
 class ImageRecord:
     id: str
@@ -66,6 +89,7 @@ class ImageRecord:
     # or None for images processed before M-AI.
     overview: str | None = None
     overview_status: str | None = None
+    overview_key: str | None = None  # digest of the cached overview (worker)
 
 
 class Store(Protocol):
@@ -75,6 +99,13 @@ class Store(Protocol):
     def enqueue(self, image_id: str) -> None: ...
     def sign_read_url(self, name: str) -> str: ...
     def ping(self) -> None: ...
+    def add_index(self, row_key: str) -> None: ...
+    def list_index(self, after: str | None, page_size: int) -> Iterator[str]: ...
+    def mark_deleting(self, image_id: str) -> ImageRecord | None: ...
+    def delete_blob(self, name: str) -> None: ...
+    def delete_cached_overview(self, digest: str) -> None: ...
+    def delete_index(self, row_key: str) -> None: ...
+    def delete_record(self, image_id: str) -> None: ...
 
 
 def record_from_entity(entity: dict[str, Any]) -> ImageRecord:
@@ -89,6 +120,7 @@ def record_from_entity(entity: dict[str, Any]) -> ImageRecord:
         thumb_blob=entity.get("thumb_blob"),
         overview=entity.get("overview"),
         overview_status=entity.get("overview_status"),
+        overview_key=entity.get("overview_key"),
     )
 
 
@@ -151,6 +183,96 @@ class AzureStore:
         except ResourceNotFoundError:
             return None
 
+    def add_index(self, row_key: str) -> None:
+        # Bounded: it runs inside the upload request, which succeeds without it.
+        with _tracer.start_as_current_span("table.upsert", kind=SpanKind.CLIENT):
+            self._table.upsert_entity(
+                {"PartitionKey": INDEX_PARTITION, "RowKey": row_key},
+                mode=UpdateMode.REPLACE,
+                retry_total=1,
+                connection_timeout=5,
+                read_timeout=5,
+            )
+
+    def list_index(self, after: str | None, page_size: int) -> Iterator[str]:
+        """Index row keys in order (newest first), starting after ``after``."""
+        rows = self._table.query_entities(
+            "PartitionKey eq @pk and RowKey gt @after",
+            parameters={"pk": INDEX_PARTITION, "after": after or ""},
+            results_per_page=page_size,
+        )
+        for row in rows:
+            yield row["RowKey"]
+
+    def mark_deleting(self, image_id: str) -> ImageRecord | None:
+        """Replace the record with a tombstone. None if there is no record.
+
+        Conditional on the ETag, so an overview_key the worker wrote meanwhile isn't lost.
+        """
+        for _ in range(CONFLICT_ATTEMPTS):
+            try:
+                entity = self._table.get_entity(image_id, PARTITION_ROW)
+                if entity["status"] != DELETING:
+                    etag = entity.metadata["etag"]
+                    kept = {k: entity[k] for k in TOMBSTONE_FIELDS if k in entity}
+                    entity = {
+                        "PartitionKey": image_id,
+                        "RowKey": PARTITION_ROW,
+                        "status": DELETING,
+                        **kept,
+                    }
+                    with _tracer.start_as_current_span("table.update", kind=SpanKind.CLIENT):
+                        self._table.update_entity(
+                            entity,
+                            mode=UpdateMode.REPLACE,
+                            etag=etag,
+                            match_condition=MatchConditions.IfNotModified,
+                        )
+            except ResourceModifiedError:
+                continue
+            except ResourceNotFoundError:
+                return None
+            return record_from_entity(entity)
+        raise RuntimeError("record kept changing")
+
+    def delete_blob(self, name: str) -> None:
+        with (
+            _tracer.start_as_current_span("blob.delete", kind=SpanKind.CLIENT),
+            contextlib.suppress(ResourceNotFoundError),
+        ):
+            self._container.delete_blob(name)
+
+    def _delete_row(self, partition_key: str, row_key: str) -> None:
+        with _tracer.start_as_current_span("table.delete", kind=SpanKind.CLIENT):
+            self._table.delete_entity(partition_key, row_key)  # the SDK ignores "not found"
+
+    def delete_cached_overview(self, digest: str) -> None:
+        self._delete_row(f"{CACHE_PREFIX}{digest}", "overview")
+
+    def delete_index(self, row_key: str) -> None:
+        self._delete_row(INDEX_PARTITION, row_key)
+
+    def delete_record(self, image_id: str) -> None:
+        self._delete_row(image_id, PARTITION_ROW)
+
+    def scan(self) -> Iterator[dict[str, Any]]:
+        """Every row of the table. For backfill_index only, never in a request."""
+        yield from self._table.list_entities()
+
+    def link_overview(self, image_id: str, digest: str) -> None:
+        """Backfill: note which cache row holds this image's description, unless the image
+        changed or was deleted meanwhile."""
+        with contextlib.suppress(ResourceModifiedError, ResourceNotFoundError):
+            entity = self._table.get_entity(image_id, PARTITION_ROW)
+            if entity["status"] == DELETING or entity.get("overview_key"):
+                return
+            self._table.update_entity(
+                {"PartitionKey": image_id, "RowKey": PARTITION_ROW, "overview_key": digest},
+                mode=UpdateMode.MERGE,
+                etag=entity.metadata["etag"],
+                match_condition=MatchConditions.IfNotModified,
+            )
+
     def enqueue(self, image_id: str) -> None:
         # OTel messaging conventions: a PRODUCER span whose context the worker continues.
         with _tracer.start_as_current_span(
@@ -183,6 +305,8 @@ class AzureStore:
             "permission": BlobSasPermissions(read=True),
             "start": now - timedelta(minutes=1),  # tolerate small clock skew
             "expiry": now + timedelta(seconds=self._s.sas_ttl_seconds),
+            # Storage answers with this header: a deleted image must not live on in a cache.
+            "cache_control": "no-store",
         }
         if self._s.auth_mode == "key":
             sas = generate_blob_sas(account_key=self._s.account_key, **common)
