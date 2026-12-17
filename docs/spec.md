@@ -395,24 +395,26 @@ Known gaps:
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
 | The milestone explainer `docs/learning/m6.md` is not written. | tutor | M6 close |
 
-### M6b — built, not deployed (2026-12-17)
+### M6b — live since 2026-12-17 14:15 UTC (not signed off)
 Acceptance: "Without the key: 401, nothing listed or deleted. With it: all uploads listed, including ShareX; a deleted image's `/i/`, `/v/` and thumbnail are gone".
 
-Evidence so far (local tests only; details in the D-048 build addendum):
+Evidence (details in the D-048 build addendum):
+- **Verified (2026-12-17, live, public address):** listing and deleting without a key or with a wrong one answer 401. The backfill added the 509 older images; its check afterwards found none missing from the index.
+- **Verified (2026-12-17, local stack with Azurite, real browser):** history, paging, the phone layout and a delete through the page. Afterwards `/i/`, `/v/` and `/api/images/<id>` answered 404 and no row was left behind.
 - **Verified (tests, local):** without the key or with a wrong one, listing and deleting answer 401 without touching storage. With it, uploads are listed newest first and in pages. After a delete, `/i/`, `/v/` and `/api/images/<id>` answer 404, and the blobs and table rows are gone.
 - **Verified (tests, local):** a delete that fails at any of its five steps hides the image at once and finishes on a retry. A delete before any of a worker job's nine storage calls leaves nothing behind (real worker and API code, in-memory storage).
 - **Verified (tests, local):** web UI states and the delete confirmation, in jsdom, not in a browser.
 - **Design-verified:** no new IAM or configuration.
-- **Not yet tested end to end:** every part of the acceptance, through the public address, with a real ShareX upload.
+- **Not yet tested end to end:** listing and deleting with the key on the live site, with a real ShareX upload. The orchestrator doesn't handle the owner's key, so the owner does this.
 
 Known gaps:
 
 | Gap | Owner | Close by |
 |---|---|---|
-| Nothing has run against Azurite, real Azure Storage or a real browser (phone width, dialog focus, images with `no-store`). | orchestrator | Compose and browser check before the api is deployed; live check at M6b close |
-| The new routes have no edge rate limit. | orchestrator; owner approves the apply | First rollout step, before the worker and api images (branch `infra/edge-api-limit`) |
-| Uploads from before M6b are missing from the history until the backfill has run. Deleting an older image before that leaves its cached description in the table. | orchestrator runs it; owner approves | Last rollout step, after the api image and before any delete |
-| The rollout order is a written rule only: edge limit, worker image, api image, backfill, and no deletes until the new worker is the only one running and the backfill has run. So is finishing open deletes before an api rollback. | orchestrator | M6b deploy |
+| Listing and deleting with the key haven't run against real Azure Storage. The local browser check was meant to happen before the api was deployed; the orchestrator missed that and did it right after (it passed, and nothing had been deleted). | owner tries it once; orchestrator | M6b close |
+| ~~The new routes have no edge rate limit.~~ **Closed 2026-12-17:** live and verified, including the 429 (D-028 addendum). | orchestrator | Closed |
+| ~~Uploads from before M6b are missing from the history.~~ **Closed 2026-12-17:** backfill run, owner-approved. | orchestrator | Closed |
+| Finishing open deletes before an api rollback is a written rule only. The rollout itself is done, in the planned order. | orchestrator | Before any api rollback |
 | The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. | orchestrator | Before M6b close: delete a test image and check its version |
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). | owner decides whether to accept | M6b close |
 | The milestone explainer `docs/learning/m6b.md` is not written. | tutor | M6b close |
