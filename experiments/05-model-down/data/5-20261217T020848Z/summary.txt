@@ -1,0 +1,86 @@
+baseline (probe finished: True):
+  uploads: 24
+  uploads_201: 24
+  thumb_ready: 24
+  thumb_p50: 3.62
+  thumb_p95: 6.75
+  thumb_max: 7.21
+  overview_step_p50: 1.55
+  overview_step_max: 2.09
+  overview: {'ready': 24}
+  page_200: 24
+  image_302: 24
+  views: 204
+  views_302: 204
+fault (probe finished: True):
+  uploads: 24
+  uploads_201: 24
+  thumb_ready: 24
+  thumb_p50: 3.61
+  thumb_p95: 5.66
+  thumb_max: 5.66
+  overview_step_p50: 1.03
+  overview_step_max: 1.57
+  overview: {'failed': 24}
+  page_200: 24
+  image_302: 24
+  views: 202
+  views_302: 202
+recovery (probe finished: True):
+  uploads: 8
+  uploads_201: 8
+  thumb_ready: 8
+  thumb_p50: 4.15
+  thumb_p95: 7.24
+  thumb_max: 7.24
+  overview_step_p50: 1.54
+  overview_step_max: 1.55
+  overview: {'ready': 8}
+  page_200: 8
+  image_302: 8
+  views: 47
+  views_302: 47
+thumbnails got slower: NOT CROSSED: fault p95 - baseline p95 = -1.09 s (limit +3 s)
+  (covers a model that fails fast, not a slow or hanging one)
+H5.5 tokens during the fault: CONFIRMED: tokens 0, cost $0, failed overviews 24 of 24 uploads
+  window 1797473640..1797474123 (fault active to its end), fault probe ended at 1797473860
+max max-dequeue: 1.0
+max hpa-desired: 1.0
+max worker-available: 1.0
+jobs by pod (growth between the first and last scrape):
+  pod=worker-5c48f55668-86d62 result=error: 0
+  pod=worker-5c48f55668-86d62 result=invalid: 0
+  pod=worker-5c48f55668-86d62 result=malformed: 0
+  pod=worker-5c48f55668-86d62 result=ok: 32
+  pod=worker-5c48f55668-86d62 result=poison: 0
+  pod=worker-c4bf74f88-cxrvs result=error: 0
+  pod=worker-c4bf74f88-cxrvs result=invalid: 0
+  pod=worker-c4bf74f88-cxrvs result=malformed: 0
+  pod=worker-c4bf74f88-cxrvs result=ok: 24
+  pod=worker-c4bf74f88-cxrvs result=poison: 0
+  pod=worker-c4bf74f88-z9jjv result=error: 0
+  pod=worker-c4bf74f88-z9jjv result=invalid: 0
+  pod=worker-c4bf74f88-z9jjv result=malformed: 0
+  pod=worker-c4bf74f88-z9jjv result=ok: 0
+  pod=worker-c4bf74f88-z9jjv result=poison: 0
+overviews by pod (growth between the first and last scrape):
+  pod=worker-5c48f55668-86d62 result=cache_hit: 0
+  pod=worker-5c48f55668-86d62 result=failed: 24
+  pod=worker-5c48f55668-86d62 result=ok: 8
+  pod=worker-c4bf74f88-cxrvs result=cache_hit: 0
+  pod=worker-c4bf74f88-cxrvs result=failed: 0
+  pod=worker-c4bf74f88-cxrvs result=ok: 24
+  pod=worker-c4bf74f88-z9jjv result=cache_hit: 0
+  pod=worker-c4bf74f88-z9jjv result=failed: 0
+  pod=worker-c4bf74f88-z9jjv result=ok: 0
+tokens by pod (growth between the first and last scrape):
+  kind=in pod=worker-5c48f55668-86d62: 7288
+  kind=in pod=worker-c4bf74f88-cxrvs: 21864
+  kind=in pod=worker-c4bf74f88-z9jjv: 0
+  kind=out pod=worker-5c48f55668-86d62: 432
+  kind=out pod=worker-c4bf74f88-cxrvs: 1306
+  kind=out pod=worker-c4bf74f88-z9jjv: 0
+cost by pod (growth between the first and last scrape):
+  pod=worker-5c48f55668-86d62: 0.0036064
+  pod=worker-c4bf74f88-cxrvs: 0.0108352
+  pod=worker-c4bf74f88-z9jjv: 0

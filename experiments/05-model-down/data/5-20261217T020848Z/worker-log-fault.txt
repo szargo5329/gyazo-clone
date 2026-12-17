@@ -1,0 +1,28 @@
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:13:51.093946013Z exp5: model endpoint overridden for 492s
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:13:51.983372480Z 2026-12-17 02:13:51,983 INFO gyazo_worker.metrics metrics server listening on :9100
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:12.137595091Z 2026-12-17 02:14:12,137 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:13.270716386Z 2026-12-17 02:14:13,269 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:14.388287140Z 2026-12-17 02:14:14,388 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:15.516265972Z 2026-12-17 02:14:15,516 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:50.877659039Z 2026-12-17 02:14:50,876 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:52.155337972Z 2026-12-17 02:14:52,155 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:53.310820032Z 2026-12-17 02:14:53,310 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:14:54.419184312Z 2026-12-17 02:14:54,418 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:15:31.914667480Z 2026-12-17 02:15:31,914 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:15:33.052104111Z 2026-12-17 02:15:33,051 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:15:34.169411451Z 2026-12-17 02:15:34,169 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:15:35.310064681Z 2026-12-17 02:15:35,309 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:10.626470787Z 2026-12-17 02:16:10,626 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:11.774938646Z 2026-12-17 02:16:11,774 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:12.902481408Z 2026-12-17 02:16:12,902 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:14.051456295Z 2026-12-17 02:16:14,051 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:51.564402365Z 2026-12-17 02:16:51,564 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:52.709830809Z 2026-12-17 02:16:52,709 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:53.813710148Z 2026-12-17 02:16:53,813 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:16:54.929951487Z 2026-12-17 02:16:54,929 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:17:30.279518779Z 2026-12-17 02:17:30,279 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:17:31.406883612Z 2026-12-17 02:17:31,406 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:17:32.507905039Z 2026-12-17 02:17:32,507 WARNING gyazo_worker.overview overview failed: RetryableError
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:17:33.669024562Z 2026-12-17 02:17:33,668 WARNING gyazo_worker.overview overview failed: RetryableError
+# processed jobs: 24
+# transient failures: 0

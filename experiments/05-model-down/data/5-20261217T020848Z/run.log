@@ -1,0 +1,19 @@
+02:09:15 run 5-20261217T020848Z at commit 54fb3b5df4c398680b34286288cb7d25a1f1e712; approval: "Yes, run it" (owner in chat, about 01:56 UTC 2026-12-17)
+02:09:18 probe baseline: 24 uploads
+02:13:00 ok: probe baseline ended
+02:13:48 FAULT: patching the worker, expires by itself at 02:22:03
+02:13:57 ok: fault rolled out
+02:14:00 ok: fault active in every worker
+02:14:01 probe fault: 24 uploads
+02:17:38 ok: probe fault ended
+02:17:42 waiting for the fault to expire at 02:22:03
+02:22:06 ok: fault expired by itself, worker healthy
+02:22:07 worker container started at 2026-12-17T02:22:05Z
+02:22:09 probe recovery: 8 uploads
+02:23:06 ok: probe recovery ended
+02:23:58 undo: worker command override removed
+02:24:01 ok: worker back on its normal template
+02:24:02 worker template is the same as before the run (worker-c4bf74f88)
+02:24:50 ok: worker settled
+02:24:57 undo: probe objects removed
+02:25:10 finished with exit code 0; data in experiments/05-model-down/data/5-20261217T020848Z
