@@ -181,7 +181,7 @@ opens that PR itself (not built yet: it needs the owner's choice of token).
 ```sh
 git revert <commit>      # then open a PR and merge it
 ```
-Argo CD starts applying it within about five minutes (gaps of up to 259 s between its looks at git
+Argo CD starts applying it within about five minutes (gaps of up to 261 s between its looks at git
 were seen on 2026-12-17; the v3.6.6 source allows about 300 s). This doesn't undo data: stored images stay.
 
 **Good to know:**

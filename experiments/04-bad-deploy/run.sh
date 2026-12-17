@@ -4,6 +4,7 @@
 #   bash experiments/04-bad-deploy/run.sh check     # pre-flight only
 #   GOOD_DIGEST=sha256:... OWNER_APPROVAL="<owner's words, UTC time>" \
 #     bash experiments/04-bad-deploy/run.sh run     # observe the whole experiment
+#   bash experiments/04-bad-deploy/run.sh gate      # right before merging the bad PR
 #
 # This script only watches. It reads the cluster, GitHub and the metrics, sends GET requests
 # to the public site, and writes to data/. It never merges and never changes the cluster:
@@ -23,6 +24,8 @@ SYNC_TIMEOUT=420 # controller.sync.timeout.seconds
 REFS_CACHE=120   # timeout.reconciliation: also how long Argo CD remembers where main points
 PICKUP_MAX=310   # longest wait for Argo CD to see a commit, when no sync is running
 MERGE_WAIT=3600  # for a person to merge after READY
+MAX_RUN=14400    # watchers stop by themselves after this, also if this script is killed
+MIN_LEFT=3600    # no bad merge closer than this to the nightly stop
 POLL=3 SETTLE_PAUSE=60
 
 MODE=${1:-}
@@ -38,6 +41,13 @@ k() { timeout 60 kubectl --request-timeout=30s "$@"; }
 jqr() { jq -r "$@" | tr -d '\r'; } # jq on Windows writes CRLF
 api() { timeout 30 gh api "$@" | tr -d '\r'; }
 utc() { date -u -d "@$1" +%H:%M:%S; }
+in_time() { [ "$(date +%s)" -lt $((START + MAX_RUN)) ]; }
+time_left() { # seconds to the nightly stop
+  local left=$(($(date -u -d 06:17 +%s) - $(date +%s)))
+  [ "$left" -gt 0 ] || left=$((left + 86400))
+  echo "$left"
+}
+phase() { echo "$1" >"$D/phase"; } # for the tripwire and the gate
 
 wait_for() { # <seconds> <what> <command...>
   local end=$(($(date +%s) + $1)) what=$2
@@ -74,7 +84,8 @@ snapshot() {
           created: .metadata.creationTimestamp, deleting: (.metadata.deletionTimestamp != null),
           ready: ([.status.conditions[]? | select(.type == "Ready")][0] | {ok: (.status == "True"), at: .lastTransitionTime}),
           conditions: ([.status.conditions[]? | {(.type): .lastTransitionTime}] | add),
-          waiting: .status.containerStatuses[0]?.state.waiting.reason,
+          waiting: (.status.containerStatuses[0]?.state.waiting.reason
+            // ([.status.conditions[]? | select(.type == "PodScheduled" and .status == "False")][0].reason)),
           restarts: (.status.containerStatuses[0]?.restartCount // 0)}],
       smoke: ([$o[] | select(.kind == "Job" and .metadata.name == "smoke-postsync")][0]
         | if . then {uid: .metadata.uid, created: .metadata.creationTimestamp,
@@ -83,15 +94,31 @@ snapshot() {
 }
 watch_state() {
   local line
-  while :; do
+  while in_time; do
     if line=$(snapshot); then printf '%s\n' "$line" >>"$D/state.jsonl"; else echo "$(date -u +%H:%M:%S) snapshot failed"; fi
     sleep 2
   done
 }
 # An unknown image ID: the api has to ask Table storage before it can answer 404.
 watch_lookup() {
-  while :; do
+  while in_time; do
     printf '%s,%s\n' "$(date +%s)" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$HOST/i/AAAAAAAAAAAAAAAAAAAAAA" || true)" >>"$D/lookup.csv"
+    sleep 5
+  done
+}
+
+# The abort criterion (plan.md section 6). Only prints; people act. While it holds, the file
+# "tripped" exists, and the script and the gate refuse the bad merge.
+watch_abort() {
+  local msg last='' at=0
+  while in_time; do
+    msg=$("$PY" "$EXP/analyze.py" tripwire "$D" "$(cat "$D/phase")" 2>>"$D/watch-errors.log" | tr -d '\r') ||
+      msg="BLIND: the tripwire itself fails, see watch-errors.log"
+    case $msg in ABORT* | POSSIBLE*) touch "$D/tripped" ;; *) rm -f "$D/tripped" ;; esac
+    if [ "$msg" != "$last" ] || { [ -n "$msg" ] && [ $(($(date +%s) - at)) -ge 60 ]; }; then
+      say "!! ${msg:-tripwire clear again}"
+      last=$msg at=$(date +%s)
+    fi
     sleep 5
   done
 }
@@ -177,8 +204,7 @@ preflight() {
   [ -n "$edge" ] || die "the site does not answer"
   skew=$(($(date +%s) - $(date -d "$edge" +%s)))
   [ "${skew#-}" -le 5 ] || die "this machine's clock is ${skew}s off the cluster's"
-  left=$(($(date -u -d 06:17 +%s) - $(date +%s)))
-  [ "$left" -gt 0 ] || left=$((left + 86400))
+  left=$(time_left)
   [ "$left" -ge 7200 ] || die "nightly stop (06:17 UTC) in $((left / 60)) min, need 120"
   PY=$(uv run --all-packages python -c 'import sys, httpx; print(sys.executable)' | tr -d '\r')
   [ -n "$PY" ] || die "no Python with httpx"
@@ -236,7 +262,8 @@ finish() {
   set +e
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null; done
   capture
-  python "$EXP/analyze.py" "$D" | tr -d '\r' | tee "$D/summary.txt"
+  rm -f "$D/phase" "$D/tripped"
+  "$PY" "$EXP/analyze.py" "$D" | tr -d '\r' | tee "$D/summary.txt" || say "analyze.py failed, run it again on $D"
   if [ "$BAD_LIVE" = 1 ]; then
     say "!! main MAY STILL HOLD THE BAD DIGEST. Merge the revert PR now (plan.md section 6). The old pod should still be serving."
   fi
@@ -246,8 +273,9 @@ finish() {
 
 # --- the experiment ---
 
-predict_revert() { # <sync start> <merge time>: written down before the outcome is known
+predict_revert() { # <sync start, 0 = not seen> <merge time>: written down before the outcome is known
   local stop=$(($1 + SYNC_TIMEOUT)) from to why
+  if [ "$1" = 0 ]; then say "no prediction: bad sync not seen"; return 0; fi
   if [ "$2" -le $((stop - REFS_CACHE)) ]; then
     from=$stop to=$((stop + 15)) why="merged early enough: waits for the sync timeout only"
   elif [ "$2" -le "$stop" ]; then
@@ -257,6 +285,27 @@ predict_revert() { # <sync start> <merge time>: written down before the outcome 
   fi
   say "PREDICTION: revert sync starts between $(utc "$from") and $(utc "$to"), finished by $(utc $((to + 60))) ($why)"
   echo "$1,$2,$from,$to,$((to + 60))" >"$D/prediction.csv"
+}
+
+too_late() { [ "$(time_left)" -lt "$MIN_LEFT" ]; }
+bad_decided() { main_has "$BAD_DIGEST" || too_late || [ -e "$D/tripped" ]; }
+why_not() { # why the bad PR must not be merged now, empty if nothing speaks against it
+  if too_late; then
+    echo "under $((MIN_LEFT / 60)) min to the nightly stop"
+  elif [ -e "$D/tripped" ]; then
+    echo "the abort criterion is met"
+  fi
+}
+gate() { # exit 0 only if the bad PR may be merged now; needs the running watcher
+  local why
+  D=$(printf '%s\n' "$EXP"/data/4-*/ | tail -n 1)
+  D=${D%/}
+  [ "$(cat "$D/phase" 2>/dev/null)" = ready2 ] || die "GATE CLOSED: no watcher at READY 2"
+  why=$(why_not)
+  [ -z "$why" ] || die "GATE CLOSED: $why"
+  synced "$(field .op.rev)" || die "GATE CLOSED: Argo CD is not steady, or the watcher's data is old"
+  serving "$(field .api.digest)" || die "GATE CLOSED: the api is not steady"
+  say "gate open: $(($(time_left) / 60)) min to the nightly stop, api steady. Merge now, if the owner approved it"
 }
 
 run() {
@@ -269,13 +318,16 @@ run() {
   trap finish EXIT
   trap 'exit 130' INT TERM HUP
   say "run $RUN at commit $(git rev-parse HEAD); good digest $GOOD_DIGEST; approval: $OWNER_APPROVAL"
+  phase before
   watch_state 2>"$D/watch-errors.log" >&2 &
   PIDS+=($!)
   watch_lookup &
   PIDS+=($!)
-  "$PY" scripts/load.py "$HOST" --target index --get-rps 1 --upload-interval 0 --duration 21600 >"$D/load.csv" 2>"$D/load-errors.log" &
+  "$PY" scripts/load.py "$HOST" --target index --get-rps 1 --upload-interval 0 --duration "$MAX_RUN" >"$D/load.csv" 2>"$D/load-errors.log" &
   PIDS+=($!)
-  local good_sha bad_sha started before
+  watch_abort &
+  PIDS+=($!)
+  local good_sha bad_sha started before why
   sleep "$SETTLE_PAUSE"
 
   say "READY 1: merge the GOOD PR now"
@@ -288,9 +340,17 @@ run() {
   wait_for 60 "one Ready api pod on the good digest" serving "$GOOD_DIGEST"
   sleep "$SETTLE_PAUSE"
 
-  say "READY 2: open the BAD PR, merge it when CI is green and reviewed"
+  why=$(why_not)
+  [ -z "$why" ] || die "do NOT merge the bad PR: $why"
+  say "READY 2: open the BAD PR. When CI is green and it is reviewed, run 'run.sh gate', then merge it"
+  phase ready2
   BAD_LIVE=1 # from here until the revert is live
-  wait_for "$MERGE_WAIT" "bad change on main" main_has "$BAD_DIGEST" || { BAD_LIVE=0; die "the bad PR was not merged"; }
+  if ! wait_for "$MERGE_WAIT" "bad change on main, or a reason to stop" bad_decided || [ "$MAIN_SHA" = "$good_sha" ]; then
+    [ "$(digest_at "$(head_sha)")" != "$GOOD_DIGEST" ] || BAD_LIVE=0
+    why=$(why_not)
+    die "do NOT merge the bad PR: ${why:-it took too long}"
+  fi
+  phase bad
   bad_sha=$MAIN_SHA
   record_merge bad
   started=0
@@ -303,6 +363,7 @@ run() {
 
   say "READY 3: open the REVERT PR, merge it when CI is green and reviewed"
   wait_for "$MERGE_WAIT" "revert on main" main_has "$GOOD_DIGEST"
+  phase revert
   record_merge revert
   predict_revert "$started" "$MERGED"
   if [ "$(chart_tree "$MAIN_SHA")" = "$(chart_tree "$good_sha")" ]; then say "chart is identical to the good commit"; else say "WARNING: chart differs from the good commit"; fi
@@ -311,6 +372,7 @@ run() {
   wait_for 60 "the revert is live, smoke test passed" synced "$MAIN_SHA"
   wait_for 60 "one Ready api pod on the good digest" serving "$GOOD_DIGEST"
   BAD_LIVE=0
+  phase after
   sleep "$SETTLE_PAUSE"
 
   if [ "${DRIFT:-1}" = 1 ]; then
@@ -327,6 +389,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case $MODE in
     check) D=$(mktemp -d); trap 'rm -f "$D/state.jsonl"; rmdir "$D"' EXIT; preflight ;;
     run) run ;;
-    *) echo "usage: run.sh check | run"; exit 2 ;;
+    gate) gate ;;
+    *) echo "usage: run.sh check | run | gate"; exit 2 ;;
   esac
 fi
