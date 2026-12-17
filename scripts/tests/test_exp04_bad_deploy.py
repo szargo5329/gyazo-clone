@@ -213,3 +213,12 @@ def test_watchers_stop_at_the_deadline(tmp_path):
     script = "snapshot() { echo '{}'; }; curl() { :; }; START=$(($(date +%s) - MAX_RUN))"
     r = bash(tmp_path, f"{script}\nwatch_state; watch_lookup; watch_abort; echo stopped")
     assert r.stdout.strip() == "stopped", r.stderr
+
+
+@pytest.mark.parametrize(
+    "series", [[], [{"metric": {}, "values": []}], [{"metric": {}, "values": [[T0, "0"]]}]]
+)
+def test_missing_cost_data_is_not_a_confirmed_cost(tmp_path, series):
+    write(tmp_path)
+    (tmp_path / "promql-cost.json").write_text(json.dumps({"data": {"result": series}}))
+    assert verdicts(tmp_path)["H4.9"] == "INCONCLUSIVE"

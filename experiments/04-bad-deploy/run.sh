@@ -162,13 +162,20 @@ main_has() { # <digest>: main moved to a commit with this api digest; sets MAIN_
   return 1
 }
 record_merge() { # <phase>: sets MERGED
-  local row
+  local row at
   for _ in 1 2 3 4 5; do # GitHub may need a moment to link the commit to its PR
     row=$(api "repos/$REPO/commits/$MAIN_SHA/pulls" --jq '.[0] | select(.merged_at) | [.number, (.created_at | fromdate), (.merged_at | fromdate)] | @csv') || row=''
     [ -z "$row" ] || break
     sleep "$POLL"
   done
-  [ -n "$row" ] || row=",,$(api "repos/$REPO/commits/$MAIN_SHA" --jq '.commit.committer.date | fromdate')"
+  if [ -z "$row" ]; then
+    at=$(api "repos/$REPO/commits/$MAIN_SHA" --jq '.commit.committer.date | fromdate') || at=''
+    if [ -z "$at" ]; then
+      at=$(date +%s)
+      say "WARNING: GitHub gave no merge time for ${MAIN_SHA:0:7}; using now, which is too late by up to a few minutes"
+    fi
+    row=",,$at"
+  fi
   echo "$1,$MAIN_SHA,$row" >>"$D/merges.csv"
   MERGED=${row##*,}
   say "$1 change is on main: ${MAIN_SHA:0:7}, PR ${row%%,*}, merged $(utc "$MERGED")"

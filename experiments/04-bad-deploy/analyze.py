@@ -159,16 +159,17 @@ def tripwire(d: Path, phase: str, now: float) -> str:
 
 
 def growth(path: Path) -> float | None:
-    """Total growth of all counters in a query_range result, across restarts."""
+    """Total growth of all counters in a query_range result, across restarts. None without data."""
     try:
         series = json.loads(path.read_text(encoding="utf-8"))["data"]["result"]
     except (OSError, ValueError, KeyError):
         return None
-    total = 0.0
+    total, measured = 0.0, False
     for s in series:
         v = [float(x) for _, x in s["values"] if not math.isnan(float(x))]
+        measured = measured or len(v) > 1
         total += sum(b - a if b >= a else b for a, b in zip(v, v[1:], strict=False))
-    return total
+    return total if measured else None
 
 
 def log_times(d: Path, text: str) -> list[float]:
@@ -321,7 +322,7 @@ def report(d: Path) -> str:
     alerts = d / "alerts.tsv"
     if bad and alerts.is_file():
         fired = alerts.read_text(encoding="utf-8").splitlines()
-        found["H4.7"] = not fired, f"alerts that started during the run: {fired}"
+        found["H4.7"] = not fired, f"alerts during the run, read once at its end: {fired}"
 
     # H4.8: self-heal
     partial = [s for s in states if s["op"]["partial"]]
