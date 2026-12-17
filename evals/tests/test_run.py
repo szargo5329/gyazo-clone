@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import threading
 
 import pytest
@@ -201,9 +202,20 @@ def test_ci_login_is_the_only_credential_tried(monkeypatch):
     assert names == ["AzureCliCredential"]
 
 
-def test_worker_settings_come_from_the_manifest(tmp_path):
-    assert worker_settings()["AZURE_OPENAI_DEPLOYMENT"]
-    f = tmp_path / "x.env"
-    f.write_text("# c\nAZURE_OPENAI_ENDPOINT=https://openai.azure.com.example.com/\n")
+def test_worker_settings_match_the_chart():
+    """The evals must use every setting the chart gives the worker."""
+    chart = (evals_run.ROOT / evals_run.CHART_VALUES).parent
+    template = (chart / "templates" / "configmap-worker-ai.yaml").read_text(encoding="utf-8")
+    keys = re.findall(r"^  ([A-Z_]+): ", template.split("\ndata:\n")[1], re.MULTILINE)
+    env = worker_settings()
+    assert sorted(env) == sorted(keys)
+    assert all(env.values())
+
+
+def test_worker_settings_refuse_another_host(tmp_path):
+    f = tmp_path / "values.yaml"
+    f.write_text(
+        "worker:\n  ai:\n    endpoint: https://openai.azure.com.example.com/\n    deployment: d\n"
+    )
     with pytest.raises(ValueError, match="not an Azure OpenAI endpoint"):
         worker_settings(f)

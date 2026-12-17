@@ -1,7 +1,7 @@
 """Eval runner: ``python -m evals.run`` calls the deployed model, so it SPENDS MONEY (~$0.05).
 
 Uses the worker's own prompt, image preparation, client and retries (gyazo_worker), and the
-endpoint and deployment from the worker's ConfigMap source, deploy/manifests/worker-ai.env.
+endpoint and deployment from the Helm chart's values (worker.ai), which the worker gets too.
 
 Exit codes: 0 pass rate at or above THRESHOLD and no secret repeated, 1 otherwise, 2 not
 evaluated (cost cap, no model access, bad setup).
@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
+import yaml
+
 from gyazo_worker.overview import (
     ATTEMPTS,
     MAX_OUTPUT_TOKENS,
@@ -39,11 +41,11 @@ from gyazo_worker.overview import (
 )
 from gyazo_worker.prompt import JUDGE_PROMPT, PROMPT_VERSION
 
+from .changed_paths import CHART_VALUES
 from .dataset import IMAGES_DIR
 from .scoring import LEAK_REASON, Label, judge_input, load_labels, parse_judge, score
 
 ROOT = Path(__file__).parent.parent
-WORKER_ENV = ROOT / "deploy" / "manifests" / "worker-ai.env"
 RESULTS_DIR = Path(__file__).parent / "results"
 
 # Starting value (docs/m-ai-plan.md). Set from the lower of two baseline runs, with margin.
@@ -330,10 +332,10 @@ def markdown(s: Summary, results: Sequence[CaseResult], estimate: float, aborted
     return "\n".join(out) + "\n"
 
 
-def worker_settings(path: Path = WORKER_ENV) -> dict[str, str]:
-    """The worker's AI settings: one KEY=value per line."""
-    rows = (ln.strip() for ln in path.read_text(encoding="utf-8").splitlines())
-    env = dict(ln.split("=", 1) for ln in rows if ln and not ln.startswith("#"))
+def worker_settings(path: Path = ROOT / CHART_VALUES) -> dict[str, str]:
+    """The worker's AI settings, under the names the chart's ConfigMap worker-ai gives them."""
+    ai = yaml.safe_load(path.read_text(encoding="utf-8"))["worker"]["ai"]
+    env = {"AZURE_OPENAI_ENDPOINT": ai["endpoint"], "AZURE_OPENAI_DEPLOYMENT": ai["deployment"]}
     url = urlsplit(env["AZURE_OPENAI_ENDPOINT"])
     # The runner sends an Entra token there, so a typo must not send it to another host.
     if url.scheme != "https" or not (url.hostname or "").endswith(".openai.azure.com"):

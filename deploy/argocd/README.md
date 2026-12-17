@@ -1,6 +1,6 @@
 # deploy/argocd: GitOps with Argo CD (M6)
 
-> **Status: not installed yet.** The files render and pass the checks listed at the end.
+> **Status: live since 2026-12-17 03:05 UTC.** Argo CD manages the app; evidence in D-050.
 > Steps marked **[OWNER]** change the cluster or GitHub and need the owner's approval each
 > time: D-050 records the approval for the first install and
 > for routine merges that Argo CD then deploys.
@@ -137,7 +137,8 @@ Argo CD doesn't install a second copy. It finds objects with the same names and 
    - Argo CD's tracking annotation on every object;
    - on the api and worker pod templates: the extra ConfigMap under `envFrom`, and a new
      `checksum/appinsights` value;
-   - a new Job, `smoke-postsync`: the smoke test hook.
+   - a new Job, `smoke-postsync`: the smoke test hook;
+   - on the first adoption only: an old `checkov.io/skip1` annotation goes away.
 4. **[OWNER]** Switch auto-sync on. The api and worker pods restart once, then the smoke test runs:
    ```sh
    kubectl apply -f deploy/argocd/application.yaml
@@ -232,4 +233,5 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
   in the project, the Role and that render are the same.
 - **Design-verified** (read in the v3.6.6 source or docs): running without ClusterRoles, the sync
   timeout, retries, hooks and self-heal behaviour.
-- **Untested:** every command above.
+- **Verified live (2026-12-17):** "Install" and "Adopt the app", steps 1 to 4.
+- **Untested:** a deploy by merge, self-heal, rollback, a failed smoke test, the emergency stop and "Uninstall".

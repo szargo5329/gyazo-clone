@@ -47,7 +47,8 @@ Bump the CRDs chart and the Envoy Gateway chart together, always to the same ver
 
 ## Prerequisites
 1. The cluster is running and your IP is in the API server's authorized ranges (D-021).
-2. `deploy/manifests` is applied (namespace `gyazo`, api Service, network policy).
+2. The app is installed: `deploy/manifests/namespace.yaml` (namespace `gyazo`), then the Helm
+   chart (api Service, network policy), see `deploy/helm/README.md`.
 3. Terraform created `pip-gyazo-dev` in `rg-gyazo-dev`, with the DNS label, and gave the
    AKS control-plane identity Network Contributor on it (D-021) **and** the custom role
    `gyazo AKS public IP reader (dev)` at `rg-gyazo-dev` scope (D-029: the cloud provider
@@ -59,8 +60,8 @@ Bump the CRDs chart and the Envoy Gateway chart together, always to the same ver
 4. **Owner approval**: steps 0-4 change the cluster and create an Azure load-balancer
    rule on the public IP (CLAUDE.md guardrails).
 5. **Before step 4 (public exposure):** CI has built the api image from the current
-   `app/api/Dockerfile` (with `--forwarded-allow-ips`), `deploy/manifests/kustomization.yaml`
-   is repinned to that digest, and `kubectl apply -k deploy/manifests` has been run. Without
+   `app/api/Dockerfile` (with `--forwarded-allow-ips`), its digest is
+   in `deploy/helm/gyazo/values.yaml`, and the chart has been installed or upgraded. Without
    it the api sees every request as coming from the proxy pod: wrong client IPs in logs and
    `http` instead of `https` as the request scheme.
 

@@ -1,3 +1,9 @@
+# DO NOT APPLY this folder: Helm owns these objects since 2026-12-17 (D-049).
+# `kubectl apply -k` here would undo the chart's changes and roll the images back to the digests
+# below. Deploy with deploy/helm (README "Upgrade"). Kept only for "Undo" in that README.
+# Still the live source, applied on its own: secretproviderclass.yaml.
+#
+# The text below describes the setup before the cutover.
 # In-cluster smoke test (D-030): kubectl apply -k deploy/manifests/smoke
 # Separate from ../kustomization.yaml on purpose, so a routine apply of the app never
 # creates the smoke objects. Needs ../ applied first (namespace, default-deny, allow-dns).

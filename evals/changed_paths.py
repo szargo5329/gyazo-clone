@@ -24,8 +24,11 @@ WATCHED = (
     "app/worker/gyazo_worker/processor*.py",
     "evals/*",
     "infra/terraform/modules/ai/*",  # model, version, SKU
-    "deploy/manifests/worker-ai.env",  # source of the worker ConfigMap
+    "deploy/helm/gyazo/templates/configmap-worker-ai.yaml",  # the worker's AI settings, as env
 )
+# The chart's values hold the endpoint and deployment, but also every image digest. Watching the
+# whole file would pay for a run on each digest bump, so only its worker.ai block counts.
+CHART_VALUES = "deploy/helm/gyazo/values.yaml"
 IGNORED = ("evals/results/*",)  # recording a result must not start another run
 
 
@@ -36,6 +39,35 @@ def needs_eval(paths: Iterable[str]) -> list[str]:
         return any(fnmatchcase(path, p) for p in patterns)
 
     return [p for p in paths if hit(p, WATCHED) and not hit(p, IGNORED)]
+
+
+def ai_settings(values: str) -> list[str] | None:
+    """The ``worker: ai:`` lines of the chart's values.yaml, without comments and blank lines.
+
+    Plain text, because PyYAML isn't installed yet at this step. None if the block isn't found.
+    """
+    block: list[str] = []
+    in_worker = in_ai = False
+    for ln in values.splitlines():
+        text = ln.strip()
+        if not text or text.startswith("#"):
+            continue
+        indent = len(ln) - len(ln.lstrip())
+        if indent == 0:
+            in_worker, in_ai = text == "worker:", False
+        elif indent == 2:
+            in_ai = in_worker and text == "ai:"
+        elif in_ai:
+            block.append(ln.rstrip())
+    return block or None
+
+
+def ai_settings_changed(base: str, cwd: Path | None = None) -> bool:
+    """True if worker.ai differs from the base commit, or can't be found."""
+    old, new = (
+        ai_settings(git("show", f"{rev}:{CHART_VALUES}", cwd=cwd)) for rev in (base, "HEAD")
+    )
+    return new is None or old != new
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
@@ -77,12 +109,16 @@ def changed_files(base: str, cwd: Path | None = None) -> list[str]:
 
 def decide(event: str, before: str, cwd: Path | None = None) -> tuple[bool, str]:
     try:
-        hits = needs_eval(changed_files(base_commit(event, before, cwd), cwd))
+        base = base_commit(event, before, cwd)
+        files = changed_files(base, cwd)
+        hits = needs_eval(files)
+        if CHART_VALUES in files and ai_settings_changed(base, cwd):
+            hits.append(f"{CHART_VALUES} (worker.ai)")
     except (ValueError, OSError, subprocess.CalledProcessError) as e:
         detail = e.stderr.strip() if isinstance(e, subprocess.CalledProcessError) else e
-        return True, f"Evals needed: could not list the changed files ({detail})."
+        return True, f"Evals needed: could not compare with the base commit ({detail})."
     if hits:
-        return True, f"Evals needed: {len(hits)} watched file(s) changed, e.g. {hits[0]!r}."
+        return True, f"Evals needed: {len(hits)} watched change(s), e.g. {hits[0]!r}."
     return False, "Evals skipped: no watched file changed, no model calls made."
 
 

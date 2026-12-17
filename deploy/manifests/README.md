@@ -1,5 +1,15 @@
 # deploy/manifests: first M3 slice (raw Kubernetes)
 
+> **Don't apply this folder, or its `keda/`, `monitoring/` and `smoke/` folders.** Helm owns
+> these objects since 2026-12-17 (D-049). `kubectl apply -k` would undo the chart's changes and
+> bring back the old image digests. Deploy with [`deploy/helm`](../helm/README.md).
+>
+> Still live from here: `namespace.yaml`, `secretproviderclass.yaml` and
+> `smoke/secretproviderclass.yaml` (not in the chart; apply the single file, with the owner's
+> approval for the last two), and `experiments/`. The rest is kept for the chart's undo path.
+>
+> The text below describes the setup before the cutover.
+
 API and worker on AKS with workload identity, the owner key from Key Vault, and
 network policy. Applied with `kubectl apply -k deploy/manifests`. Helm replaces this in
 M5, and ArgoCD applies it in M6.

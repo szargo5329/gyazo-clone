@@ -77,7 +77,9 @@ runs in M6 ([`docs/spec.md`](docs/spec.md), success criterion 4).
 | Identity and secrets | Workload identity for pods, GitHub OIDC for CI, Key Vault via the Secrets Store CSI driver | D-005, D-012, D-027 |
 | Observability | Managed Prometheus, Azure Monitor dashboards with Grafana, App Insights (OpenTelemetry), Prometheus burn-rate alerts | D-031, D-039, D-040 |
 | AI | Azure OpenAI gpt-4.1-mini (GlobalStandard), Entra-only | D-043 |
-| Planned | Helm (M5), ArgoCD (M6), Ansible-configured self-hosted runner (M8) | D-042, D-044 |
+| Deployment | Helm chart (`deploy/helm`) | D-049 |
+| Delivery | ArgoCD syncs the Helm chart from `main` (M6) | D-050 |
+| Planned | Ansible-configured self-hosted runner (M8) | D-042, D-044 |
 
 ## Cost notes
 
@@ -106,8 +108,8 @@ Target: all required milestones, including the demo and verified teardown, by 20
 | M3 | First vertical slice on AKS, metrics, experiment 1 | Done with gaps 2026-12-05 |
 | M4 | Queue + KEDA worker, traces, SLO + alerts, experiments 2–3 | Done with gaps 2026-12-12 |
 | M-AI | AI screenshot overview, evals in CI, experiment 5 | In progress ([plan](docs/m-ai-plan.md)) |
-| M5 | Helm chart replaces the raw manifests | Pending |
-| M6 | ArgoCD GitOps, experiment 4 | Pending |
+| M5 | Helm chart replaces the raw manifests | In progress: chart live 2026-12-17, upgrade and rollback untested |
+| M6 | ArgoCD GitOps, experiment 4 | In progress: ArgoCD live 2026-12-17, experiment 4 pending |
 | M7 | Loki logs | Dropped (D-042) |
 | M8 | Ansible-configured self-hosted runner VM | Pending |
 | M9 | README, write-ups, demo, teardown | Pending |
@@ -129,7 +131,7 @@ app/web/          React (Vite) frontend
 app/worker/       queue worker (thumbnail, metadata, AI overview)
 infra/bootstrap/  one-time Terraform state backend and CI identities
 infra/terraform/  main Terraform (modules/ + envs/dev)
-deploy/           edge install, raw k8s manifests (Helm in M5, ArgoCD in M6)
+deploy/           Helm chart for the app, edge install, ArgoCD setup, older raw manifests
 observability/    dashboards, alert rules, SLO definition
 experiments/      failure experiments: plan + results per experiment
 docs/             spec, decisions, runbooks, evidence, retros, explainers

@@ -1,8 +1,10 @@
 # deploy/helm: the gyazo chart (M5)
 
-> **Status: untested on the cluster.** The chart renders, lints and passes schema and
-> checkov checks. No install, upgrade, rollback or migration step below has been run yet.
-> Every `helm install`, `upgrade` and `rollback` needs the owner's approval (D-038).
+> **Status: live since 2026-12-17.** The chart took over the running objects (see "Migration").
+> **Still untested:** upgrade, rollback, undo, an install on a new cluster, and the shorter gap
+> after an api pod delete.
+> Every `helm install`, `upgrade` and `rollback` needs the owner's approval: the standing
+> approval D-038 doesn't cover Helm.
 
 A **chart** is a folder of Kubernetes YAML with blanks (`templates/`) plus the values that
 fill them (`values.yaml`). Installing it creates a **release**: Helm remembers which
@@ -48,7 +50,7 @@ a Secret in the `gyazo` namespace. It also shows up in `helm get values`, `helm 
 and possibly your shell history, so don't paste those anywhere public.
 
 ## Install (new cluster only)
-On the current cluster the objects already exist: use "Migration" instead.
+The current cluster already has the release: use "Upgrade".
 ```sh
 helm install gyazo deploy/helm/gyazo -n gyazo --set-literal "appInsights.connectionString=$CS"
 kubectl -n gyazo rollout status deploy/api --timeout=180s
@@ -79,18 +81,31 @@ This restores every object in the chart, including ConfigMaps, as a new revision
 doesn't touch stored images. Revision 1 is the oldest you can return to; to go back to
 kustomize, see "Undo".
 
-## Migration from kustomize, without recreating anything
+## Migration from kustomize, without recreating anything (done 2026-12-17)
+**Result** (run by the orchestrator at `main` 5abd96f with Helm v4.3.2, owner-approved):
+- **Before:** no drift, nothing Pending. Replicas: api 1, worker 1.
+- **Install:** 02:46:50 UTC, revision 1 deployed, both rollouts finished, replicas unchanged.
+- **Availability:** a probe from outside got 200 for 141 of 141 requests between 02:46 and
+  02:47:52; the slowest took 0.20 s. That is about 2 requests per second, at most
+  0.9 s apart, so a shorter gap could have been missed.
+- **After:** the smoke Job passed all 15 checks, no errors in the api or worker logs, the KEDA
+  ScaledObject is Ready.
+- **Not done yet:** step 6. Three old ConfigMaps remain (two `appinsights-<hash>`, one
+  `worker-ai-<hash>`).
+
+The steps are kept as the record, and for repeating them after an undo.
+
 The objects exist already, owned by nobody as far as Helm is concerned, so a plain
 `helm install` refuses to touch them. `--take-ownership` skips that refusal: Helm writes its
 name on each object (one label, two annotations) and from then on treats it as its own.
 
-What happens to the objects (read from the Helm v4.3.2 source, not tested):
+What happens to the objects (from the Helm v4.3.2 source):
 - Existing objects are patched in place. None is deleted or recreated, because the names and
   selectors are the same.
 - Two ConfigMaps are created. The old hash-suffixed ones stay until clean-up.
 - The api and worker **pods** are replaced, in one rolling restart each.
-- The worker's replica count should not change: neither the old manifest nor the chart sets
-  it. If the patch does reset it, KEDA's autoscaler corrects it. Steps 1 and 4 record it.
+- The worker's replica count doesn't change (as observed), because neither the old manifest nor
+  the chart sets it. KEDA's autoscaler would correct it anyway.
 
 `--server-side=false` matters. Helm 4 uses server-side apply by default, where Kubernetes
 tracks which tool owns each field. `kubectl` still owns these fields, so Helm would hit
@@ -111,8 +126,10 @@ upgrades keep the mode automatically.
    ```
 2. **Preview:** run the `helm template ... | kubectl diff -f -` command from "Upgrade". Expect
    only the `managed-by` label, two new ConfigMaps (`appinsights`, `worker-ai`, without the
-   hash suffix), checksums, ephemeral-storage, and the api's strategy, startup probe,
-   preStop and grace period. Stop on anything else.
+   hash suffix), checksums, ephemeral-storage, the api's strategy, startup probe,
+   preStop and grace period, and changed `checkov.io/skip*` annotations (one dropped on the api,
+   worker and smoke objects, one reworded on the worker). Those are notes for the scanner and
+   change nothing at run time. Stop on anything else.
 3. **Adopt:**
    ```sh
    helm install gyazo deploy/helm/gyazo -n gyazo --take-ownership --server-side=false \
@@ -125,8 +142,8 @@ upgrades keep the mode automatically.
    (`kubectl -n gyazo create job smoke-$(date +%s) --from=cronjob/smoke`).
 5. **From now on** don't run `kubectl apply -k` on `deploy/appinsights`, `deploy/manifests` or
    its `keda`, `monitoring` and `smoke` folders: it would undo the chart's changes.
-6. **Clean up later,** when the chart has proved itself. Two old ConfigMaps are unused:
-   `appinsights-<hash>` and `worker-ai-<hash>`. There may be more from earlier deploys. List them:
+6. **Clean up later,** when the chart has proved itself. The old `appinsights-<hash>` and
+   `worker-ai-<hash>` ConfigMaps are unused. List them:
    ```sh
    kubectl -n gyazo get configmap -o name | grep -E '/(appinsights|worker-ai)-'
    ```
@@ -135,8 +152,8 @@ upgrades keep the mode automatically.
    works afterwards, because `kubectl apply -k` creates the hashed ones again.
 
 **Possible blip in step 3:** the pod being replaced was created without the preStop sleep,
-so it can still exit a moment before Envoy stops sending to it. Expect up to about a
-second of errors this one time. Later restarts have the sleep.
+so it can exit a moment before Envoy stops sending to it. The estimate was up to about a second
+of errors, this one time. The probe saw none, but could have missed a gap under 0.9 s. Later restarts have the sleep.
 
 **Never do these on adopted objects, because they delete the running app:**
 - `helm uninstall gyazo`
@@ -145,6 +162,9 @@ second of errors this one time. Later restarts have the sleep.
 If step 3 fails, the objects stay. Fix the cause and run `helm upgrade`, or undo.
 
 ### Undo (back to kustomize)
+**Untested.** The kustomize files stay as they were at the cutover. If the images have moved on
+since, first copy the current digests and settings from `values.yaml` into them, or undo also
+rolls the app back.
 ```sh
 kubectl apply -k deploy/appinsights
 kubectl apply -k deploy/manifests/keda
@@ -181,11 +201,11 @@ Closing that needs a retry policy in `deploy/edge` or a second replica. A re-run
 experiment 1a measures the new gap and the time to Ready.
 
 ## Argo CD (M6)
-Argo CD renders the chart from git, so the value typed at install time isn't there and
-rendering would fail. The owner needs to choose:
+Argo CD renders this chart from git, where the connection string isn't.
+`appInsights.connectionStringConfigMap` names a ConfigMap made once by hand that holds it. When
+set, `connectionString` is ignored, and new pods don't start if that ConfigMap is missing.
+`smoke.postSyncHook` and `monitoring.edgePodMonitor` are also there for Argo CD; leave all three
+at their defaults when you use Helm directly.
 
-| Option | For | Against |
-|---|---|---|
-| **A. ConfigMap created once outside git** (recommended if the string must stay out of git) | Argo never sees the value | Small chart change (`envFrom` points at a ConfigMap the chart doesn't create); one manual step per cluster; changing it doesn't restart the pods |
-| B. Parameter on the live Argo `Application` | No chart change | That Application no longer matches git |
-| C. Commit the string | Simplest, everything in git | Reverses the rule in D-039. It is an identifier, not a credential, while App Insights accepts only Entra sign-in, but the repo is public |
+Once Argo CD manages the app, don't run `helm upgrade`, `rollback` or `uninstall`. Steps:
+`deploy/argocd/README.md`. Decision: D-050.

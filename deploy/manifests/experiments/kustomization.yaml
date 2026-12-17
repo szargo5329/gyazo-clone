@@ -18,8 +18,8 @@ resources:
 
 # Digest from build.yml push run 46212944836 (main commit b5698f3, the first gyazo-smoke image
 # with load.py), the image index the tag points to (same convention as ../kustomization.yaml).
-# Keep it equal to ../smoke/kustomization.yaml so both run the same image. To update, from
-# this directory:
+# Keep it equal to images.smoke in deploy/helm/gyazo/values.yaml so both run the same image.
+# To update, from this directory:
 #   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
 images:
   - name: gyazo-smoke
