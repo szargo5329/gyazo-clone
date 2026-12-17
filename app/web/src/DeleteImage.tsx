@@ -37,7 +37,8 @@ export function DeleteImage({ id, text, label, askForKey, onDeleted }: Props) {
         setOpen(false)
         askForKey(e.message, () => {})
       } else {
-        setError("The delete didn't finish. Try again to complete it.")
+        const limited = e instanceof UploadError && e.status === 429
+        setError(limited ? e.message : "The delete didn't finish. Try again to complete it.")
       }
       return
     }

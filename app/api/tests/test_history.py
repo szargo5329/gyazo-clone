@@ -565,6 +565,16 @@ def test_backfill_looks_again_before_removing_an_index_row(store, monkeypatch):
     assert store._table.rows == before
 
 
+@pytest.mark.parametrize("row_key", ["junk", "x" * 13 + "_" + "C" * 22, "1_" + "C" * 22, "_"])
+def test_backfill_skips_an_unreadable_index_row(client, store, row_key):
+    image_id = add(store, "A", index=False)
+    store.add_index(row_key)
+    counts = backfill(store, apply=True)
+    assert (counts["unreadable"], counts["index_orphaned"], counts["failed"]) == (1, 0, 0)
+    assert ("idx", row_key) in store._table.rows
+    assert image_id in ids(client.get("/api/images", headers=AUTH))
+
+
 def test_backfill_counts_failed_writes_and_goes_on(store):
     add(store, "A", 0, index=False)
     add(store, "B", 1, index=False)

@@ -152,6 +152,21 @@ describe('history list', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
   })
 
+  it('says to wait when there were too many requests', async () => {
+    onList = () => new Response('local_rate_limited', { status: 429 }) // the gateway's answer isn't JSON
+    open()
+    expect(await screen.findByRole('heading', { name: 'Too many requests' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Wait a minute, then try again.')
+    onList = () => json({ items: [item('A')], next_cursor: '1' })
+    click('Try again')
+    await screen.findByText('About A')
+    onList = () => new Response('', { status: 429 })
+    click('Load more')
+    expect(await screen.findByText('Too many requests. Wait a minute, then try again.')).toBeTruthy()
+    expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    expect(captions()).toEqual(['About A'])
+  })
+
   it('explains images without a description, and survives a broken thumbnail', async () => {
     const none = { overview: null, overview_status: null }
     onList = () =>
@@ -207,6 +222,15 @@ describe('delete', () => {
     onDelete = () => json({}, 404)
     fireEvent.click(dialog().getByRole('button', { name: 'Delete image' }))
     await waitFor(() => expect(captions()).toEqual(['About B']))
+  })
+
+  it('says to wait when there were too many requests', async () => {
+    onDelete = () => new Response('', { status: 429 })
+    open()
+    await confirmDelete()
+    expect(await screen.findByText('Too many requests. Wait a minute, then try again.')).toBeTruthy()
+    expect(screen.queryByText(/didn't finish/)).toBeNull()
+    expect(captions()).toEqual(['About A', 'About B'])
   })
 
   it('offers to finish a half-done delete, without a link', async () => {

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -43,13 +44,16 @@ COUNTS = (
 )
 
 
+_ROW_KEY = re.compile(r"([0-9]{13})_([0-9A-Za-z]{22})")  # storage.index_row_key
+
+
 def _orphans(indexed: set[str], image_ids: set[str]) -> list[tuple[str, str]]:
     """(row key, image ID) of index rows older than an hour whose image the scan didn't see."""
     newest = MAX_MS - (int(time.time() * 1000) - ORPHAN_MIN_AGE_MS)  # inverted: larger = older
     found = []
     for row_key in indexed:
         stamp, _, image_id = row_key.partition("_")
-        if image_id not in image_ids and is_valid_id(image_id) and int(stamp) > newest:
+        if image_id not in image_ids and int(stamp) > newest:
             found.append((row_key, image_id))
     return found
 
@@ -77,7 +81,10 @@ def backfill(store: AzureStore, apply: bool = False) -> Counter[str]:
     for entity in store.scan():
         partition, row = entity["PartitionKey"], entity["RowKey"]
         if partition == INDEX_PARTITION:
-            indexed.add(row)
+            if _ROW_KEY.fullmatch(row):
+                indexed.add(row)
+            else:
+                counts["unreadable"] += 1  # not written by this app: left alone
         elif partition.startswith(CACHE_PREFIX):
             digests[entity.get("text", "")].append(partition.removeprefix(CACHE_PREFIX))
         elif row == PARTITION_ROW and is_valid_id(partition):

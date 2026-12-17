@@ -64,6 +64,12 @@ export async function getStatus(
   return (await res.json()) as ImageStatus
 }
 
+/** Listing and deleting: the gateway's limit counts requests there, not uploads. */
+function ownerError(status: number, action: string): UploadError {
+  if (status === 429) return new UploadError(status, 'Too many requests. Wait a minute, then try again.')
+  return new UploadError(status, MESSAGES[status] ?? `${action} failed (${status}).`)
+}
+
 /** An upload in the owner's history. "deleting": a delete that didn't finish (D-048). */
 export type HistoryItem =
   | (ImageStatus & { created_at: string })
@@ -80,7 +86,7 @@ export async function listImages(
 ): Promise<HistoryPage> {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
   const res = await fetchImpl(`/api/images${query}`, { headers: { 'X-API-Key': apiKey }, signal })
-  if (!res.ok) throw new UploadError(res.status, MESSAGES[res.status] ?? `Loading failed (${res.status}).`)
+  if (!res.ok) throw ownerError(res.status, 'Loading')
   return (await res.json()) as HistoryPage
 }
 
@@ -90,8 +96,7 @@ export async function deleteImage(id: string, apiKey: string, fetchImpl: typeof 
     method: 'DELETE',
     headers: { 'X-API-Key': apiKey },
   })
-  if (!res.ok && res.status !== 404)
-    throw new UploadError(res.status, MESSAGES[res.status] ?? `Delete failed (${res.status}).`)
+  if (!res.ok && res.status !== 404) throw ownerError(res.status, 'Delete')
 }
 
 /** True while the worker (thumbnail) or the AI overview is still working. */

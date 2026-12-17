@@ -407,9 +407,9 @@ Known gaps:
 | Gap | Owner | Close by |
 |---|---|---|
 | Nothing has run against Azurite, real Azure Storage or a real browser (phone width, dialog focus, images with `no-store`). | orchestrator | Compose and browser check before the api is deployed; live check at M6b close |
-| The new routes have no edge rate limit. | orchestrator; owner approves the apply | Before launch (branch `infra/edge-api-limit`) |
-| Uploads from before M6b are missing from the history until the backfill has run. Deleting an older image before that leaves its cached description in the table. | orchestrator runs it; owner approves | After the api deploy, before any older image is deleted |
-| The rollout order (worker first, then api) is a written rule only; so is finishing open deletes before an api rollback. | orchestrator | M6b deploy |
+| The new routes have no edge rate limit. | orchestrator; owner approves the apply | First rollout step, before the worker and api images (branch `infra/edge-api-limit`) |
+| Uploads from before M6b are missing from the history until the backfill has run. Deleting an older image before that leaves its cached description in the table. | orchestrator runs it; owner approves | Last rollout step, after the api image and before any delete |
+| The rollout order is a written rule only: edge limit, worker image, api image, backfill, and no deletes until the new worker is the only one running and the backfill has run. So is finishing open deletes before an api rollback. | orchestrator | M6b deploy |
 | Old versions of deleted images stay in storage until the lifecycle rule is applied. | orchestrator; owner approved the rule | Before M6b close |
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). | owner decides whether to accept | M6b close |
 | The milestone explainer `docs/learning/m6b.md` is not written. | tutor | M6b close |

@@ -1030,7 +1030,7 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
 - **Decision, listing:**
   - Each upload also writes an index row in the same table: partition `idx`, row key = inverted upload time in ms + `_` + image ID, so the newest sorts first. Status and description are read from the image's own record, so they are always current. An index row without a record is skipped.
   - **The page cursor is only the timestamp.** The row key contains the image ID, and the cursor travels in the URL, which reaches access logs. Uploads from the same millisecond stay on one page.
-  - **A failed index write doesn't fail the upload.** The image is stored and its link works; it is missing from the history until the backfill runs. The write gets one attempt with 2 s to connect and 2 s to wait for the answer. No SDK retry: with one left, the SDK also sleeps for a `Retry-After` header, so the delay had no fixed limit.
+  - **A failed index write doesn't fail the upload.** The image is stored and its link works; it is missing from the history until the backfill runs. The write gets one attempt with 2 s to connect and 2 s to wait for the answer. No SDK retry: with one left, the SDK also sleeps for a `Retry-After` header, so the delay had no fixed limit. The 2 s limits cover the table request itself, not a DNS lookup or an Entra token refresh before it.
 - **Decision, delete:**
   - First the record becomes a tombstone: status `deleting`, description removed. `/i/`, `/v/` and `/api/images/<id>` answer 404 from then on. Then the image, the thumbnail, the cached overview and the index row are deleted, and the record last. "Not found" is ignored at every step, so a retry resumes. The history shows a half-finished delete as "Finish deleting".
   - **The cached overview is deleted even if an identical image exists.** That image has its own copy of the text; the cost is one model call if the same bytes are uploaded again. The worker stores the cache key on the record before the cache row can exist.
@@ -1038,10 +1038,12 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
 - **Decision, access and caching:** both routes check the key before they validate parameters or read storage. The key is a custom header and there is no CORS policy, so another site can't send the delete. Answers under `/i/` and `/api/` are `no-store`, and signed blob URLs ask Storage for `no-store` too. The UI says "You can't undo this from the app", not that the data is gone.
 - **Backfill (`python -m gyazo_api.backfill_index`, dry run unless `--apply`):** adds missing index rows, links older images to their cached overview by matching the text, and removes index rows that are over an hour old and have no record (checked again just before the delete).
 - **Rollout, in this order:**
-  1. The new worker image, in its own digest PR. An old worker writes without the ETag check: it can turn `deleting` back into `ready` and write the thumbnail again after a delete. It also never stores the cache key.
-  2. Once the new worker is the only one running: the new api image. No deletes before that.
-  3. An edge rate limit for the new routes, before launch (branch `infra/edge-api-limit`).
-  4. The backfill, with the owner's approval, because it writes live data. It comes after the api, so that uploads through the old api are covered, and before older images are deleted, or their cached text stays in the table.
+  1. The edge rate limit for the new routes (branch `infra/edge-api-limit`). It must be live before an api that can list and delete.
+  2. The new worker image, in its own digest PR. An old worker writes without the ETag check: it can turn `deleting` back into `ready` and write the thumbnail again after a delete. It also never stores the cache key.
+  3. Once the new worker is the only one running: the new api image.
+  4. The backfill, with the owner's approval, because it writes live data. It comes after the api, so that uploads through the old api are covered.
+
+  **No deletes until the new worker is the only one running and the backfill has run.** Without the backfill, the cached text of a deleted older image stays in the table.
 - **Rollback:** the old api doesn't know `deleting` and would treat such a record as a live image: its pages answer again, and the image too if its blob is still there. Finish open deletes before rolling the api back. Roll the api back before the worker, and delete nothing while an old worker runs. Index rows are harmless to the old code; uploads through the old api need the backfill again.
 - **Accepted limits:**
   - If the worker crashes between writing a cached description and cleaning it up, during a delete, that description can stay in the table without a link to any image. The same goes for a cleanup that fails and is retried: by then the image bytes, which the key is made from, are gone. No route can read it.

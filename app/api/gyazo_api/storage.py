@@ -187,6 +187,7 @@ class AzureStore:
     def add_index(self, row_key: str) -> None:
         # Bounded to about 2 x INDEX_TIMEOUT: it runs inside the upload request, which
         # succeeds without it. No retries: the SDK would also wait out a Retry-After header.
+        # This covers the table request itself, not a DNS lookup or an Entra token refresh.
         with _tracer.start_as_current_span("table.upsert", kind=SpanKind.CLIENT):
             self._table.upsert_entity(
                 {"PartitionKey": INDEX_PARTITION, "RowKey": row_key},

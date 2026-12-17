@@ -15,6 +15,7 @@ export function HistoryPage({ askForKey }: Props) {
   const [items, setItems] = useState<HistoryItem[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>('loading')
+  const [limited, setLimited] = useState<string | null>(null) // the rate-limit message, if that was the error
   const [notice, setNotice] = useState('')
   const main = useRef<HTMLElement>(null)
   const abort = useRef<AbortController | null>(null)
@@ -32,6 +33,7 @@ export function HistoryPage({ askForKey }: Props) {
       if (signal.aborted) return
       const rejected = e instanceof UploadError && e.status === 401
       if (rejected) setItems([])
+      setLimited(e instanceof UploadError && e.status === 429 ? e.message : null)
       setPhase(rejected ? 'rejected' : 'error')
     }
   }, [])
@@ -59,8 +61,8 @@ export function HistoryPage({ askForKey }: Props) {
   }
   if (phase === 'error' && items.length === 0) {
     return (
-      <Message title="Couldn't load your history">
-        <p role="alert">Check your connection and try again.</p>
+      <Message title={limited ? 'Too many requests' : "Couldn't load your history"}>
+        <p role="alert">{limited ? 'Wait a minute, then try again.' : 'Check your connection and try again.'}</p>
         <button type="button" className="primary" onClick={more}>
           Try again
         </button>
@@ -101,7 +103,7 @@ export function HistoryPage({ askForKey }: Props) {
       {phase === 'loading' && <p className="note">Loading…</p>}
       {phase === 'error' && (
         <p className="error" role="alert">
-          Couldn't load more. Check your connection and try again.
+          {limited ?? "Couldn't load more. Check your connection and try again."}
         </p>
       )}
       {phase !== 'loading' && cursor && (
