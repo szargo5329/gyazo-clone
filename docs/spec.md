@@ -90,7 +90,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M3 | 2 d | 2026-11-23 | 2026-12-05 | ~12 |
 | M4 | 2 d | 2026-12-05 | 2026-12-12 | ~7 |
 | M-AI | 2–3 d | | | |
-| M5 Helm | 1 d | | | |
+| M5 Helm | 1 d | 2026-12-16 | | |
 | M6 ArgoCD + exp 4 | 1–2 d | | | |
 | M6b History + delete | 1 d | | | |
 | M8 Ansible | 1 d | | | |
@@ -146,9 +146,9 @@ Known gaps:
 | Egress allows TCP 443 to any host (D-027); no FQDN-level restriction. Exfiltration path if a pod is compromised. | orchestrator proposes, owner decides (cost) | M4 threat review (Cilium FQDN policy or firewall) |
 | ~~Cilium CIDR semantics untested: confirm the 443 rule does not allow in-cluster traffic (curl from the api pod to another pod/node IP on 443 must fail). Not run at the first deploy.~~ Closed 2026-11-27. **Verified:** Python socket connects from the api pod (`kubectl exec`): worker pod :443 and :8000, CoreDNS pod :443, node IP :443 and example.com:80 all TIMEOUT (dropped); blob storage :443 CONNECTED (control). | orchestrator | Closed in M3 |
 | Residual: the AKS API server endpoint is reachable from pods on 443 (Cilium treats it as outside the cluster, so the 443-anywhere rule admits it). Pods hold no Kubernetes token (automount off; the workload identity token's audience is Entra only), so they can reach it but not authenticate. | orchestrator | M4 threat review |
-| Image digests in `kustomization.yaml` are hand-pinned; pinning is not automated. (Digests exist in ACR. **Verified:** both pods pulled them at the first apply on 2026-11-27.) | orchestrator | M6 (ArgoCD) |
-| No `ephemeral-storage` requests/limits on containers (emptyDirs have `sizeLimit` only). | orchestrator | M5 (Helm chart) |
-| Label `app.kubernetes.io/managed-by: kustomize` becomes wrong when Helm takes over. | orchestrator | M5 |
+| Image digests are hand-pinned (in the chart's `values.yaml` since 2026-12-17, before that in `kustomization.yaml`); pinning is not automated. (Digests exist in ACR. **Verified:** both pods pulled them at the first apply on 2026-11-27.) | orchestrator | M6 (ArgoCD) |
+| ~~No `ephemeral-storage` requests/limits on containers (emptyDirs have `sizeLimit` only).~~ Closed 2026-12-17: set in the Helm chart, installed as revision 1 (D-049). The sizes are estimates. | orchestrator | Closed in M5 |
+| ~~Label `app.kubernetes.io/managed-by: kustomize` becomes wrong when Helm takes over.~~ Closed 2026-12-17: the chart sets `Helm` on every object it owns (D-049). The Namespace and SecretProviderClasses are not in the chart. | orchestrator | Closed in M5 |
 | ~~Ingress to api admits every pod in `envoy-gateway-system`, not only the proxy pods.~~ Fixed in code (D-028): the rule also needs the proxy pod labels of Gateway `edge/public`. **Verified locally** (k3s: proxy reaches the api, another pod in the namespace is refused). **Positive path verified on AKS (2026-11-28):** the Envoy proxy reaches the api through the policy (public `/healthz` → 200, uploads reach the api). **Untested on AKS:** the negative case (a non-proxy pod in `envoy-gateway-system` refused by Cilium); the positive path alone doesn't show the label selector is enforced. Closes with that negative test. | orchestrator | ~~M3 close~~ carried into the M3 known-gaps table (re-targeted to M4 threat review) |
 | No NetworkPolicy (default deny) in `envoy-gateway-system`, `cert-manager` or `edge` (D-028). | orchestrator | M4 threat review |
 | uvicorn trusts `X-Forwarded-For`/`-Proto` from the whole pod CIDR `10.244.0.0/16`, not only the Envoy proxy pods (D-028). A compromised pod that can reach the api could forge its client IP, but NetworkPolicy already limits api ingress to the proxy pods. | orchestrator | M4 threat review |
@@ -225,7 +225,7 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | Cloud owner key equals the local one: the owner found on 2026-12-05 that `owner-api-key` in Key Vault has the same value as `OWNER_API_KEY` in the local `.env` and the local ShareX `.sxcu` file, so the cloud key also sits in plain-text files on the laptop. Rotate the Key Vault secret to a new value used only by the cloud ShareX entry (the api and smoke Job read it from Key Vault through CSI; check whether pods need a restart to pick it up). | owner (secret change); orchestrator prepares the steps | Before M-AI (screenshots then reach a model) |
 | ~~AKS API server allowlist out of date: `authorizedIpRanges` is the owner's previous public IP (/32); from the current IP (2026-12-03) `kubectl` fails with a TLS handshake timeout. The public site is unaffected. The allowlist is managed out of band by the owner (`ignore_changes` in `modules/aks/main.tf`), so the fix is an owner-run `az aks update --api-server-authorized-ip-ranges`, or another admin path.~~ **Closed 2026-12-06 UTC:** the owner's public IP is back on the allowlist; `kubectl` works (evidence README, `kubectl describe node`). No allowlist change; if the IP changes again, updating it is a security-posture ask (D-038). Evidence: `docs/evidence/2026-12-05-node-resize/README.md`, section "kubectl describe node". | owner (network change) |  Next session that needs `kubectl` |
 | ~~Node size and requests before M-AI: about 110m CPU unrequested on the single D2s_v6 node (D-033), likely too little for the M-AI processor. Options: D4s_v6 (about double), 2 nodes while running, further trims.~~ **Closed 2026-12-06 UTC:** resized to D4s_v6 (D-037, run 47578409196); about 2.07 CPU unreserved (`docs/evidence/2026-12-05-node-resize/`). | owner decides (cost); orchestrator proposes | Start of M-AI |
-| Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
+| Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). **2026-12-17:** `preStop` sleep and startup probe are live with the Helm chart (D-049); the 1a re-run is still to do. | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
 | Availability SLO blind spot: the api's `http_requests_total` recorded no 5xx while clients got Envoy 503s (verified, H1a.6). Measure the SLI at the edge (Envoy metrics or a synthetic probe). | orchestrator | M4 SLO work |
 | Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | ~~M4 / experiment 3 (per item)~~ Re-targeted at M4 close: see the M4 known-gaps table |
 
@@ -350,3 +350,24 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | Drain-free node scale-down (D-034, `safe-to-evict`): still untested. Experiment 3's scale-in removed a **pod** (HPA), not a **node** (cluster autoscaler), so it doesn't test D-034. Re-targeted from "Experiment 3, else M9". | orchestrator | M9 known gaps, or the next real node scale-in (check that no manual drain was needed) |
 | Experiment 1 follow-ups (results section 8). **Done in M4:** item 3 (edge SLI, A3) and item 6 (`load.py` and templates reused; PromQL capture scripted per run; no screenshots, recorded in each results file). **Not done, re-targeted to M9 known gaps (reason: pace, and none blocks M-AI):** item 4 (Envoy panic threshold and outlier-detection research), item 5 (explicit `JOB_VISIBILITY_TIMEOUT` in the worker manifest), item 7 (`load.py` per-upload status polling, so `ready_after_s` still measures time to the end-of-run check) and item 8 (worker-kill staging and mid-job kill for idempotency). Items 1–2 keep their M5/M6 triggers. | orchestrator | M9 known gaps (items 4, 5, 7, 8) |
 | ~~Bootstrap drift (M4 step 0: no clean re-plan since 2026-11-25).~~ Closed 2026-12-09: the bootstrap plan before the M4 ABAC change showed only the one intended in-place change (`ci_apply_rbac_admin`, Monitoring Metrics Publisher added to its GUID lists) and 0 destroys, so there was no other drift. Evidence README, sequence step 1 (verified). | orchestrator | Closed 2026-12-09 |
+
+### M5 — in progress (chart live 2026-12-17; not signed off)
+Acceptance: "`helm lint`/template diff; redeploy no downtime".
+
+Evidence (run by the orchestrator; details in D-049 and `deploy/helm/README.md`):
+- **Verified (lint and template diff):** `helm lint --strict` passes, also in CI. The render matches the old manifests except for the intended differences listed in `deploy/helm/README.md`, and `kubectl diff` against the cluster showed the same list.
+- **Verified (2026-12-17 02:46:50 UTC):** the chart adopted the running objects in place (`helm install --take-ownership`, revision 1, owner-approved). Both rollouts finished and the replica counts didn't change.
+- **Verified, at a limited sampling rate (redeploy without downtime):** that install replaced the api and worker pods. Meanwhile 141 of 141 public requests returned 200, about 2 per second, at most 0.9 s apart. A gap of up to about a second could have been missed.
+- **Verified:** the smoke Job passed all 13 checks, no errors in the api or worker logs, the KEDA ScaledObject is Ready.
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| `helm upgrade` and `helm rollback` have not been run. The redeploy evidence is from the adoption, not from an upgrade. | orchestrator runs them; owner approves | M5 close |
+| The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
+| Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | After the first successful `helm upgrade` |
+| Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6: remove the files once ArgoCD deploys the chart |
+| How ArgoCD gets the App Insights connection string is undecided (options in D-049). | owner decides | Before M6 |
+| CLAUDE.md still describes `kubectl apply -k` as the pre-approved way to deploy the app (D-038 class 3). | owner decides the wording; orchestrator proposes | M5 close |
+| The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |

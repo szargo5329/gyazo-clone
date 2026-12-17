@@ -1,3 +1,8 @@
+# DO NOT APPLY this folder: Helm owns these objects since 2026-12-17 (D-049).
+# `kubectl apply -k` here would undo the chart's changes and roll the images back to the old digests
+# in ../manifests. Deploy with deploy/helm (README "Upgrade"). Kept only for "Undo" in that README.
+#
+# The text below describes the setup before the cutover.
 # App + App Insights trace export (D-039): kubectl apply -k deploy/appinsights
 #
 # An overlay on ../manifests that adds one ConfigMap and points the api and worker at it

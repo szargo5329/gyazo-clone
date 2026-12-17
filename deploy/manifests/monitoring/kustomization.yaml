@@ -1,3 +1,8 @@
+# DO NOT APPLY this folder: Helm owns these objects since 2026-12-17 (D-049).
+# `kubectl apply -k` here would undo the chart's changes. Deploy with deploy/helm
+# (README "Upgrade"). Kept only for "Undo" in that README.
+#
+# The text below describes the setup before the cutover.
 # Managed Prometheus scrape config (D-032): kubectl apply -k deploy/manifests/monitoring
 # Separate from ../kustomization.yaml on purpose: PodMonitor (azmonitoring.coreos.com/v1)
 # is a CRD the AKS metrics add-on installs, so the main apply must keep working on a

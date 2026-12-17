@@ -240,7 +240,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # Pinned release + SHA-256 of the linux-amd64 tarball from the release's CHECKSUMS.
+      # Pinned releases + SHA-256 of the linux-amd64 tarballs, from each project's checksum file.
+      # Helm: the version the chart is deployed with (deploy/helm/README.md). Bump both together.
+      HELM_VERSION: 4.3.2
+      HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
       KUBECONFORM_VERSION: 0.8.0
       KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
     defaults:
@@ -253,9 +256,12 @@ jobs:
       # The Helm chart (deploy/helm) can't be scanned as files: templates aren't YAML, and
       # rendering needs a connection string. So lint it, render it with a fake string and
       # leave the result in the workspace, where checkov below scans it like any manifest.
-      # Helm is the one preinstalled on the runner.
       - name: helm lint and render
         run: |
+          curl -fsSLo "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 linux-amd64/helm
+          export PATH="$RUNNER_TEMP:$PATH" # ahead of the runner's own Helm 3
           helm version
           fake='appInsights.connectionString=InstrumentationKey=00000000-0000-0000-0000-000000000000'
           helm lint --strict deploy/helm/gyazo --set-literal "$fake"

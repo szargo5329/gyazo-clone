@@ -1,5 +1,10 @@
 # deploy/manifests/smoke: in-cluster post-deploy smoke test (D-030)
 
+> **Don't apply or delete this folder.** Since 2026-12-17 the Helm chart owns the smoke CronJob,
+> service account and NetworkPolicy (D-049): change them, and the image digest, in
+> [`deploy/helm`](../../helm/README.md). Only `secretproviderclass.yaml` is still applied from
+> here. "Run and read the result" below is still how to run the test.
+
 Runs `scripts/smoke.py` as a Kubernetes Job inside the cluster, against the public URL.
 The owner API key is read from Key Vault by the Secrets Store CSI driver and mounted as a
 file (`OWNER_API_KEY_FILE`), so in the normal workflow it never leaves Azure and no human or
@@ -57,7 +62,7 @@ identity's client ID, the same value as the `serviceaccount.yaml` annotation
    (observed on the first run). `deploy/edge` applied 2026-11-28; production certificate pending.
 5. Your IP is in the API server's authorized ranges (D-021).
 
-## Install (once, owner-approved: it creates cluster objects)
+## Install (before the cutover; now part of the chart)
 ```sh
 kubectl kustomize deploy/manifests/smoke                  # render and review
 kubectl apply -k deploy/manifests/smoke --dry-run=server
@@ -132,7 +137,8 @@ review), and record in D-030 that it was needed. Trade-off: the webhook then als
 federated token into the smoke container, so a compromised smoke process could act as
 `id-gyazo-smoke-<env>` (read Key Vault secrets) for the life of the pod.
 
-## Remove
+## Remove (before the cutover)
+Now: set `smoke.enabled=false` in the chart's values and upgrade.
 ```sh
 kubectl delete -k deploy/manifests/smoke
 ```

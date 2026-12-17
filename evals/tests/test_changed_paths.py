@@ -1,9 +1,10 @@
 import subprocess
 
 import pytest
+import yaml
 
 from evals import changed_paths
-from evals.changed_paths import decide, needs_eval
+from evals.changed_paths import CHART_VALUES, ai_settings, decide, needs_eval
 
 
 @pytest.mark.parametrize(
@@ -16,7 +17,7 @@ from evals.changed_paths import decide, needs_eval
         "evals/labels.yaml",
         "evals/images/tiny-server-log.png",
         "infra/terraform/modules/ai/variables.tf",
-        "deploy/manifests/worker-ai.env",
+        "deploy/helm/gyazo/templates/configmap-worker-ai.yaml",
     ],
 )
 def test_watched(path):
@@ -31,7 +32,7 @@ def test_watched(path):
         "app/worker/gyazo_worker/worker.py",
         "app/worker/tests/test_overview.py",
         "infra/terraform/modules/aks/main.tf",
-        "deploy/manifests/worker.yaml",
+        "deploy/helm/gyazo/templates/worker.yaml",
         ".github/workflows/evals.yml",
     ],
 )
@@ -111,6 +112,55 @@ def test_pull_request_merge_commit(repo, path, run):
     repo.commit("evals/labels.yaml", "main moved on")  # not the PR's change
     repo.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
     assert decide("pull_request", "", repo.checkout())[0] is run
+
+
+VALUES = """\
+images:
+  worker:
+    digest: sha256:aaa
+worker:
+  # AI overview
+  ai:
+    endpoint: https://one.example/
+    deployment: model-a
+  resources:
+    limits:
+      cpu: "1"
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "run"),
+    [
+        ("sha256:aaa", "sha256:bbb", False),  # digest bump: no paid run
+        ('cpu: "1"', 'cpu: "2"', False),
+        ("# AI overview", "# reworded", False),
+        ("model-a", "model-b", True),
+        ("one.example", "two.example", True),
+        ("    deployment: model-a\n", "    deployment: model-a\n    apiVersion: v1\n", True),
+        ("  ai:", "  overview:", True),  # block renamed: can't tell, so run
+    ],
+)
+def test_chart_values_count_only_for_the_ai_block(repo, old, new, run):
+    base = repo.commit(CHART_VALUES, VALUES)
+    changed = VALUES.replace(old, new)
+    assert changed != VALUES
+    repo.commit(CHART_VALUES, changed)
+    assert decide("push", base, repo.checkout())[0] is run
+
+
+def test_removing_the_chart_values_runs_the_evals(repo):
+    base = repo.commit(CHART_VALUES, VALUES)
+    repo.git("rm", "-q", CHART_VALUES)
+    repo.git("commit", "-q", "-m", "rm")
+    assert decide("push", base, repo.checkout())[0] is True
+
+
+def test_ai_settings_finds_the_block_in_the_real_chart():
+    """The text search must see the same settings as a YAML parser."""
+    root = changed_paths.Path(__file__).parents[2]
+    values = (root / CHART_VALUES).read_text(encoding="utf-8")
+    assert yaml.safe_load("\n".join(ai_settings(values))) == yaml.safe_load(values)["worker"]["ai"]
 
 
 def test_moving_a_watched_file_away_counts(repo):

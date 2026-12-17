@@ -951,7 +951,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **IAM:** the API identity already has Blob and Table Data Contributor on its container and table, which covers a plain delete (design-verified). Deleting versions may need more; that, or a lifecycle rule, goes to the owner first.
 - **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
 
-## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Proposed (2026-12-16); nothing applied yet
+## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Accepted (owner approved the install, 2026-12-17: "Yes, install it"; orchestrator-reported); installed 2026-12-17
 - **Context:** M5 replaces `kubectl apply -k` with a Helm chart (D-042). The objects already run in the cluster, the M3 baseline (D-027) must hold, and experiment 1 measured about 2.5 s of errors when the single api pod is deleted.
 - **Decision, layout:**
   - One chart, `deploy/helm/gyazo`, with one commented `values.yaml`, because there is one environment. Images are pinned by digest there.
@@ -961,6 +961,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Containers get `ephemeral-storage` requests and limits (M3 known gap). The sizes are estimates.
 - **Decision, adoption:** `helm install --take-ownership --server-side=false`. Objects are patched in place and the pods roll once. Helm 4 uses server-side apply by default, but its v4.3.2 source moves only its own field ownership, not kubectl's, so server-side apply would conflict now and at later upgrades. Steps and undo: `deploy/helm/README.md`.
 - **Decision, api restart:** a 15 s `preStop` sleep, a 1 s startup probe, `maxSurge: 1` / `maxUnavailable: 0` and a 45 s grace period. No extra replica.
+- **Approval:** D-038 doesn't cover Helm. Every `helm install`, `upgrade` and `rollback` needs the owner's approval.
 - **Open, owner decides before M6:** ArgoCD renders from git, where the App Insights connection string is not. Options:
   - A: a ConfigMap created once outside git. Proposed if the string must stay out of git. It needs a small chart change, and changing it doesn't roll the pods.
   - B: a parameter on the live Argo Application, which then differs from git.
@@ -973,7 +974,14 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Readiness period of 3 s instead of 10 s: not done. It would also take the pod out of service after about 9 s of storage trouble instead of 30 s, and the kubelet should already run the first check as soon as the startup probe passes.
 - **Risks:**
   - `helm uninstall`, or `--rollback-on-failure` on the first install, would delete the running app.
-  - The first adoption may lose up to about a second of requests (estimate), because the pod being replaced has no `preStop` yet.
+  - The first adoption could lose up to about a second of requests (estimate), because the pod being replaced has no `preStop` yet. The probe saw none, but it could have missed one that short (evidence below).
   - After a pod delete a shorter gap is still likely: Envoy Gateway v1.10.0 marks both pods as draining, so Envoy also sends requests to the new pod before it listens. A retry policy in `deploy/edge` is the follow-up.
-  - Until the kustomize files are retired, settings live in two places, and the evals still read `deploy/manifests/worker-ai.env`.
-- **Status:** the chart renders, lints and passes the schema check and checkov (**verified**). Helm, kubelet and Envoy Gateway behaviour is **design-verified** from source. Install, adoption, upgrade, rollback, undo and the shorter gap are **untested**; a re-run of experiment 1a measures the gap and the time to Ready.
+  - The old kustomize files stay for the undo path, marked "do not apply". Applying them by habit would undo the chart's changes and bring back old image digests. Only the notes in the files and review prevent it.
+- **Evals follow the chart:** `evals/run.py` reads `worker.ai` from the chart's `values.yaml`. A change to that block starts a paid run; an image digest bump in the same file doesn't, because `evals/changed_paths.py` compares only that block with the base commit. If it can't find the block, the evals run.
+- **Evidence, adoption (verified 2026-12-17 UTC; run by the orchestrator at `main` 5abd96f, Helm v4.3.2):**
+  - Before: `kubectl diff -k` on `deploy/appinsights`, `keda`, `monitoring` and `smoke` showed no changes; nothing Pending; api 1, worker 1, HPA 1. The preview showed only the expected differences, plus reworded or dropped checkov annotations.
+  - `helm install … --take-ownership --server-side=false` at 02:46:50: exit code 0, revision 1 deployed, api and worker rollouts finished, replicas unchanged.
+  - A probe from the owner's PC through the public address (`GET /`, 02:46 to 02:47:52): 141 of 141 returned 200, slowest 0.20 s. That averages about 1.3 requests per second, so a gap of up to about a second, the size of the estimate above, could have been missed.
+  - The smoke Job passed all 13 checks. No errors in the api or worker logs. The KEDA ScaledObject is Ready.
+  - The old ConfigMaps are still there: two `appinsights-<hash>`, one `worker-ai-<hash>`.
+- **Status:** adoption is **verified**. Upgrade, rollback, undo, a new-cluster install and the shorter gap after a pod delete are **untested**; a re-run of experiment 1a measures the gap and the time to Ready. Kubelet and Envoy Gateway behaviour is **design-verified** from source.

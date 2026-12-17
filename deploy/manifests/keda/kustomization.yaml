@@ -1,3 +1,8 @@
+# DO NOT APPLY this folder: Helm owns these objects since 2026-12-17 (D-049).
+# `kubectl apply -k` here would undo the chart's changes. Deploy with deploy/helm
+# (README "Upgrade"). Kept only for "Undo" in that README.
+#
+# The text below describes the setup before the cutover.
 # Worker autoscaling (D-039): kubectl apply -k deploy/manifests/keda
 # Separate from ../kustomization.yaml on purpose, like ../monitoring:
 #   - TriggerAuthentication/ScaledObject (keda.sh) are CRDs from the managed KEDA add-on,

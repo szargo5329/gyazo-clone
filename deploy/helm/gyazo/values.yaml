@@ -67,6 +67,7 @@ api:
 worker:
   # No replicas here: KEDA owns the count (keda.* below).
   # AI overview (D-043). No key: the worker signs in as its workload identity.
+  # A change in this block starts a paid eval run (evals/changed_paths.py).
   ai:
     endpoint: https://oai-gyazo-dev-px0x8.openai.azure.com/
     deployment: gpt-4.1-mini
