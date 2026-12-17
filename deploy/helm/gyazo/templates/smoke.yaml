@@ -1,3 +1,57 @@
+{{- /* The smoke Job's spec, shared by the CronJob and the Argo CD hook below. */ -}}
+{{- define "gyazo.smokeJobSpec" -}}
+backoffLimit: 0 # a failed smoke run is a result to read, not something to retry
+activeDeadlineSeconds: 300 # smoke.py waits at most about 30 s for the worker
+ttlSecondsAfterFinished: 3600 # logs stay readable for an hour, then Job and pod go
+template:
+  metadata:
+    labels:
+      app.kubernetes.io/name: gyazo-smoke
+      app.kubernetes.io/component: smoke-test
+      # No azure.workload.identity/use label: the container never calls Entra itself.
+      # The CSI driver gets this service account's token from the kubelet (CSIDriver
+      # tokenRequests), so the webhook-injected token would only put a usable
+      # federated credential inside the test process for no benefit.
+  spec:
+    serviceAccountName: smoke
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    restartPolicy: Never
+    securityContext:
+      {{- include "gyazo.podSecurityContext" . | nindent 6 }}
+    containers:
+      - name: smoke
+        image: {{ .Values.images.registry }}/gyazo-smoke@{{ .Values.images.smoke.digest }}
+        imagePullPolicy: IfNotPresent
+        # The public hostname, so DNS, the Let's Encrypt certificate, Envoy routes and
+        # policies, the api, the worker and the storage SAS path are all exercised.
+        # What this does NOT exercise (the Azure LB): deploy/manifests/smoke/README.md.
+        args: [{{ .Values.publicBaseUrl | quote }}]
+        env:
+          - name: PUBLIC_BASE_URL
+            value: {{ .Values.publicBaseUrl | quote }}
+          - name: OWNER_API_KEY_FILE
+            value: /mnt/secrets-store/owner-api-key
+          - name: PYTHONDONTWRITEBYTECODE
+            value: "1" # read-only root filesystem
+        resources:
+          {{- toYaml .Values.smoke.resources | nindent 10 }}
+        securityContext:
+          {{- include "gyazo.containerSecurityContext" . | nindent 10 }}
+        volumeMounts:
+          - name: owner-api-key
+            mountPath: /mnt/secrets-store
+            readOnly: true
+    volumes:
+      - name: owner-api-key
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            # Same Key Vault secret as the api, read as id-gyazo-smoke-<env>.
+            # Applied separately: see deploy/helm/README.md.
+            secretProviderClass: smoke-owner-api-key
+{{- end }}
 {{- if .Values.smoke.enabled }}
 # Service account for the in-cluster smoke test (D-030). Federated to id-gyazo-smoke-<env>
 # (infra/terraform/modules/identity, subject system:serviceaccount:gyazo:smoke), whose only
@@ -54,57 +108,7 @@ spec:
         app.kubernetes.io/name: gyazo-smoke
         app.kubernetes.io/component: smoke-test
     spec:
-      backoffLimit: 0 # a failed smoke run is a result to read, not something to retry
-      activeDeadlineSeconds: 300 # smoke.py waits at most about 30 s for the worker
-      ttlSecondsAfterFinished: 3600 # logs stay readable for an hour, then Job and pod go
-      template:
-        metadata:
-          labels:
-            app.kubernetes.io/name: gyazo-smoke
-            app.kubernetes.io/component: smoke-test
-            # No azure.workload.identity/use label: the container never calls Entra itself.
-            # The CSI driver gets this service account's token from the kubelet (CSIDriver
-            # tokenRequests), so the webhook-injected token would only put a usable
-            # federated credential inside the test process for no benefit.
-        spec:
-          serviceAccountName: smoke
-          automountServiceAccountToken: false
-          enableServiceLinks: false
-          restartPolicy: Never
-          securityContext:
-            {{- include "gyazo.podSecurityContext" . | nindent 12 }}
-          containers:
-            - name: smoke
-              image: {{ .Values.images.registry }}/gyazo-smoke@{{ .Values.images.smoke.digest }}
-              imagePullPolicy: IfNotPresent
-              # The public hostname, so DNS, the Let's Encrypt certificate, Envoy routes and
-              # policies, the api, the worker and the storage SAS path are all exercised.
-              # What this does NOT exercise (the Azure LB): deploy/manifests/smoke/README.md.
-              args: [{{ .Values.publicBaseUrl | quote }}]
-              env:
-                - name: PUBLIC_BASE_URL
-                  value: {{ .Values.publicBaseUrl | quote }}
-                - name: OWNER_API_KEY_FILE
-                  value: /mnt/secrets-store/owner-api-key
-                - name: PYTHONDONTWRITEBYTECODE
-                  value: "1" # read-only root filesystem
-              resources:
-                {{- toYaml .Values.smoke.resources | nindent 16 }}
-              securityContext:
-                {{- include "gyazo.containerSecurityContext" . | nindent 16 }}
-              volumeMounts:
-                - name: owner-api-key
-                  mountPath: /mnt/secrets-store
-                  readOnly: true
-          volumes:
-            - name: owner-api-key
-              csi:
-                driver: secrets-store.csi.k8s.io
-                readOnly: true
-                volumeAttributes:
-                  # Same Key Vault secret as the api, read as id-gyazo-smoke-<env>.
-                  # Applied separately: see deploy/helm/README.md.
-                  secretProviderClass: smoke-owner-api-key
+      {{- include "gyazo.smokeJobSpec" . | nindent 6 }}
 ---
 # Network policy for the smoke pods. The namespace default-deny (networkpolicy.yaml)
 # already applies; this policy keeps the smoke rules self-contained.
@@ -168,4 +172,24 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+{{- if .Values.smoke.postSyncHook }}
+---
+# The same test as an Argo CD hook (M6): runs once a sync is applied and healthy. If it
+# fails, the sync is marked Failed; Argo CD doesn't roll anything back.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke-postsync
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-smoke
+    app.kubernetes.io/component: smoke-test
+    {{- include "gyazo.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image
+spec:
+  {{- include "gyazo.smokeJobSpec" . | nindent 2 }}
+{{- end }}
 {{- end }}

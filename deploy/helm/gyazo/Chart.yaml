@@ -3,6 +3,6 @@ name: gyazo
 description: gyazo-clone app (api, queue worker, autoscaling, scrape config, smoke test) on AKS
 type: application
 # Version of the chart itself: bump it when templates or default values change.
-version: 0.1.0
+version: 0.2.0
 # No appVersion: the images are pinned by digest in values.yaml, and one label could not
 # describe three images.

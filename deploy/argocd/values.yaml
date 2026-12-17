@@ -1,0 +1,136 @@
+# Argo CD (D-050).
+# Chart: argo-cd 10.20.12 (Argo CD v3.6.6) from https://argoproj.github.io/argo-helm, pinned
+# in README.md. Release: argocd, namespace argocd (namespace.yaml, applied first).
+#
+# One copy of each component, no login system, no public address. Four pods:
+#   controller   compares git with the cluster and applies the difference
+#   repo-server  clones the repo and runs `helm template`
+#   server       the web UI and API
+#   redis        cache; losing it only costs a re-render
+
+# No ClusterRoles. The chart's default lets the controller do anything in the whole cluster.
+# Here it gets one Role in gyazo instead (rbac.yaml).
+createClusterRoles: false
+
+crds:
+  install: true
+  keep: true # `helm uninstall` leaves them: deleting a CRD deletes every object of its kind
+
+global:
+  networkPolicy:
+    # Off here and on per component below, because the chart's policy for the server allows
+    # traffic from every pod in the cluster. namespace.yaml denies by default.
+    create: false
+
+configs:
+  cm:
+    admin.enabled: false # no password to store or rotate; changes go through git
+    users.anonymous.enabled: "true" # read-only, see rbac below
+    # Skip kinds the Role doesn't allow, instead of failing on them.
+    resource.respectRBAC: normal
+  params:
+    # Stop a sync that hangs, for example on a pod that never gets Ready. Until it ends,
+    # Argo CD won't deploy the next commit, and that may be the fix. Room for a rollout plus
+    # the smoke Job's 300 s limit.
+    controller.sync.timeout.seconds: "420"
+  rbac:
+    # Everyone who can reach the UI gets this role. The built-in role:readonly also allows
+    # pod logs, and ours contain image IDs, which work as links to the images.
+    policy.default: role:viewer
+    policy.csv: |
+      p, role:viewer, applications, get, */*, allow
+      p, role:viewer, projects, get, *, allow
+      p, role:viewer, clusters, get, *, allow
+  # Tells Argo CD to watch only namespace gyazo, and no cluster-wide objects. The chart
+  # stores this as a Secret, but it holds no credential: for this address Argo CD uses its
+  # own service account.
+  clusterCredentials:
+    in-cluster:
+      server: https://kubernetes.default.svc
+      namespaces: gyazo
+      config:
+        tlsClientConfig:
+          insecure: false
+
+# Sizes: starting estimates, see the sum in README.md. Measure after the install.
+controller:
+  networkPolicy:
+    create: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+      ephemeral-storage: 64Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+      ephemeral-storage: 512Mi
+
+repoServer:
+  networkPolicy:
+    create: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+      ephemeral-storage: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+      ephemeral-storage: 1Gi # the git clone and rendered charts
+  copyutil: # init container
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+
+server:
+  service:
+    type: ClusterIP # reached with kubectl port-forward only
+  resources:
+    requests:
+      cpu: 25m
+      memory: 96Mi
+      ephemeral-storage: 32Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+
+redis:
+  networkPolicy:
+    create: true
+  livenessProbe:
+    enabled: true # both are off in the chart
+  readinessProbe:
+    enabled: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+      ephemeral-storage: 16Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+      ephemeral-storage: 128Mi
+
+# One-off Job at install that creates the redis password inside the cluster.
+redisSecretInit:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# Not used: single sign-on, notifications, and generating Applications from templates.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
