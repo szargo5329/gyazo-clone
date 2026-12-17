@@ -7,6 +7,8 @@ from __future__ import annotations
 import io
 import itertools
 import json
+import socket
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -14,7 +16,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from azure.core import MatchConditions
 from azure.core.credentials import AzureNamedKeyCredential
-from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
+from azure.core.exceptions import (
+    HttpResponseError,
+    ResourceModifiedError,
+    ResourceNotFoundError,
+    ServiceResponseError,
+)
 from azure.core.pipeline.transport import HttpTransport
 from azure.data.tables import TableClient, TableEntity, UpdateMode
 from fastapi.testclient import TestClient
@@ -24,7 +31,7 @@ from prometheus_client import CollectorRegistry
 from gyazo_api import backfill_index, history
 from gyazo_api.backfill_index import backfill
 from gyazo_api.main import create_app
-from gyazo_api.storage import AzureStore, ImageRecord, index_row_key
+from gyazo_api.storage import INDEX_TIMEOUT, AzureStore, ImageRecord, index_row_key
 from gyazo_worker.metrics import WorkerMetrics
 from gyazo_worker.overview import Overview, OverviewStep
 from gyazo_worker.processor import ThumbnailProcessor
@@ -530,6 +537,49 @@ def test_backfill_never_touches_a_deleting_record(store):
     assert store._table.rows == before
 
 
+def test_backfill_removes_old_index_rows_without_a_record(client, store):
+    live, half = add(store, "A", 0), add(store, "B", 1)
+    store.mark_deleting(half)  # its row stays, so the owner can finish the delete
+    orphan = index_row_key("C" * 22, "2026-01-01T00:00:00+00:00")
+    recent = index_row_key("D" * 22, datetime.now(UTC).isoformat())
+    store.add_index(orphan)
+    store.add_index(recent)
+    before = dict(store._table.rows)
+    assert backfill(store)["index_orphaned"] == 1
+    assert store._table.rows == before
+    backfill(store, apply=True)
+    assert set(before) - set(store._table.rows) == {("idx", orphan)}
+    assert ids(client.get("/api/images", headers=AUTH)) == [half, live]
+    assert backfill(store)["index_orphaned"] == 0
+
+
+def test_backfill_looks_again_before_removing_an_index_row(store, monkeypatch):
+    """The record appears after the scan: its index row stays."""
+    old = "2026-01-01T00:00:00+00:00"
+    store.add_index(index_row_key("A" * 22, old))
+    rows = list(store.scan())
+    store.create_record(ImageRecord("A" * 22, "pending", "image/png", 1, old))
+    monkeypatch.setattr(store, "scan", lambda: iter(rows))
+    before = dict(store._table.rows)
+    assert backfill(store, apply=True)["index_orphaned"] == 1
+    assert store._table.rows == before
+
+
+def test_backfill_counts_failed_writes_and_goes_on(store):
+    add(store, "A", 0, index=False)
+    add(store, "B", 1, index=False)
+
+    def fail_once(op, key):
+        if op == "upsert":
+            store._table.before = lambda op, key: None
+            raise ConnectionError(f"url: {key}")
+
+    store._table.before = fail_once
+    counts = backfill(store, apply=True)
+    assert (counts["index_missing"], counts["failed"]) == (2, 1)
+    assert backfill(store)["index_missing"] == 1
+
+
 # --- the real SDK: headers, filters and error mapping ---------------------------------
 
 
@@ -537,13 +587,14 @@ class CannedTransport(HttpTransport):
     """Answers the real SDK client with fixed responses and records the requests."""
 
     def __init__(self, answers) -> None:
-        self.answers, self.requests = list(answers), []
+        self.answers, self.requests, self.options = list(answers), [], []
 
     def send(self, request, **kwargs):
         import requests
         from azure.core.pipeline.transport import RequestsTransportResponse
 
         self.requests.append(request)
+        self.options.append(kwargs)
         status, body, headers = self.answers.pop(0)
         raw = requests.Response()
         raw.status_code = status
@@ -619,10 +670,35 @@ def test_sdk_listing_sends_the_filter_and_page_size(store):
     assert query["$top"] == ["21"]
 
 
-def test_sdk_accepts_the_bounded_index_write(store):
+def test_sdk_index_write_is_one_bounded_attempt(store):
     store._table, transport = sdk_table(UPDATED)
     store.add_index("k")
     assert transport.requests[0].method == "PUT"
+    assert transport.options[0]["connection_timeout"] == INDEX_TIMEOUT
+    assert transport.options[0]["read_timeout"] == INDEX_TIMEOUT
+
+    # With any retry left, the SDK would sleep for the whole Retry-After here.
+    status, body, headers = sdk_error(503, "ServerBusy")
+    store._table, transport = sdk_table((status, body, headers | {"Retry-After": "60"}))
+    start = time.monotonic()
+    with pytest.raises(HttpResponseError):
+        store.add_index("k")
+    assert len(transport.requests) == 1 and time.monotonic() - start < 1
+
+
+def test_sdk_index_write_gives_up_on_a_silent_server(store):
+    """Real transport, against a local port that accepts connections and never answers."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        store._table = TableClient(
+            f"http://127.0.0.1:{server.getsockname()[1]}/acct",
+            "images",
+            credential=AzureNamedKeyCredential("acct", FAKE_KEY),
+        )
+        start = time.monotonic()
+        with pytest.raises(ServiceResponseError):
+            store.add_index("k")
+        elapsed = time.monotonic() - start
+    assert INDEX_TIMEOUT * 0.9 < elapsed < 2 * INDEX_TIMEOUT
 
 
 def test_signed_urls_forbid_caching(store):

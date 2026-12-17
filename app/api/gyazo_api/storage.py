@@ -48,6 +48,7 @@ DELETING = "deleting"  # status of a half-deleted image: public routes treat it 
 # What survives the first delete step: enough to finish a retry, nothing about the content.
 TOMBSTONE_FIELDS = ("content_type", "size", "created_at", "overview_key")
 CONFLICT_ATTEMPTS = 5  # re-reads when another writer changed the row in between
+INDEX_TIMEOUT = 2  # seconds, to connect and again to wait for the answer
 
 # Spans here carry fixed names and attributes only: never image IDs, blob names or URLs.
 _tracer = trace.get_tracer("gyazo_api.storage")
@@ -184,14 +185,15 @@ class AzureStore:
             return None
 
     def add_index(self, row_key: str) -> None:
-        # Bounded: it runs inside the upload request, which succeeds without it.
+        # Bounded to about 2 x INDEX_TIMEOUT: it runs inside the upload request, which
+        # succeeds without it. No retries: the SDK would also wait out a Retry-After header.
         with _tracer.start_as_current_span("table.upsert", kind=SpanKind.CLIENT):
             self._table.upsert_entity(
                 {"PartitionKey": INDEX_PARTITION, "RowKey": row_key},
                 mode=UpdateMode.REPLACE,
-                retry_total=1,
-                connection_timeout=5,
-                read_timeout=5,
+                retry_total=0,
+                connection_timeout=INDEX_TIMEOUT,
+                read_timeout=INDEX_TIMEOUT,
             )
 
     def list_index(self, after: str | None, page_size: int) -> Iterator[str]:

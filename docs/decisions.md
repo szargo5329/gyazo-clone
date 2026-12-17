@@ -1023,3 +1023,35 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
   - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing, but it was outside the pre-approved classes and should have been asked first.
   - **Untested:** a deploy triggered by a merge, self-heal, rollback by `git revert`, a failed smoke test, the emergency stop and the uninstall.
+
+## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Proposed (orchestrator, 2026-12-17 UTC); built, not deployed
+Kept at the end of the file and separate from the lifecycle-rule addendum under D-048, which covers old blob versions.
+- **Context:** D-048 left open the order of the delete steps, a retry after a partial failure, a worker job still running for the image, and the shared overview cache. The table's partition key is the random image ID, so it has no order to list by.
+- **Decision, listing:**
+  - Each upload also writes an index row in the same table: partition `idx`, row key = inverted upload time in ms + `_` + image ID, so the newest sorts first. Status and description are read from the image's own record, so they are always current. An index row without a record is skipped.
+  - **The page cursor is only the timestamp.** The row key contains the image ID, and the cursor travels in the URL, which reaches access logs. Uploads from the same millisecond stay on one page.
+  - **A failed index write doesn't fail the upload.** The image is stored and its link works; it is missing from the history until the backfill runs. The write gets one attempt with 2 s to connect and 2 s to wait for the answer. No SDK retry: with one left, the SDK also sleeps for a `Retry-After` header, so the delay had no fixed limit.
+- **Decision, delete:**
+  - First the record becomes a tombstone: status `deleting`, description removed. `/i/`, `/v/` and `/api/images/<id>` answer 404 from then on. Then the image, the thumbnail, the cached overview and the index row are deleted, and the record last. "Not found" is ignored at every step, so a retry resumes. The history shows a half-finished delete as "Finish deleting".
+  - **The cached overview is deleted even if an identical image exists.** That image has its own copy of the text; the cost is one model call if the same bytes are uploaded again. The worker stores the cache key on the record before the cache row can exist.
+  - **The worker never overwrites `deleting`.** Its record updates are conditional on the ETag. If the image is gone, it removes the thumbnail and cache row it may have written, and drops the job (`deleted` in `worker_jobs_total`).
+- **Decision, access and caching:** both routes check the key before they validate parameters or read storage. The key is a custom header and there is no CORS policy, so another site can't send the delete. Answers under `/i/` and `/api/` are `no-store`, and signed blob URLs ask Storage for `no-store` too. The UI says "You can't undo this from the app", not that the data is gone.
+- **Backfill (`python -m gyazo_api.backfill_index`, dry run unless `--apply`):** adds missing index rows, links older images to their cached overview by matching the text, and removes index rows that are over an hour old and have no record (checked again just before the delete).
+- **Rollout, in this order:**
+  1. The new worker image, in its own digest PR. An old worker writes without the ETag check: it can turn `deleting` back into `ready` and write the thumbnail again after a delete. It also never stores the cache key.
+  2. Once the new worker is the only one running: the new api image. No deletes before that.
+  3. An edge rate limit for the new routes, before launch (branch `infra/edge-api-limit`).
+  4. The backfill, with the owner's approval, because it writes live data. It comes after the api, so that uploads through the old api are covered, and before older images are deleted, or their cached text stays in the table.
+- **Rollback:** the old api doesn't know `deleting` and would treat such a record as a live image: its pages answer again, and the image too if its blob is still there. Finish open deletes before rolling the api back. Roll the api back before the worker, and delete nothing while an old worker runs. Index rows are harmless to the old code; uploads through the old api need the backfill again.
+- **Accepted limits:**
+  - If the worker crashes between writing a cached description and cleaning it up, during a delete, that description can stay in the table without a link to any image. The same goes for a cleanup that fails and is retried: by then the image bytes, which the key is made from, are gone. No route can read it.
+  - If two cache rows have the same text, the backfill can't tell which belongs to the image. It skips the link and reports `overview_key_unknown`; deleting that image leaves its cached text.
+  - If only the last step (the record) fails, the tombstone is no longer in the history. It holds no description. The backfill brings it back into the list.
+  - A delete between the record write and the index write of the same upload would leave an index row without an image. Nobody else has the ID at that point, so the upload path has no extra check; the list skips such a row and the backfill removes it.
+- **Alternatives:**
+  - Scan the whole table and sort: no index to keep in step, but it reads every row for every page.
+  - Azure's own continuation token as the cursor: it contains the row key, so the image ID.
+  - Keep the cached overview while another image uses it: needs reference counting to save about $0.002.
+  - Delete the record first: a failure after that leaves blobs that nothing points to.
+- **IAM and configuration:** nothing new. Both identities have Blob Data Contributor on the container and Table Data Contributor on the table (design-verified).
+- **Status:** unit and race tests pass locally against in-memory storage and the real SDK's error handling (**verified**). **Untested:** Azurite, real Azure Storage, a real browser, the backfill on real data, the rollout and the rollback.
