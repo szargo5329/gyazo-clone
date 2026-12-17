@@ -181,13 +181,16 @@ opens that PR itself (not built yet: it needs the owner's choice of token).
 ```sh
 git revert <commit>      # then open a PR and merge it
 ```
-Argo CD applies it within about three minutes. This doesn't undo data: stored images stay.
+Argo CD starts applying it within about five minutes (gaps of up to 259 s between its looks at git
+were seen on 2026-12-17; the v3.6.6 source allows about 300 s). This doesn't undo data: stored images stay.
 
 **Good to know:**
 - **A failed smoke test doesn't roll back** (design-verified). The new version keeps running and the sync says
   Failed. Argo CD retries once, then waits for a new commit. **Self-heal is off until then.**
 - **A pod that never gets Ready** takes no traffic, and the old pod keeps serving. The sync
-  is stopped after 7 minutes, and only then can Argo CD deploy your fix.
+  is stopped after 7 minutes, and only then can Argo CD deploy your fix. A sync stopped this way isn't
+  retried: the one retry is for syncs that fail by themselves (design-verified). Any other merge
+  while the bad version is on `main` starts another 7-minute wait.
 - **Each deploy's smoke test uploads an image,** so it pays for one or more AI overviews.
 - **Self-heal usually skips the smoke test, but not always** (design-verified, to be confirmed live):
   - Same commit as the last sync: Argo CD repairs only the objects that differ, and such a partial
