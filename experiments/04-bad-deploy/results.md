@@ -25,9 +25,9 @@ is the easy case. A version that passes its probes but fails the smoke test woul
 ## 1. Run log
 
 - **Approval:** the owner, in chat ("Yes, run it"; "yes, go"; orchestrator-reported, `run.log`).
-- **Script:** `run.sh` at commit `4c1a3f2`, with `DRIFT=0`.
-- **Reviews:** each of the three PRs was approved by a fresh reviewer and had green CI before its merge. The bad
-  one was merged only after `run.sh gate` said "gate open" (06:25:53; orchestrator-reported, the gate prints to the
+- **Script:** `run.sh` at commit `4c1a3f2`, with `DRIFT=0` (orchestrator-reported).
+- **Reviews:** each of the three PRs was approved by a fresh reviewer and had green CI before its merge
+  (orchestrator-reported; CI is visible on the PRs). The bad one was merged only after `run.sh gate` said "gate open" (06:25:53; orchestrator-reported, the gate prints to the
   terminal only).
 
 | Change | PR | Commit on `main` | api digest |
@@ -36,7 +36,7 @@ is the easy case. A version that passes its probes but fails the smoke test woul
 | Bad | #94 | `d48e160` | `sha256:` + 64 zeros |
 | Revert | #95 | `c734631` | same as good; the chart is identical (`run.log`) |
 
-**Deviation from the plan:** step 7, the manual change that Argo CD should undo, was skipped. It needs a command
+**Deviations:** no dashboard screenshot was taken; the metrics are saved as data. Step 7 of the plan, the manual change that Argo CD should undo, was skipped. It needs a command
 that asks the owner for permission, and the owner was asleep.
 
 ## 2. Timeline (verified: `merges.csv`, `argocd-controller.log`, `events-gyazo.tsv`, `state.jsonl`)
@@ -103,12 +103,12 @@ The revert was prepared and expected here. In a real incident, someone first has
 | ID | Verdict | Evidence |
 |---|---|---|
 | H4.1 good merge is deployed | **Confirmed** | Picked up after 94 s (limit 310), synced in 23 s (limit 90) |
-| H4.2 nobody notices the good deploy | **Confirmed** | 78 × 200 and 15 × 404 in that window |
+| H4.2 nobody notices the good deploy | **Confirmed** | 78 × 200 and 15 × 404, from 10 s before that sync started to 45 s after it ended |
 | H4.3 the bad merge does no harm | **Confirmed** | New pod only ever in `ErrImagePull` or `ImagePullBackOff`, old pod always Ready; 459 × 200 and 87 × 404 |
 | H4.4 Argo CD gives up after 420–435 s | **Confirmed** | 420 s, no retry, no smoke Job |
 | H4.5 the revert waits for that | **Confirmed** | Predicted 06:33:21–06:33:36 in `run.log` at 06:28:21, five minutes before. Started 06:33:21, finished 14 s later |
 | H4.6 no new pod for the rollback | **Confirmed** | The same pod from start to end of the bad phase, 0 restarts |
-| H4.7 nobody is alerted | **Confirmed** | No alert started during the run. Read once, right after the end |
+| H4.7 nobody is alerted | **Confirmed** | No alert started during the run. Read once, right after the end, so one that came later would be missed |
 | H4.8 self-heal within 10 s | **Inconclusive** | Step not run |
 | H4.9 almost no cost | **Confirmed** | 2 smoke Jobs, $0 of model tokens |
 
@@ -118,12 +118,14 @@ in H4.5 was tested: a revert merged less than 300 s after the bad sync started.
 ## 7. Lessons
 
 1. **Kubernetes protected the users, not Argo CD.** `maxUnavailable: 0` keeps the old pod until the new one is
-   Ready. Argo CD only noticed that the rollout didn't finish.
+   Ready (design-verified; the data shows that the old pod stayed). Argo CD only noticed that the rollout didn't finish.
 2. **A fast fix can still land slowly.** Argo CD saw the revert, but finishes or times out the running sync first.
-   Reverting faster would not have helped. The only lever is the 420 s timeout, and lowering it risks stopping
-   slow but healthy deploys.
+   Reverting faster would not have helped here. The setting that decides this is the 420 s timeout, and lowering
+   it risks stopping slow but healthy deploys. Ending the sync by hand is the emergency path (plan.md section 6,
+   untested).
 3. **A stuck deploy is silent.** With one pod still serving, no user-facing alert can fire. It needs its own alert.
-4. **Only the reviewer would have caught this.** Every required check passed with 64 zeros as the digest.
+4. **No automated check caught it.** Every required check on #94 passed with 64 zeros as the digest. Outside an
+   experiment, the reviewer has to notice.
 
 ## 8. Follow-ups
 
