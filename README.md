@@ -60,7 +60,7 @@ flowchart LR
 | [CI IAM guardrail test](docs/spec.md) (M1 known gaps, ABAC negative test) | Acting as the CI apply identity ([`abac-check.yml`](.github/workflows/abac-check.yml), run 45751807956): a self-grant and a non-allowlisted role were both denied by the ABAC condition, and an allowlisted grant to a workload identity succeeded. |
 | [SLO and runbook](observability/slo.md) | 99.5 % of edge requests over 30 days, multi-window burn-rate alerts, rules tested with `promtool` in CI. |
 
-Experiment 5 (model endpoint down) runs in M-AI; experiment 4 (bad deploy and rollback)
+[Experiment 5](experiments/05-model-down/results.md) (model endpoint down) ran in M-AI: uploads and links kept working, only the descriptions were missing (fast failure only; a slow or hanging model is untested); experiment 4 (bad deploy and rollback)
 runs in M6 ([`docs/spec.md`](docs/spec.md), success criterion 4).
 
 ## Tech stack
