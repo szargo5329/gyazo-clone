@@ -951,6 +951,26 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **IAM:** the API identity already has Blob and Table Data Contributor on its container and table, which covers a plain delete (design-verified). Deleting versions may need more; that, or a lifecycle rule, goes to the owner first.
 - **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
 
+### D-048 addendum (2026-12-17 UTC): a lifecycle rule removes old blob versions — Accepted (owner, in chat; orchestrator-reported); not applied yet
+- **Context:** This settles the "Open" item above. With versioning on, a delete or an overwrite keeps the old bytes as a previous version, and nothing removed those.
+- **Decision:** One `azurerm_storage_management_policy` in the storage module, with one rule: delete previous versions in the `images` container (originals and thumbnails) once they are more than 1 day old. It has no action on current versions, so images that were not deleted are not touched. Versioning and the 7-day soft delete stay as they are.
+- **Timing (from the docs, not measured):**
+  - A version's age counts from when its content was **written**, not from the delete ([policy structure](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-policy-structure), [versioning](https://learn.microsoft.com/azure/storage/blobs/versioning-overview)). An image uploaded 60 days ago and deleted today qualifies at the next run.
+  - The rule's delete is itself a soft delete, so the version stays recoverable for 7 more days ([soft delete](https://learn.microsoft.com/azure/storage/blobs/soft-delete-blob-overview)).
+  - Full erasure after a delete: about 7 days at best (older image, a run right after), about 8 for most images, about 9 for one deleted just after upload (1 day of age, up to a day until the next run, 7 days of soft delete). Azure gives no guaranteed run time, so 9 days is an estimate, not a limit. A new or changed policy can take 24 hours to start.
+  - Undo window for the bytes: at least 7 days from the delete, whatever the image's age.
+- **Undo is manual:** `Undelete Blob` brings back the versions, but none becomes current; one must then be copied over the blob. Do that promptly, because a restored version qualifies again at the next run. Only the app's identities hold a blob data role on the container today; the owner would need one first. The blob undo does not bring back the table row that D-048's delete also removes.
+- **First run:** it also removes the previous versions that exist today (more than 1 day old).
+- **`images/`, with the slash:** `images` alone would match every container whose name starts with it ([FAQ](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-policy-faq)).
+- **Cost and access:** policies and their deletes are free ([billing](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-overview#billing)), and stored data shrinks. No role change: ci-apply's Contributor on the resource group covers the write, ci-plan's Reader the refresh (design-verified).
+- **Alternatives:**
+  - *The API deletes versions itself:* needs `deleteBlobVersion`, which Storage Blob Data Contributor lacks; a wider role on an internet-facing pod.
+  - *Turn versioning off:* existing versions would stay, and overwrite protection would be weaker.
+  - *0 days:* allowed (the minimum), but saves at most a day.
+  - *A longer age:* delays erasure only for recent images, and gives older ones no longer undo, because age counts from the write. The soft-delete setting is what controls the undo window.
+- **Verified (read-only, 2026-12-17 UTC):** plan 1 to add, 0 to change, 0 to destroy. On the live account: no management policy yet, `images` is the only container, versioning on, soft delete 7 days, `Microsoft.Storage` registered.
+- **Untested:** the apply through CI, a policy run, the real time to erasure, and an undelete. **To check after the apply:** delete a test image, then confirm its version becomes soft-deleted and later disappears, and that a live image is unchanged.
+
 ## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Accepted (owner approved the install, 2026-12-17: "Yes, install it"; orchestrator-reported); installed 2026-12-17
 - **Context:** M5 replaces `kubectl apply -k` with a Helm chart (D-042). The objects already run in the cluster, the M3 baseline (D-027) must hold, and experiment 1 measured about 2.5 s of errors when the single api pod is deleted.
 - **Decision, layout:**
