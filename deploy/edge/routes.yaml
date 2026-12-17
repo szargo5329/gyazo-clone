@@ -95,7 +95,7 @@ spec:
             type: PathPrefix
             value: /api/images
           method: DELETE
-        # Backstop: the key on any path that no longer match (Exact, or a longer prefix)
+        # Backstop: the key on any path that no more specific match (Exact, or a longer prefix)
         # takes. Needed because the app also accepts /api/images%0A and /upload%0A: the "$" in
         # Starlette's route patterns matches before a trailing newline, and Envoy keeps %0A.
         - path:

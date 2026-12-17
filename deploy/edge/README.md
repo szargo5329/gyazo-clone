@@ -183,9 +183,16 @@ lim -H 'X-API-Key: fake' -X POST $H/upload     # 10, 401 (unchanged)
 lim $H/api/images/x                            # no limit header, 404 (unchanged)
 lim $H/healthz                                 # no limit header, 200 (unchanged)
 
+# The check that matters most: uploads must keep their own route and its large body limit.
+# Expect 401 (the fake key). 413 means /upload landed on api-owner and its 4 KiB cap: undo.
+head -c 100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -H 'X-API-Key: fake' -F 'file=@-;filename=a.png' $H/upload
+
 # 65 quick requests: 429 after about 60. Then the public route must still answer 404, not 429.
+# This uses up your own allowance: wait a minute before using the history page.
 for i in $(seq 1 65); do curl -s -o /dev/null -w '%{http_code} ' $H/api/images; done; echo
 lim $H/api/images/x
+
+# Last: one real upload (ShareX or the web page) must work.
 
 # Undo: these requests go back to the unlimited catch-all route, so not while the list and
 # delete routes are live.
