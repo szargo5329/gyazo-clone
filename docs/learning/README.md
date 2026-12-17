@@ -22,4 +22,4 @@ Every explanation ends with "Check yourself" (questions, answers below a line) a
 | File | Covers |
 |---|---|
 | [m3.md](m3.md) | M3, the first vertical slice on AKS: a ShareX upload's journey from your PC through DNS, the Azure load balancer, Envoy Gateway, the api, the queue and the worker to the Grafana dashboard; the RED dashboard panel by panel; experiment 1 (kill pod); M3 decisions D-024 to D-035 and known gaps. |
-| [m-ai.md](m-ai.md) | M-AI, the AI screenshot overview: where an upload meets the model (worker behind a queue, Azure OpenAI), what is sent and returned, prompt injection and secret removal (D-046), failure, cache and cost, keyless access, and what evals are and why the pass bar is 80%. Experiment 5 not yet run. |
+| [m-ai.md](m-ai.md) | M-AI, the AI screenshot overview: where an upload meets the model (worker behind a queue, Azure OpenAI), what is sent and returned, prompt injection and secret removal (D-046), failure, cache and cost, keyless access, what evals are and why the pass bar is 80%, and the experiment 5 model-down result. |

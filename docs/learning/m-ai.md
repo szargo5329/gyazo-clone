@@ -1,10 +1,10 @@
 # M-AI: how the AI screenshot overview works
 
-Sources: `app/worker/gyazo_worker/{overview,prompt,worker}.py`, `evals/`, D-043, D-046, `docs/m-ai-plan.md`. Experiment 5 (what happens when the model is down) is planned and its script is in review (PR #82). It has **not run**, so model-down behaviour below is unit-tested or design-verified only.
+Sources: `app/worker/gyazo_worker/{overview,prompt,worker}.py`, `evals/`, D-043, D-046, `docs/m-ai-plan.md`, and the model-down run, [experiment 5](../../experiments/05-model-down/results.md).
 
 ## 1. The big picture
 
-When someone uploads a screenshot, the app also asks an AI model for a two or three sentence description of it. The AI is a background step, not part of the upload. If the model is slow, down or wrong, the upload and the picture still work. One caveat: a job's own thumbnail is never late because of its own overview, but a slow model can hold a worker and delay the thumbnails of jobs queued behind it (D-045). Experiment 5 will measure that. The point of the milestone is to run the AI like any production dependency: limited, watched cost, a failure plan, a privacy stance, and a test suite that can block a bad change.
+When someone uploads a screenshot, the app also asks an AI model for a two or three sentence description of it. The AI is a background step, not part of the upload. If the model is slow, down or wrong, the upload and the picture still work. One caveat: a slow model could hold a worker and delay the thumbnails of jobs queued behind it (D-045). Experiment 5 found no delay when the model failed fast; a slow or hanging model is untested. The point of the milestone is to run the AI like any production dependency: limited, watched cost, a failure plan, a privacy stance, and a test suite that can block a bad change.
 
 ## 2. The path of one upload
 
@@ -54,7 +54,7 @@ The model's answer is untrusted input.
 
 Version 3 has the model list the secrets it sees, and code (`redact`) strips each from the description. Broken JSON, or a piece of a secret left behind, means no overview at all. Be precise about what was shown: in the prompt 3 runs the model itself kept the secrets out, so `redact` never had to act. It is a backstop proven only by unit tests, not by a live case (D-046). A secret the model doesn't list would still get through. The web page renders text as plain text only, so the AI can't inject markup. The image itself still shows the password to anyone with the link.
 
-**Failure, cache, cost.** One retry on rate limits or timeouts, then `overview_status=failed`; the thumbnail is unaffected. The same screenshot again hits a cache and costs nothing. Cost is limited by token caps, image downscaling, the upload rate limit, KEDA's worker maximum and a cost metric, and watched by hand. The $2 budget is a working budget that nothing enforces (D-045).
+**Failure, cache, cost.** One retry on rate limits or timeouts, then `overview_status=failed`; the thumbnail is unaffected. Experiment 5 (verified, synthetic traffic, one worker) broke the model address for about 8 minutes: all 24 uploads and thumbnails were fine, only the descriptions failed, and it recovered unaided. It also showed that failed descriptions are never retried and no alert covers them. The same screenshot again hits a cache and costs nothing. Cost is limited by token caps, image downscaling, the upload rate limit, KEDA's worker maximum and a cost metric, and watched by hand (about 1.4 cents of AI in that run). The $2 budget is a working budget that nothing enforces (D-045).
 
 ## 5. Evals
 
@@ -82,7 +82,7 @@ One call keeps the attack surface small and the cost predictable.
 
 ## Interview angle
 
-"Uploads go to a queue; a worker makes the thumbnail, then calls a vision model with a keyless Entra token. A model failure leaves the upload and picture working, though a slow model can delay other jobs' thumbnails, which experiment 5 will measure. I treat the output as untrusted: structured output, code that strips listed secrets as a backstop (so far proven by unit tests only, since the model kept them out itself), plain-text rendering, and a 30-case eval suite that is a required check and blocked a deliberately bad prompt."
+"Uploads go to a queue; a worker makes the thumbnail, then calls a vision model with a keyless Entra token. In a model-outage test every description failed for 8 minutes while uploads and thumbnails were fine (fast failure only). I treat the output as untrusted: structured output, code that strips listed secrets as a backstop (unit-tested only), plain-text rendering, and a 30-case eval suite that is a required check and blocked a deliberately bad prompt."
 
 Likely follow-up: "Why not just trust the prompt?" Answer: 3 of 3 leaks on prompt 1. A separate secrets field fixed it in practice (0 of 3), and the code step is the backstop behind it, tested but not yet seen acting live.
 
