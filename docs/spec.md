@@ -142,7 +142,7 @@ Known gaps:
 | Upload isn't atomic: if the table insert or enqueue fails after the blob write, an orphan blob (or a `pending` record with no job) is left. | orchestrator | M4 (janitor/expiry with the queue work) |
 | ~~The early body-size check trusts `Content-Length`; a lying client is still cut off at cap+1 bytes in the route, but Starlette may spool up to the real body.~~ Fixed in code (D-028): Envoy buffers `/upload` bodies and refuses anything over 10304Ki with 413 before the API sees it. **Verified locally** (k3s: limit exact to the byte, chunked and PUT included). Closed 2026-11-28. **Verified (live AKS):** a chunked `POST /upload` of 10,551,297 bytes (one byte over the cap, no `Content-Length`) from the owner's machine → 413. The exact-to-the-byte boundary and PUT were checked locally only. | orchestrator | Closed in M3 (live verification on AKS) |
 | No alerting on stuck jobs: a poison job retried about 2,300 times unnoticed (see lesson). Need an alert on queue message age / dequeue count. | orchestrator | M4 (SLO + alerts) |
-| No image retention policy: images are kept until teardown (storage soft-delete only). Screenshots often hold secrets, so decide how long images (and later overviews) live and enforce it (lifecycle rule or janitor). | orchestrator proposes, owner decides | M4 (janitor), and before M-AI stores any overview |
+| No image retention policy: images are kept until teardown (storage soft-delete only). Screenshots often hold secrets, so decide how long images (and later overviews) live and enforce it (lifecycle rule or janitor). **Partly covered (D-048 addendum, applied 2026-12-17; no policy run seen yet):** a lifecycle rule removes old versions of deleted or replaced images, estimated at about 9 days after the delete. Images nobody deletes are still kept until teardown. | orchestrator proposes, owner decides | M4 (janitor), and before M-AI stores any overview |
 | Egress allows TCP 443 to any host (D-027); no FQDN-level restriction. Exfiltration path if a pod is compromised. | orchestrator proposes, owner decides (cost) | M4 threat review (Cilium FQDN policy or firewall) |
 | ~~Cilium CIDR semantics untested: confirm the 443 rule does not allow in-cluster traffic (curl from the api pod to another pod/node IP on 443 must fail). Not run at the first deploy.~~ Closed 2026-11-27. **Verified:** Python socket connects from the api pod (`kubectl exec`): worker pod :443 and :8000, CoreDNS pod :443, node IP :443 and example.com:80 all TIMEOUT (dropped); blob storage :443 CONNECTED (control). | orchestrator | Closed in M3 |
 | Residual: the AKS API server endpoint is reachable from pods on 443 (Cilium treats it as outside the cluster, so the 443-anywhere rule admits it). Pods hold no Kubernetes token (automount off; the workload identity token's audience is Entra only), so they can reach it but not authenticate. | orchestrator | M4 threat review |
@@ -364,10 +364,10 @@ Known gaps:
 
 | Gap | Owner | Close by |
 |---|---|---|
-| `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). Proposed: close this with a deploy by merge and a rollback by `git revert` (experiment 4). | orchestrator; owner signs off M5 | M6, experiment 4 |
+| `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). A deploy by merge and a rollback by `git revert` are now verified instead ([experiment 4](../experiments/04-bad-deploy/results.md)). Proposed: close this gap. | owner signs off M5 | M5 sign-off |
 | The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
 | Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | M6 close, after the first deploy by merge |
-| Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6 close: remove the files once experiment 4 has proved rollback by `git revert` |
+| Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6 close: remove the files. Experiment 4 proved rollback by `git revert` on 2026-12-17, so this can go ahead |
 | ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
 | ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
 | The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
@@ -376,13 +376,16 @@ Known gaps:
 Acceptance: "Git commit → synced deploy; rollback documented".
 
 - **Verified (2026-12-17 03:04:53 to 03:05:14 UTC):** Argo CD adopted the running app and synced it to `main` 79f7daf. 96 of 96 public requests returned 200 meanwhile, at most 0.7 s apart, and the smoke hook passed all 15 checks (D-050).
-- **Documented, untested:** rollback by `git revert` (`deploy/argocd/README.md`).
+- **Verified (2026-12-17 06:20 to 06:34 UTC, [experiment 4](../experiments/04-bad-deploy/results.md)):** three merges deployed by Argo CD. A good version was live 117 s after its merge. A version with an image that doesn't exist never got traffic. Its `git revert` was live 323 s after the merge. 927 of 927 page requests returned 200.
+- **Documented:** rollback by `git revert` (`deploy/argocd/README.md`).
 
 Known gaps:
 
 | Gap | Owner | Close by |
 |---|---|---|
-| No deploy has been triggered by a merge yet; self-heal and rollback are untested. | orchestrator | M6 close, experiment 4 |
+| ~~No deploy has been triggered by a merge yet; rollback is untested.~~ **Closed 2026-12-17** (experiment 4). | orchestrator | Closed |
+| Self-heal is untested: that step of experiment 4 was not run. | orchestrator; owner has to allow the command | M6 close |
+| A pinned image digest that doesn't exist passes every required check (experiment 4). Proposed: a CI check against the registry. | orchestrator | M6 close, with the render-diff job |
 | CI doesn't open image-bump PRs yet; the token choice is open (D-050). | owner decides | M6 close |
 | Nobody is alerted when a sync or its smoke test fails. | orchestrator proposes, owner decides | M6 close |
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
@@ -391,3 +394,25 @@ Known gaps:
 | The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
 | The milestone explainer `docs/learning/m6.md` is not written. | tutor | M6 close |
+
+### M6b — built, not deployed (2026-12-17)
+Acceptance: "Without the key: 401, nothing listed or deleted. With it: all uploads listed, including ShareX; a deleted image's `/i/`, `/v/` and thumbnail are gone".
+
+Evidence so far (local tests only; details in the D-048 build addendum):
+- **Verified (tests, local):** without the key or with a wrong one, listing and deleting answer 401 without touching storage. With it, uploads are listed newest first and in pages. After a delete, `/i/`, `/v/` and `/api/images/<id>` answer 404, and the blobs and table rows are gone.
+- **Verified (tests, local):** a delete that fails at any of its five steps hides the image at once and finishes on a retry. A delete before any of a worker job's nine storage calls leaves nothing behind (real worker and API code, in-memory storage).
+- **Verified (tests, local):** web UI states and the delete confirmation, in jsdom, not in a browser.
+- **Design-verified:** no new IAM or configuration.
+- **Not yet tested end to end:** every part of the acceptance, through the public address, with a real ShareX upload.
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| Nothing has run against Azurite, real Azure Storage or a real browser (phone width, dialog focus, images with `no-store`). | orchestrator | Compose and browser check before the api is deployed; live check at M6b close |
+| The new routes have no edge rate limit. | orchestrator; owner approves the apply | First rollout step, before the worker and api images (branch `infra/edge-api-limit`) |
+| Uploads from before M6b are missing from the history until the backfill has run. Deleting an older image before that leaves its cached description in the table. | orchestrator runs it; owner approves | Last rollout step, after the api image and before any delete |
+| The rollout order is a written rule only: edge limit, worker image, api image, backfill, and no deletes until the new worker is the only one running and the backfill has run. So is finishing open deletes before an api rollback. | orchestrator | M6b deploy |
+| The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. | orchestrator | Before M6b close: delete a test image and check its version |
+| A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). | owner decides whether to accept | M6b close |
+| The milestone explainer `docs/learning/m6b.md` is not written. | tutor | M6b close |

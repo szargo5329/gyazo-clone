@@ -1,8 +1,9 @@
-// Two routes don't need a routing library: "/" uploads, "/v/<id>" shows one image.
+// Three routes don't need a routing library: "/" uploads, "/v/<id>" shows one image,
+// "/history" lists all uploads (owner key).
 
 import { useSyncExternalStore } from 'react'
 
-export type Route = { page: 'upload' } | { page: 'image'; id: string }
+export type Route = { page: 'upload' } | { page: 'history' } | { page: 'image'; id: string }
 
 const IMAGE_ID = /^[0-9A-Za-z]{22}$/ // same shape as the API's IDs (images.py)
 
@@ -11,6 +12,7 @@ export function isImageId(value: unknown): value is string {
 }
 
 export function parseRoute(pathname: string): Route {
+  if (pathname === '/history') return { page: 'history' }
   const id = /^\/v\/([^/]+)$/.exec(pathname)?.[1]
   return id === undefined ? { page: 'upload' } : { page: 'image', id }
 }

@@ -20,8 +20,9 @@ log = logging.getLogger("gyazo_worker.metrics")
 # error     transient failure, job left to reappear after the visibility timeout
 # invalid   not a decodable image: marked failed, job deleted
 # poison    gave up after MAX_ATTEMPTS: marked failed (or record gone), job deleted
+# deleted   the owner deleted the image meanwhile: leftovers removed, job deleted
 # malformed queue message that isn't a valid job: deleted unprocessed
-RESULTS = ("ok", "error", "invalid", "poison", "malformed")
+RESULTS = ("ok", "error", "invalid", "poison", "deleted", "malformed")
 
 # Thumbnails of images up to 10 MB: tens of ms to a few seconds, plus storage round trips.
 DURATION_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
@@ -35,7 +36,7 @@ class WorkerMetrics:
     def __init__(self, registry: CollectorRegistry = REGISTRY) -> None:
         self.jobs = Counter(
             "worker_jobs_total",
-            "Queue jobs handled, by result (ok, error, invalid, poison, malformed).",
+            "Queue jobs handled, by result (ok, error, invalid, poison, deleted, malformed).",
             ["result"],
             registry=registry,
         )

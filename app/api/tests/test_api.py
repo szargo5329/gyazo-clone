@@ -45,6 +45,7 @@ class FakeStore:
         self.blobs: dict[str, tuple[bytes, str]] = {}
         self.records: dict[str, ImageRecord] = {}
         self.queue: list[str] = []
+        self.index: list[str] = []
         self.healthy = True
         self.signing_works = True
 
@@ -53,6 +54,9 @@ class FakeStore:
 
     def create_record(self, record: ImageRecord) -> None:
         self.records[record.id] = record
+
+    def add_index(self, row_key: str) -> None:
+        self.index.append(row_key)
 
     def get_record(self, image_id: str) -> ImageRecord | None:
         return self.records.get(image_id)

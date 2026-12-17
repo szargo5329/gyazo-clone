@@ -3,7 +3,7 @@ import { readKey } from './storage'
 
 type Props = {
   open: boolean
-  /** Why the dialog opened by itself (an upload without a key, or a rejected key). */
+  /** Why the dialog opened by itself (a missing or rejected key). */
   reason: string | null
   onSave: (key: string) => void
   onClose: () => void
@@ -47,7 +47,7 @@ export function KeyDialog({ open, reason, onSave, onClose }: Props) {
               aria-describedby={reason ? 'key-reason key-help' : 'key-help'}
             />
           </label>
-          <small id="key-help">Only needed to upload. Anyone with a link can view the image.</small>
+          <small id="key-help">Needed to upload, see your history and delete. Anyone with a link can view the image.</small>
           <div className="acts">
             <button className="primary">Save key</button>
             <button type="button" className="quiet" onClick={onClose}>

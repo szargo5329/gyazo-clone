@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { DeleteImage } from './DeleteImage'
 import { Link } from './Link'
 import { OverviewText, Writing } from './Overview'
 import { UploadError, stillProcessing, waitForProcessing, type ImageStatus } from './api'
 import { imagePath, isImageId } from './router'
+import { readKey } from './storage'
 
 type Phase = 'working' | 'done' | 'missing' | 'error'
 
 /** One image. Mount it with key={id}: all state belongs to that image. */
-export function ImagePage({ id }: { id: string }) {
+export function ImagePage({ id, askForKey }: { id: string; askForKey: (reason: string, resume: () => void) => void }) {
   const valid = isImageId(id)
   const [status, setStatus] = useState<ImageStatus | null>(null)
   const [phase, setPhase] = useState<Phase>(valid ? 'working' : 'missing')
   const [attempt, setAttempt] = useState(0)
+  const [deleted, setDeleted] = useState(false)
 
   useEffect(() => {
     if (!valid) return
@@ -31,6 +34,15 @@ export function ImagePage({ id }: { id: string }) {
     setAttempt((n) => n + 1)
   }
 
+  if (deleted) {
+    return (
+      <Message title="Image deleted" alert>
+        <Link className="quiet" href="/history">
+          Go to your history
+        </Link>
+      </Message>
+    )
+  }
   if (phase === 'missing') {
     return (
       <Message title="Image not found">
@@ -77,6 +89,9 @@ export function ImagePage({ id }: { id: string }) {
             <a className="quiet" href={`/i/${id}`} target="_blank" rel="noreferrer">
               Open image only
             </a>
+            {readKey() && (
+              <DeleteImage id={id} text="Delete" askForKey={askForKey} onDeleted={() => setDeleted(true)} />
+            )}
           </div>
         </section>
         {status && <Details status={status} />}

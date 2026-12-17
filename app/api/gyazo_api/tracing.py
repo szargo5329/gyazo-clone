@@ -16,7 +16,8 @@ What is recorded (privacy; checked by the security review):
   captured (the capture env vars are removed before instrumenting), so X-API-Key never
   reaches a span; bodies never do.
 - Manual spans: "queue.publish" (PRODUCER) and the storage writes ("blob.upload",
-  "table.insert"), with fixed attributes only: no image IDs, blob names or SAS URLs.
+  "table.insert", "table.delete", ...), with fixed attributes only: no image IDs, blob names
+  or SAS URLs.
 - Azure SDK and HTTP-client auto-instrumentation is OFF: azure-core puts the request URL
   (blob path / table key, i.e. the image ID) into url.full after the span has started,
   where a processor can no longer rewrite it. The manual spans above replace it.

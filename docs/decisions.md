@@ -965,6 +965,27 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **IAM:** the API identity already has Blob and Table Data Contributor on its container and table, which covers a plain delete (design-verified). Deleting versions may need more; that, or a lifecycle rule, goes to the owner first.
 - **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
 
+### D-048 addendum (2026-12-17 UTC): a lifecycle rule removes old blob versions — Accepted (owner, in chat; orchestrator-reported); applied 2026-12-17 13:13 UTC
+- **Context:** This settles the "Open" item above. With versioning on, a delete or an overwrite keeps the old bytes as a previous version, and nothing removed those.
+- **Decision:** One `azurerm_storage_management_policy` in the storage module, with one rule: delete previous versions in the `images` container (originals and thumbnails) once they are more than 1 day old. It has no action on current versions, so images that were not deleted are not touched. Versioning and the 7-day soft delete stay as they are.
+- **Timing (from the docs, not measured):**
+  - A version's age counts from when its content was **written**, not from the delete ([policy structure](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-policy-structure), [versioning](https://learn.microsoft.com/azure/storage/blobs/versioning-overview)). An image uploaded 60 days ago and deleted today qualifies at the next run.
+  - The rule's delete is itself a soft delete, so the version stays recoverable for 7 more days ([soft delete](https://learn.microsoft.com/azure/storage/blobs/soft-delete-blob-overview)).
+  - Full erasure after a delete: about 7 days at best (older image, a run right after), about 8 for most images, about 9 for one deleted just after upload (1 day of age, up to a day until the next run, 7 days of soft delete). Azure gives no guaranteed run time, so 9 days is an estimate, not a limit. A new or changed policy can take 24 hours to start.
+  - Undo window for the bytes: at least 7 days from the delete, whatever the image's age.
+- **Undo is manual:** `Undelete Blob` brings back the versions, but none becomes current; one must then be copied over the blob. Do that promptly, because a restored version qualifies again at the next run. Only the app's identities hold a blob data role on the container today; the owner would need one first. The blob undo does not bring back the table row that D-048's delete also removes.
+- **First run:** it also removes the previous versions that exist today (more than 1 day old).
+- **`images/`, with the slash:** `images` alone would match every container whose name starts with it ([FAQ](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-policy-faq)).
+- **Cost and access:** policies and their deletes are free ([billing](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-overview#billing)), and stored data shrinks. No role change: ci-apply's Contributor on the resource group covers the write, ci-plan's Reader the refresh (design-verified).
+- **Alternatives:**
+  - *The API deletes versions itself:* needs `deleteBlobVersion`, which Storage Blob Data Contributor lacks; a wider role on an internet-facing pod.
+  - *Turn versioning off:* existing versions would stay, and overwrite protection would be weaker.
+  - *0 days:* allowed (the minimum), but saves at most a day.
+  - *A longer age:* delays erasure only for recent images, and gives older ones no longer undo, because age counts from the write. The soft-delete setting is what controls the undo window.
+- **Verified (read-only, 2026-12-17 UTC):** plan 1 to add, 0 to change, 0 to destroy. On the live account: no management policy yet, `images` is the only container, versioning on, soft delete 7 days, `Microsoft.Storage` registered.
+- **Verified (2026-12-17 13:13 UTC):** apply run 50060554578 (commit `a689eb2`): 1 added, 0 changed, 0 destroyed. `az storage account management-policy show` returns the rule: enabled, versions only, over 1 day old, `images/`, block blobs.
+- **Untested:** a policy run, the real time to erasure, and an undelete. **Still to check:** delete a test image, then confirm its version becomes soft-deleted and later disappears, and that a live image is unchanged.
+
 ## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Accepted (owner approved the install, 2026-12-17: "Yes, install it"; orchestrator-reported); installed 2026-12-17
 - **Context:** M5 replaces `kubectl apply -k` with a Helm chart (D-042). The objects already run in the cluster, the M3 baseline (D-027) must hold, and experiment 1 measured about 2.5 s of errors when the single api pod is deleted.
 - **Decision, layout:**
@@ -1036,4 +1057,39 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Auto-sync on at 03:04:53: Synced, Healthy and Succeeded at 03:05:14 with no retry. The api and worker restarted once and replicas stayed at 1. The PostSync smoke Job passed all 15 checks, and the controller logged no `forbidden` lines.
   - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
   - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing, but it was outside the pre-approved classes and should have been asked first.
-  - **Untested:** a deploy triggered by a merge, self-heal, rollback by `git revert`, a failed smoke test, the emergency stop and the uninstall.
+  - Experiment 4 (2026-12-17 06:19 to 06:35, [results](../experiments/04-bad-deploy/results.md)): a deploy by merge, a bad image and the rollback by `git revert` are **verified**. A revert waits until the running sync has ended or timed out (420 s).
+  - **Untested:** self-heal, a failed smoke test, the emergency stop and the uninstall.
+
+## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Proposed (orchestrator, 2026-12-17 UTC); built, not deployed
+Kept at the end of the file and separate from the lifecycle-rule addendum under D-048, which covers old blob versions.
+- **Context:** D-048 left open the order of the delete steps, a retry after a partial failure, a worker job still running for the image, and the shared overview cache. The table's partition key is the random image ID, so it has no order to list by.
+- **Decision, listing:**
+  - Each upload also writes an index row in the same table: partition `idx`, row key = inverted upload time in ms + `_` + image ID, so the newest sorts first. Status and description are read from the image's own record, so they are always current. An index row without a record is skipped.
+  - **The page cursor is only the timestamp.** The row key contains the image ID, and the cursor travels in the URL, which reaches access logs. Uploads from the same millisecond stay on one page.
+  - **A failed index write doesn't fail the upload.** The image is stored and its link works; it is missing from the history until the backfill runs. The write gets one attempt with 2 s to connect and 2 s to wait for the answer. No SDK retry: with one left, the SDK also sleeps for a `Retry-After` header, so the delay had no fixed limit. The 2 s limits cover the table request itself, not a DNS lookup or an Entra token refresh before it.
+- **Decision, delete:**
+  - First the record becomes a tombstone: status `deleting`, description removed. `/i/`, `/v/` and `/api/images/<id>` answer 404 from then on. Then the image, the thumbnail, the cached overview and the index row are deleted, and the record last. "Not found" is ignored at every step, so a retry resumes. The history shows a half-finished delete as "Finish deleting".
+  - **The cached overview is deleted even if an identical image exists.** That image has its own copy of the text; the cost is one model call if the same bytes are uploaded again. The worker stores the cache key on the record before the cache row can exist.
+  - **The worker never overwrites `deleting`.** Its record updates are conditional on the ETag. If the image is gone, it removes the thumbnail and cache row it may have written, and drops the job (`deleted` in `worker_jobs_total`).
+- **Decision, access and caching:** both routes check the key before they validate parameters or read storage. The key is a custom header and there is no CORS policy, so another site can't send the delete. Answers under `/i/` and `/api/` are `no-store`, and signed blob URLs ask Storage for `no-store` too. The UI says "You can't undo this from the app", not that the data is gone.
+- **Backfill (`python -m gyazo_api.backfill_index`, dry run unless `--apply`):** adds missing index rows, links older images to their cached overview by matching the text, and removes index rows that are over an hour old and have no record (checked again just before the delete).
+- **Rollout, in this order:**
+  1. The edge rate limit for the new routes (branch `infra/edge-api-limit`). It must be live before an api that can list and delete.
+  2. The new worker image, in its own digest PR. An old worker writes without the ETag check: it can turn `deleting` back into `ready` and write the thumbnail again after a delete. It also never stores the cache key.
+  3. Once the new worker is the only one running: the new api image.
+  4. The backfill, with the owner's approval, because it writes live data. It comes after the api, so that uploads through the old api are covered.
+
+  **No deletes until the new worker is the only one running and the backfill has run.** Without the backfill, the cached text of a deleted older image stays in the table.
+- **Rollback:** the old api doesn't know `deleting` and would treat such a record as a live image: its pages answer again, and the image too if its blob is still there. Finish open deletes before rolling the api back. Roll the api back before the worker, and delete nothing while an old worker runs. Index rows are harmless to the old code; uploads through the old api need the backfill again.
+- **Accepted limits:**
+  - If the worker crashes between writing a cached description and cleaning it up, during a delete, that description can stay in the table without a link to any image. The same goes for a cleanup that fails and is retried: by then the image bytes, which the key is made from, are gone. No route can read it.
+  - If two cache rows have the same text, the backfill can't tell which belongs to the image. It skips the link and reports `overview_key_unknown`; deleting that image leaves its cached text.
+  - If only the last step (the record) fails, the tombstone is no longer in the history. It holds no description. The backfill brings it back into the list.
+  - A delete between the record write and the index write of the same upload would leave an index row without an image. Nobody else has the ID at that point, so the upload path has no extra check; the list skips such a row and the backfill removes it.
+- **Alternatives:**
+  - Scan the whole table and sort: no index to keep in step, but it reads every row for every page.
+  - Azure's own continuation token as the cursor: it contains the row key, so the image ID.
+  - Keep the cached overview while another image uses it: needs reference counting to save about $0.002.
+  - Delete the record first: a failure after that leaves blobs that nothing points to.
+- **IAM and configuration:** nothing new. Both identities have Blob Data Contributor on the container and Table Data Contributor on the table (design-verified).
+- **Status:** unit and race tests pass locally against in-memory storage and the real SDK's error handling (**verified**). **Untested:** Azurite, real Azure Storage, a real browser, the backfill on real data, the rollout and the rollback.
