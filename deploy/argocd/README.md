@@ -1,8 +1,9 @@
 # deploy/argocd: GitOps with Argo CD (M6)
 
-> **Status: draft, nothing installed.** The files render and pass the checks listed at the end.
+> **Status: not installed yet.** The files render and pass the checks listed at the end.
 > Steps marked **[OWNER]** change the cluster or GitHub and need the owner's approval each
-> time: D-038 doesn't cover Helm or Argo CD.
+> time: D-050 records the approval for the first install and
+> for routine merges that Argo CD then deploys.
 
 ## What GitOps is
 Today someone runs `helm upgrade` to deploy: a **push**. With GitOps, a program inside the
