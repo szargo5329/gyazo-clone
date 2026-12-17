@@ -1,0 +1,26 @@
+06:19:15 run 4-20261217T061902Z at commit 4c1a3f23d38eb26b145e823571cb5f163d940b9e; good digest sha256:b7b8a6da416f60a9e42f3bf225f69e9690dc99fb7d949d4792e2f9c3516b82ca; approval: Yes, run it (2026-12-17 UTC); yes, go
+06:20:15 READY 1: merge the GOOD PR now
+06:20:45 ok: good change on main
+06:20:53 good change is on main: bed3cfb, PR 91, merged 06:20:44
+06:22:21 ok: Argo CD started syncing it
+06:22:50 ok: that sync ended
+06:22:50 ok: the good version is live, smoke test passed
+06:22:50 ok: one Ready api pod on the good digest
+06:23:50 READY 2: open the BAD PR. When CI is green and it is reviewed, run 'run.sh gate', then merge it
+06:25:58 ok: bad change on main, or a reason to stop
+06:26:02 bad change is on main: d48e160, PR 94, merged 06:25:56
+06:26:24 ok: Argo CD started syncing it
+06:26:24 bad sync started 06:26:21; Argo CD should stop it at 06:33:21
+06:26:24 best case for the revert: merged by 06:31:21
+06:26:24 ok: new pod can't pull its image, old pod still Ready
+06:26:24 READY 3: open the REVERT PR, merge it when CI is green and reviewed
+06:28:14 ok: revert on main
+06:28:21 revert change is on main: c734631, PR 95, merged 06:28:12
+06:28:21 PREDICTION: revert sync starts between 06:33:21 and 06:33:36, finished by 06:34:36 (merged early enough: waits for the sync timeout only)
+06:28:22 chart is identical to the good commit
+06:33:25 ok: Argo CD started syncing the revert
+06:33:41 ok: that sync ended
+06:33:42 ok: the revert is live, smoke test passed
+06:33:42 ok: one Ready api pod on the good digest
+06:34:42 done: the merge freeze can end
+06:34:54 finished with exit code 0; data in experiments/04-bad-deploy/data/4-20261217T061902Z

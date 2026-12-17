@@ -60,8 +60,8 @@ flowchart LR
 | [CI IAM guardrail test](docs/spec.md) (M1 known gaps, ABAC negative test) | Acting as the CI apply identity ([`abac-check.yml`](.github/workflows/abac-check.yml), run 45751807956): a self-grant and a non-allowlisted role were both denied by the ABAC condition, and an allowlisted grant to a workload identity succeeded. |
 | [SLO and runbook](observability/slo.md) | 99.5 % of edge requests over 30 days, multi-window burn-rate alerts, rules tested with `promtool` in CI. |
 
-[Experiment 5](experiments/05-model-down/results.md) (model endpoint down) ran in M-AI: uploads and links kept working, only the descriptions were missing (fast failure only; a slow or hanging model is untested); experiment 4 (bad deploy and rollback)
-runs in M6 ([`docs/spec.md`](docs/spec.md), success criterion 4).
+[Experiment 5](experiments/05-model-down/results.md) (model endpoint down) ran in M-AI: uploads and links kept working, only the descriptions were missing (fast failure only; a slow or hanging model is untested).
+[Experiment 4](experiments/04-bad-deploy/results.md) (bad deploy and rollback) ran in M6: a version with a missing image never got traffic, and `git revert` was live 5 min 23 s after its merge, most of it spent waiting for Argo CD's sync timeout.
 
 ## Tech stack
 
@@ -108,8 +108,8 @@ Target: all required milestones, including the demo and verified teardown, by 20
 | M3 | First vertical slice on AKS, metrics, experiment 1 | Done with gaps 2026-12-05 |
 | M4 | Queue + KEDA worker, traces, SLO + alerts, experiments 2–3 | Done with gaps 2026-12-12 |
 | M-AI | AI screenshot overview, evals in CI, experiment 5 | In progress ([plan](docs/m-ai-plan.md)) |
-| M5 | Helm chart replaces the raw manifests | In progress: chart live 2026-12-17, upgrade and rollback untested |
-| M6 | ArgoCD GitOps, experiment 4 | In progress: ArgoCD live 2026-12-17, experiment 4 pending |
+| M5 | Helm chart replaces the raw manifests | In progress: chart live 2026-12-17, deploys and rollbacks go through Argo CD; sign-off open |
+| M6 | ArgoCD GitOps, experiment 4 | In progress: ArgoCD live 2026-12-17, experiment 4 done except self-heal |
 | M7 | Loki logs | Dropped (D-042) |
 | M8 | Ansible-configured self-hosted runner VM | Pending |
 | M9 | README, write-ups, demo, teardown | Pending |

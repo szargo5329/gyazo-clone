@@ -951,7 +951,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **IAM:** the API identity already has Blob and Table Data Contributor on its container and table, which covers a plain delete (design-verified). Deleting versions may need more; that, or a lifecycle rule, goes to the owner first.
 - **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
 
-### D-048 addendum (2026-12-17 UTC): a lifecycle rule removes old blob versions — Accepted (owner, in chat; orchestrator-reported); not applied yet
+### D-048 addendum (2026-12-17 UTC): a lifecycle rule removes old blob versions — Accepted (owner, in chat; orchestrator-reported); applied 2026-12-17 13:13 UTC
 - **Context:** This settles the "Open" item above. With versioning on, a delete or an overwrite keeps the old bytes as a previous version, and nothing removed those.
 - **Decision:** One `azurerm_storage_management_policy` in the storage module, with one rule: delete previous versions in the `images` container (originals and thumbnails) once they are more than 1 day old. It has no action on current versions, so images that were not deleted are not touched. Versioning and the 7-day soft delete stay as they are.
 - **Timing (from the docs, not measured):**
@@ -969,7 +969,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - *0 days:* allowed (the minimum), but saves at most a day.
   - *A longer age:* delays erasure only for recent images, and gives older ones no longer undo, because age counts from the write. The soft-delete setting is what controls the undo window.
 - **Verified (read-only, 2026-12-17 UTC):** plan 1 to add, 0 to change, 0 to destroy. On the live account: no management policy yet, `images` is the only container, versioning on, soft delete 7 days, `Microsoft.Storage` registered.
-- **Untested:** the apply through CI, a policy run, the real time to erasure, and an undelete. **To check after the apply:** delete a test image, then confirm its version becomes soft-deleted and later disappears, and that a live image is unchanged.
+- **Verified (2026-12-17 13:13 UTC):** apply run 50060554578 (commit `a689eb2`): 1 added, 0 changed, 0 destroyed. `az storage account management-policy show` returns the rule: enabled, versions only, over 1 day old, `images/`, block blobs.
+- **Untested:** a policy run, the real time to erasure, and an undelete. **Still to check:** delete a test image, then confirm its version becomes soft-deleted and later disappears, and that a live image is unchanged.
 
 ## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Accepted (owner approved the install, 2026-12-17: "Yes, install it"; orchestrator-reported); installed 2026-12-17
 - **Context:** M5 replaces `kubectl apply -k` with a Helm chart (D-042). The objects already run in the cluster, the M3 baseline (D-027) must hold, and experiment 1 measured about 2.5 s of errors when the single api pod is deleted.
@@ -1042,7 +1043,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Auto-sync on at 03:04:53: Synced, Healthy and Succeeded at 03:05:14 with no retry. The api and worker restarted once and replicas stayed at 1. The PostSync smoke Job passed all 15 checks, and the controller logged no `forbidden` lines.
   - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
   - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing, but it was outside the pre-approved classes and should have been asked first.
-  - **Untested:** a deploy triggered by a merge, self-heal, rollback by `git revert`, a failed smoke test, the emergency stop and the uninstall.
+  - Experiment 4 (2026-12-17 06:19 to 06:35, [results](../experiments/04-bad-deploy/results.md)): a deploy by merge, a bad image and the rollback by `git revert` are **verified**. A revert waits until the running sync has ended or timed out (420 s).
+  - **Untested:** self-heal, a failed smoke test, the emergency stop and the uninstall.
 
 ## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Proposed (orchestrator, 2026-12-17 UTC); built, not deployed
 Kept at the end of the file and separate from the lifecycle-rule addendum under D-048, which covers old blob versions.
