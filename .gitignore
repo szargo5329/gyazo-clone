@@ -37,3 +37,7 @@ infra/terraform/modules/**/.terraform.lock.hcl
 
 # Agent worktrees (git worktree checkouts inside the repo)
 .claude/worktrees/
+
+# Eval run output (uploaded as a CI artifact); only the history is committed
+evals/results/*
+!evals/results/history.csv
