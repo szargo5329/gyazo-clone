@@ -13,7 +13,9 @@ client ──► pip-gyazo-dev (static, DNS label) ──► Azure LB ──► 
 - **cert-manager v1.21.3** gets a Let's Encrypt certificate through an HTTP-01 challenge
   served by the same Gateway (the analogue of ACM, except we run the issuer ourselves).
 - At the gateway, `/upload` gets a request-body cap (10 MiB + 64 KiB, buffered) and a
-  per-client-IP rate limit (10/minute). Every HTTP request is redirected to HTTPS (308).
+  per-client-IP rate limit (10/minute). The owner's routes (list `/api/images`, delete, and
+  any other request with an `X-API-Key` header) get 60/minute per client IP and a 4 KiB body
+  cap. Every HTTP request is redirected to HTTPS (308).
 - **Clients must use `https://`.** The redirect is for browsers. ShareX and any other API
   client must be configured with the https URL: a plain-http upload has already sent the
   `X-API-Key` header in cleartext by the time the 308 comes back.
@@ -26,8 +28,8 @@ client ──► pip-gyazo-dev (static, DNS label) ──► Azure LB ──► 
 | `gatewayclass.yaml` | EnvoyProxy `public-proxy` (1 replica, resources, LoadBalancer Service bound to `pip-gyazo-dev`, `externalTrafficPolicy: Local`) and GatewayClass `eg` |
 | `gateway.yaml` | Gateway `edge/public` (listeners http:80 and https:443, TLS from Secret `gyazo-tls`), ClientTrafficPolicy (header size, timeouts), HTTP→HTTPS redirect route |
 | `clusterissuers.yaml` | ClusterIssuers `letsencrypt-staging` and `letsencrypt-prod`, HTTP-01 via the Gateway's http listener |
-| `routes.yaml` | HTTPRoutes `gyazo/api` (everything) and `gyazo/api-upload` (exact `/upload`) |
-| `policies.yaml` | BackendTrafficPolicy on `api-upload`: body limit + per-IP rate limit |
+| `routes.yaml` | HTTPRoutes `gyazo/api` (everything else), `gyazo/api-upload` (exact `/upload`) and `gyazo/api-owner` (list, delete, any other request with the owner key) |
+| `policies.yaml` | BackendTrafficPolicies on `api-upload` and `api-owner`: body limit + per-IP rate limit |
 | `values/envoy-gateway.yaml`, `values/cert-manager.yaml` | Helm values (not part of the kustomization) |
 | `kustomization.yaml` | The manifests above, common labels |
 
@@ -148,6 +150,48 @@ kubectl -n gyazo logs deploy/api --tail=5
 OWNER_API_KEY=<key> PUBLIC_BASE_URL=https://$H uv run python scripts/smoke.py https://$H
 ```
 
+## Owner-route limit (before history and delete go live)
+Adds HTTPRoute and BackendTrafficPolicy `gyazo/api-owner` (D-028 addendum). **Needs the
+owner's approval:** `deploy/edge` is outside the standing approval (D-038). Run it before the
+api image with the list and delete routes (D-048) is deployed. No pod restarts are expected:
+Envoy gets the new routes from the controller.
+
+```sh
+# Clean checkout of main. Expect exactly two new objects, both named api-owner.
+# Anything else in the diff: stop.
+kubectl diff -k deploy/edge
+
+# -k, not -f on single files: those lack the common labels, so -f would remove them from the
+# live objects. Other objects may print "configured"; the diff above is what counts.
+kubectl apply -k deploy/edge
+
+# Accepted=True on both; ResolvedRefs=True on the route
+kubectl -n gyazo get httproute api-owner -o jsonpath='{.status.parents[*].conditions}'; echo
+kubectl -n gyazo get backendtrafficpolicy api-owner -o jsonpath='{.status.ancestors[*].conditions}'; echo
+
+# From outside. No real key needed: the limit runs before the app. The status depends on
+# whether the list and delete routes are live yet; the x-ratelimit-limit header is the check.
+H=https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
+lim() { curl -s -o /dev/null -D - "$@" | tr -d '\r' | grep -iE '^HTTP|^x-ratelimit-limit'; }
+lim $H/api/images                              # 60
+lim $H/api/image%73                            # 60 (encoded letter)
+lim -X DELETE $H/api/images/x                  # 60
+lim -X DELETE $H/api/images/x/                 # 60 (trailing slash)
+lim -H 'X-API-Key: fake' $H/api/images%0A      # 60 (backstop)
+lim -H 'X-API-Key: fake' -X POST $H/upload%0A  # 60 (backstop)
+lim -H 'X-API-Key: fake' -X POST $H/upload     # 10, 401 (unchanged)
+lim $H/api/images/x                            # no limit header, 404 (unchanged)
+lim $H/healthz                                 # no limit header, 200 (unchanged)
+
+# 65 quick requests: 429 after about 60. Then the public route must still answer 404, not 429.
+for i in $(seq 1 65); do curl -s -o /dev/null -w '%{http_code} ' $H/api/images; done; echo
+lim $H/api/images/x
+
+# Undo: these requests go back to the unlimited catch-all route, so not while the list and
+# delete routes are live.
+kubectl -n gyazo delete httproute/api-owner backendtrafficpolicy/api-owner
+```
+
 ## Troubleshooting
 - **Gateway has no address, Envoy Service stays `<pending>`:** run
   `kubectl -n envoy-gateway-system describe svc -l gateway.envoyproxy.io/owning-gateway-name=public`.
@@ -204,7 +248,7 @@ failed or repeated one, uses the `azure.com` budget shared with every Azure cust
    switch back to staging and use the D-011 fallback (own domain + Azure DNS zone).
 
 ## Rollback and uninstall
-- **Take the app off the internet, keep everything else:** `kubectl -n gyazo delete httproute api api-upload`.
+- **Take the app off the internet, keep everything else:** `kubectl -n gyazo delete httproute api api-upload api-owner`.
   The Gateway keeps its IP; requests get 404.
 - **Remove the edge configuration:** delete the objects one by one rather than
   `kubectl delete -k deploy/edge`, which would also delete the three namespaces (and with

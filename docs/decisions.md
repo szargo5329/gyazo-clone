@@ -379,6 +379,20 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - **Changed:** the Gateway annotation now names `letsencrypt-prod` (step 2 of "Staging to production"); production issuance is **untested** until it is applied.
   - **Still untested:** the negative NetworkPolicy case on AKS (a non-proxy pod refused), the ACME solver pod's Pod Security on AKS beyond being admitted, stop/start, image digest pinning.
   - **New finding:** the proxy pod didn't fit on one node next to the managed Prometheus add-on (CPU requests 98%); the autoscaler added a second system node. Cost decision tracked in the M3 known gaps.
+- **Addendum (2026-12-16): limits for the owner's routes — Proposed; not applied, needs the owner's approval.**
+  - **Context:** D-048 adds `GET /api/images` (list) and `DELETE /api/images/<id>` behind the owner key. At the edge they would fall through to route `api`, which has no limit, so key guessing would be unthrottled, and the key can now list and delete everything (security review of `feat/history-delete`).
+  - **Decision:** HTTPRoute and BackendTrafficPolicy `gyazo/api-owner`: 60 requests per minute per client IP and a 4 KiB body cap. Three matches: exact `/api/images`; `DELETE` under `/api/images`; and any other request with an `X-API-Key` header. The public `GET /api/images/<id>` and the existing routes keep their behaviour.
+  - **Why the header match:** the app also accepts `/api/images%0A` and `/upload%0A` (the `$` in Starlette's route patterns matches before a trailing newline), and Envoy doesn't treat those as the exact paths. So the key could already be guessed without a limit through `/upload%0A`. The header match closes both, and covers later routes that use the same header.
+  - **Why 60:** deleting takes two clicks and a wait, and a history page holds 20 images, so one person stays below one request per second. Each match counts separately, so with `/upload` a guesser gets at most 190 tries per minute per IP, hopeless against a random 32-byte key.
+  - **Alternatives:**
+    - Only the two path matches: leaves the `%0A` paths open.
+    - Only the header match: simpler, with one bucket, but then nothing on these paths is limited without the header, and the limit rests on one match.
+    - A limit on the catch-all route: would also throttle page loads and the image page's polling.
+    - 10 per minute, as for `/upload`: too low for deleting a page of images.
+    - Rejecting a trailing newline in the app: worth doing too, but it is an app change and doesn't limit anything.
+  - **Risks:** per IP only, so many addresses multiply the tries. People behind one NAT address share the buckets. An upload sent to `/upload%0A` now gets 413 above 4 KiB; no known client does that.
+  - **Evidence:** **Verified:** the server dry run accepts everything, and `kubectl diff -k deploy/edge` shows only the two new `api-owner` objects. On live AKS, keyless GETs to `/uploa%64`, `//upload` and `/x/%2e%2e/upload` hit the `/upload` limit, `%2F` gets a redirect, and `/healthz%0A` is accepted as `/healthz`; on the `feat/history-delete` code, `/api/images%0A` with the key lists images. **Design-verified** (v1.10.0 and Envoy v1.40.2 source): match order, one bucket per match, and header matching on all values joined.
+  - **Untested:** the new route and policy on a running gateway, including the 429, until applied (checks in `deploy/edge/README.md`).
 
 ## D-029 Control-plane identity: custom public-IP reader at RG scope — Accepted (owner decision 2026-11-27)
 - **Context:** D-021 granted the AKS control-plane UAMI Network Contributor on the gateway public IP only, assuming that binding the IP by name (`service.beta.kubernetes.io/azure-pip-name`) is a direct GET. Reading the cloud-provider-azure source (release-1.36) shows otherwise:
