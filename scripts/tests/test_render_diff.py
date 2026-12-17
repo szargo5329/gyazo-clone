@@ -39,8 +39,8 @@ spec:
 
 
 def test_images_finds_every_image_key():
-    assert rd.images(rendered()) == {ref(), ref("worker")}
-    assert rd.images("") == set()
+    assert rd.images(rendered()) == [ref(), ref("worker")]
+    assert rd.images("") == []
 
 
 @pytest.mark.parametrize(
@@ -63,6 +63,16 @@ def test_classify(new, kind):
     assert rd.classify(rendered(), new) == kind
 
 
+def test_classify_digest_in_a_text_block_is_not_a_candidate():
+    def with_block(char, api="a"):
+        block = f"---\nkind: ConfigMap\ndata:\n  x: |\n    image: {ref(char=char)}\n"
+        return rendered(api=ref(char=api)) + block
+
+    assert rd.classify(with_block("a"), with_block("b")) == "other"
+    assert rd.classify(with_block("a"), with_block("b", api="b")) == "other"
+    assert rd.classify(with_block("a"), with_block("a", api="b")) == "digests"
+
+
 RUN = {
     "path": ".github/workflows/build.yml",
     "event": "push",
@@ -71,11 +81,17 @@ RUN = {
 }
 
 
-def pushed_by(image, *, run=None, conclusion="success", log=None, log_status=200, merged=True):
+def pushed_by(
+    image, *, run=None, conclusion="success", log=None, log_status=200, merged=True, fail=None
+):
     log = f"2026-12-17T13:22:15.2Z pushed {ref()}\n" if log is None else log
 
     def handler(request):
         path = request.url.path
+        if isinstance(fail, Exception):
+            raise fail
+        if fail is not None:
+            return fail
         if request.url.host == "blob.example":
             assert "authorization" not in request.headers  # the token stays with GitHub
             return httpx.Response(log_status, text=log)
@@ -101,7 +117,7 @@ def pushed_by(image, *, run=None, conclusion="success", log=None, log_status=200
         transport=httpx.MockTransport(handler),
     ) as client:
         run_id = "7" if run != "missing" else "8"
-        return rd.pushed_by(run_id, image, client=client, repo="o/r", merged=lambda sha: merged)
+        return rd.try_pushed_by(run_id, image, client=client, repo="o/r", merged=lambda sha: merged)
 
 
 def test_pushed_by_accepts_the_digest_in_the_log():
@@ -130,9 +146,54 @@ def test_pushed_by_refuses(image, kwargs, reason):
     assert reason in pushed_by(image, **kwargs)
 
 
-def test_pushed_by_raises_on_an_api_error():
-    with pytest.raises(httpx.HTTPStatusError):
-        pushed_by(ref(), log_status=500)
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"log_status": 500}, "GitHub answered 500"),
+        ({"fail": httpx.Response(403)}, "GitHub answered 403"),
+        ({"fail": httpx.ReadTimeout("slow")}, "couldn't be reached (ReadTimeout)"),
+        ({"fail": httpx.ConnectError("down")}, "couldn't be reached (ConnectError)"),
+        ({"fail": httpx.Response(200, text="<html>")}, "unexpected answer"),
+        ({"fail": httpx.Response(200, json={})}, "unexpected answer"),
+        ({"fail": httpx.Response(200, json=[])}, "unexpected answer"),
+        ({"fail": httpx.Response(200, json=None)}, "unexpected answer"),
+    ],
+)
+def test_api_trouble_is_a_reason_not_a_traceback(kwargs, reason):
+    why = pushed_by(ref(), **kwargs)
+    assert why.startswith("couldn't check: run 7: ")
+    assert reason in why
+    assert why.endswith(", re-run the job")
+
+
+@pytest.mark.parametrize(
+    ("token", "reason"), [(None, "is not set"), ("fake", "couldn't be reached (ReadTimeout)")]
+)
+def test_main_writes_the_summary_when_it_cannot_check(monkeypatch, tmp_path, token, reason):
+    def timeout(*args, **kwargs):
+        raise httpx.ReadTimeout("slow")
+
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
+    monkeypatch.setattr("sys.argv", ["render_diff.py", "--base", "old", "--head", "new"])
+    monkeypatch.setattr(rd, "git", lambda *a: a[-1].removesuffix("^{commit}").encode())
+    monkeypatch.setattr(rd, "show", lambda rev, p: "# api: build.yml run 7" * (p == rd.VALUES))
+    monkeypatch.setattr(rd, "argo_values", lambda text: {})
+    monkeypatch.setattr(
+        rd, "render", lambda rev, v: rendered(api=ref(char="b" if rev == "new" else "a"))
+    )
+    monkeypatch.setattr(rd, "deployed_before", lambda base: set())
+    monkeypatch.setattr(rd.httpx.Client, "get", timeout)
+    assert rd.main() == 1
+    text = summary.read_text(encoding="utf-8")
+    assert "Don't merge" in text
+    assert "couldn't check: " in text
+    assert reason in text
+    assert "### Rendered diff" in text
 
 
 def test_check_image():

@@ -84,8 +84,8 @@ def render(rev: str, values: dict) -> str:
     return out.stdout.decode().replace("\r\n", "\n")
 
 
-def images(rendered: str) -> set[str]:
-    """Every value of an ``image`` key, at any depth."""
+def images(rendered: str) -> list[str]:
+    """Every value of an ``image`` key, at any depth, in document order."""
 
     def walk(node: object) -> Iterator[str]:
         if isinstance(node, dict):
@@ -98,7 +98,7 @@ def images(rendered: str) -> set[str]:
             for item in node:
                 yield from walk(item)
 
-    return {ref for doc in yaml.safe_load_all(rendered) for ref in walk(doc)}
+    return [ref for doc in yaml.safe_load_all(rendered) for ref in walk(doc)]
 
 
 def classify(old: str, new: str) -> str:
@@ -106,8 +106,22 @@ def classify(old: str, new: str) -> str:
     if old == new:
         return "none"
     # The registry and image name stay in the text, so a change to either counts as "other".
-    same = IMAGE_LINE.sub(r"\1", old) == IMAGE_LINE.sub(r"\1", new)
-    return "digests" if same else "other"
+    if IMAGE_LINE.sub(r"\1", old) != IMAGE_LINE.sub(r"\1", new):
+        return "other"
+
+    # Only images() gets checked. An "image:" line inside a text block (a ConfigMap, an
+    # annotation) isn't in it, so every changed line must be a changed image key.
+    def changes(before: list[str], after: list[str]) -> list[tuple[str, str]]:
+        return [(a, b) for a, b in zip(before, after, strict=True) if a != b]
+
+    lines = [
+        (a.partition("image: ")[2], b.partition("image: ")[2])
+        for a, b in changes(old.split("\n"), new.split("\n"))
+    ]
+    old_keys, new_keys = images(old), images(new)
+    if len(old_keys) != len(new_keys) or lines != changes(old_keys, new_keys):
+        return "other"
+    return "digests"
 
 
 def refs_in_values(text: str) -> set[str]:
@@ -169,6 +183,23 @@ def pushed_by(
             return None
         reason = f"run {run_id} pushed a different gyazo-{name} image"
     return reason
+
+
+def try_pushed_by(run_id: str, ref: str, **kwargs) -> str | None:
+    """pushed_by, but trouble with the GitHub API is a reason too, so the summary gets written."""
+    try:
+        return pushed_by(run_id, ref, **kwargs)
+    except httpx.HTTPStatusError as e:
+        why = f"GitHub answered {e.response.status_code}"
+    except httpx.HTTPError as e:
+        why = f"GitHub couldn't be reached ({type(e).__name__})"
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        why = f"unexpected answer from GitHub ({type(e).__name__})"
+    return couldnt_check(f"run {run_id}: {why}")
+
+
+def couldnt_check(why: str) -> str:
+    return f"couldn't check: {why}, re-run the job"
 
 
 def check_image(
@@ -233,23 +264,26 @@ def main() -> int:
     # Argo CD's settings are applied by hand, not by a merge, so main's copy counts for both.
     values = argo_values(show(base, APPLICATION))
     old, new = render(base, values), render(head, values)
-    changed = sorted(images(new) - images(old))
+    changed = sorted(set(images(new)) - set(images(old)))
 
     checks: list[tuple[str, bool, str]] = []
     if changed:
         history = deployed_before(base)
         found = re.findall(r"build\.yml run (\d{1,20})\b", show(head, VALUES) or "")
         run_ids = list(dict.fromkeys(found))[:MAX_RUNS]
+        token = os.environ.get("GITHUB_TOKEN", "")
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
         with httpx.Client(
             base_url="https://api.github.com",
-            headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"},
+            headers={"Authorization": f"Bearer {token}"},
             follow_redirects=True,
             timeout=30,
         ) as client:
 
             def pushed(run_id: str, ref: str) -> str | None:
-                repo = os.environ["GITHUB_REPOSITORY"]
-                return pushed_by(
+                if not token or not repo:
+                    return couldnt_check("GITHUB_TOKEN or GITHUB_REPOSITORY is not set")
+                return try_pushed_by(
                     run_id, ref, client=client, repo=repo, merged=lambda sha: on_main(sha, base)
                 )
 
