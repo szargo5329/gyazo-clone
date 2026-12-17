@@ -1,0 +1,3 @@
+[pod/worker-c4bf74f88-cxrvs/worker] 2026-12-17T01:38:03.194989084Z 2026-12-17 01:38:03,193 INFO gyazo_worker.metrics metrics server listening on :9100
+# processed jobs: 25
+# transient failures: 0
