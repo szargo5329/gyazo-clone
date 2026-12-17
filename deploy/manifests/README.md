@@ -25,8 +25,8 @@ M5, and ArgoCD applies it in M6.
    `az keyvault secret set --vault-name kv-gyazo-dev-px0x8 --name owner-api-key --value <key>`.
    Without it the api pod stays in `ContainerCreating` with a CSI mount error.
 3. Images pushed to `acrgyazodevpx0x8.azurecr.io/gyazo-api` and `/gyazo-worker` and
-   pinned by digest in `kustomization.yaml` (currently from build.yml run 49159106977,
-   main commit a1cdad0, the AI overview builds from #70; they take effect at the next
+   pinned by digest in `kustomization.yaml` (currently from build.yml run 49937791851,
+   main commit 679e4d9, the overview prompt v3 builds from #75; they take effect at the next
    apply, which is `kubectl apply -k deploy/appinsights` now that traces are live). To repin: `cd deploy/manifests && kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:<digest>`
    (and the same for `gyazo-worker`).
 4. Your IP is in the API server's authorized ranges (D-021).

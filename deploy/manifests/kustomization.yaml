@@ -32,14 +32,14 @@ configMapGenerator:
     envs:
       - worker-ai.env
 
-# Digests from build.yml push run 49159106977 (main commit a1cdad0, #70: AI screenshot overview),
+# Digests from build.yml push run 49937791851 (main commit 679e4d9, #75: overview prompt v3, secrets stripped from overviews),
 # pinned by hand for now. Each is the image index tagged with the commit SHA.
 # CI will maintain them later:
 #   kustomize edit set image gyazo-api=acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:...
 images:
   - name: gyazo-api
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-api
-    digest: sha256:e6c6dd82ee60a372565568437d7898937257bca2c78ba909afac02f295dbce79
+    digest: sha256:626e84ad7791dd6288b3ef8ea79c162851c67bbcad749e11fb3dc4bd697d2449
   - name: gyazo-worker
     newName: acrgyazodevpx0x8.azurecr.io/gyazo-worker
-    digest: sha256:b281ce1b5b0a0b8cdbc611237939ad0e23c0f241d56557633926eb041b715638
+    digest: sha256:3fe95c51302d4ee1f4cda9ecc111bab3f8a2e152fb65cf01e74f6f4172ad91c5
