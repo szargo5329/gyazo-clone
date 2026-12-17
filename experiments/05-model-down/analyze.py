@@ -83,19 +83,74 @@ def slower(baseline: dict, fault: dict) -> tuple[str, str]:
     return verdict, f"fault p95 - baseline p95 = {delta:+.2f} s (limit +{SLOWER_THRESHOLD_S:.0f} s)"
 
 
-def series(path: Path) -> list[tuple[dict, list[float]]]:
-    """(labels, values) per series of a saved query_range response. NaN samples are dropped."""
+def samples(path: Path) -> list[tuple[dict, list[tuple[float, float]]]]:
+    """(labels, [(time, value)]) per series of a query_range response, without NaN samples."""
     result = json.loads(path.read_text(encoding="utf-8"))["data"]["result"]
-    out = []
-    for s in result:
-        values = [float(v) for _, v in s["values"]]
-        out.append((s["metric"], [v for v in values if not math.isnan(v)]))
-    return out
+    return [
+        (s["metric"], [(float(t), float(v)) for t, v in s["values"] if not math.isnan(float(v))])
+        for s in result
+    ]
+
+
+def series(path: Path) -> list[tuple[dict, list[float]]]:
+    return [(labels, [v for _, v in values]) for labels, values in samples(path)]
 
 
 def increase(values: list[float]) -> float:
     """Counter growth inside the window, across restarts. The first sample is the base."""
     return sum(b - a if b >= a else b for a, b in zip(values, values[1:], strict=False))
+
+
+def growth(samples: list[tuple[float, float]], start: float, end: float) -> float:
+    """Counter growth in [start, end], across restarts.
+
+    The base is the last sample at or before ``start``. A counter first seen later began at 0,
+    because a new worker process exports every counter at 0.
+    """
+    base = [v for t, v in samples if t <= start][-1:] or [0.0]
+    return increase(base + [v for t, v in samples if start < t <= end])
+
+
+def read_epochs(path: Path) -> dict[str, float]:
+    """Times that run.sh recorded. The first entry per name counts."""
+    out: dict[str, float] = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").split():
+            name, _, value = line.partition(",")
+            out.setdefault(name, float(value))
+    return out
+
+
+def fault_cost(d: Path, uploads: int) -> list[str]:
+    """H5.5: tokens, cost and failed overviews while the fault was active.
+
+    Zero tokens only counts as a result if the same scrapes show the failed overviews.
+    """
+    t = read_epochs(d / "epochs.csv")
+    if not {"fault_active", "fault_probe_end", "fault_until"} <= t.keys():
+        return ["H5.5 tokens during the fault: INCONCLUSIVE: the fault phase did not finish"]
+    start, end = t["fault_active"], min(t["fault_until"], t.get("undo_started", math.inf))
+    grown = {}
+    for name, keep in (("tokens", {}), ("cost", {}), ("overviews", {"result": "failed"})):
+        path = d / f"promql-{name}.json"
+        if not path.is_file() or not path.stat().st_size:
+            return [f"H5.5 tokens during the fault: INCONCLUSIVE: no data in {path.name}"]
+        found = [s for s in samples(path) if keep.items() <= s[0].items()]
+        if not any(start < at <= end for _, values in found for at, _ in values):
+            return [f"H5.5 tokens during the fault: INCONCLUSIVE: no {name} samples in the window"]
+        grown[name] = sum(growth(values, start, end) for _, values in found)
+    if grown["tokens"] > 0 or grown["cost"] > 0:
+        verdict = "REFUTED"
+    elif not uploads or round(grown["overviews"]) < uploads:
+        verdict = "INCONCLUSIVE (the scrapes do not show every failed overview)"
+    else:
+        verdict = "CONFIRMED"
+    return [
+        f"H5.5 tokens during the fault: {verdict}: tokens {grown['tokens']:g}, "
+        f"cost ${grown['cost']:g}, failed overviews {grown['overviews']:g} of {uploads} uploads",
+        f"  window {start:.0f}..{end:.0f} (fault active to its end), "
+        f"fault probe ended at {t['fault_probe_end']:.0f}",
+    ]
 
 
 def report(d: Path) -> str:
@@ -116,6 +171,8 @@ def report(d: Path) -> str:
         if not complete:
             verdict = f"INCONCLUSIVE (a probe did not finish; partial data says {verdict})"
         lines.append(f"thumbnails got slower: {verdict}: {why}")
+        lines.append("  (covers a model that fails fast, not a slow or hanging one)")
+    lines += fault_cost(d, found.get("fault", {}).get("uploads_201", 0))
     for name in ("max-dequeue", "hpa-desired", "worker-available"):
         path = d / f"promql-{name}.json"
         if path.is_file() and path.stat().st_size:

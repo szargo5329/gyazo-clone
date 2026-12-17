@@ -12,10 +12,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 EXP=experiments/05-model-down
 HOST=https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
-FAULT_SECONDS=540     # fault.sh ignores anything above 600
+FAULT_SECONDS=495     # + at most 45 s to kill a stuck worker = the approved 9 min
 FAULT_PHASE_NEEDS=350 # 200 s of bursts + 120 s tracking + Job start
 SCRAPE_GAP=45         # Prometheus scrapes every 30 s; let it see a pod's last values
 UPLOAD_GAP=75         # 60 s rate-limit window + clock skew
+POLL=3 UNDO_PAUSE=10 WATCH_PAUSE=10 # seconds between checks, undo attempts, snapshots
 PROBE=app.kubernetes.io/name=gyazo-model-probe
 WORKER=app.kubernetes.io/name=gyazo-worker
 
@@ -29,13 +30,14 @@ say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 die() { say "STOP: $*"; exit 1; }
 k() { timeout 60 kubectl -n gyazo --request-timeout=30s "$@"; }
 jqr() { jq -r "$@" | tr -d '\r'; } # jq on Windows writes CRLF
+mark() { echo "$1,${2:-$(date +%s)}" >>"$D/epochs.csv"; } # times analyze.py needs for H5.5
 
 wait_for() { # <seconds> <what> <command...>
   local end=$(($(date +%s) + $1)) what=$2
   shift 2
   until "$@"; do
     [ "$(date +%s)" -lt "$end" ] || { say "timed out waiting for: $what"; return 1; }
-    sleep 3
+    sleep "$POLL"
   done
   say "ok: $what"
 }
@@ -161,7 +163,7 @@ watch_workers() { # pod conditions and replica counts every 10 s (README rule P6
       started: .status.containerStatuses[0].state.running.startedAt,
       last: .status.containerStatuses[0].lastState.terminated.exitCode,
       conditions: [.status.conditions[] | {(.type): .lastTransitionTime}] | add}' || true
-    sleep 10
+    sleep "$WATCH_PAUSE"
   done
 }
 
@@ -209,6 +211,7 @@ break_model() {
 undo_fault() {
   [ "$FAULT_SET" = 1 ] || return 0
   local i
+  mark undo_started || true
   for i in 1 2 3 4 5; do
     if k patch deploy worker --type=strategic \
       -p '{"spec":{"template":{"spec":{"containers":[{"name":"worker","command":null}]}}}}' &&
@@ -218,7 +221,7 @@ undo_fault() {
       return 0
     fi
     say "undo attempt $i failed"
-    sleep 10
+    sleep "$UNDO_PAUSE"
   done
   say "UNDO FAILED. The fault still expires by itself at $(date -u -d "@$FAULT_UNTIL" +%H:%M:%S) UTC; remove the override later (plan.md section 6)."
   return 1
@@ -274,9 +277,12 @@ run() {
   break_model
   wait_for 150 "fault rolled out" worker_settled
   wait_for 30 "fault active in every worker" workers_logged "exp5: model endpoint overridden"
+  mark fault_active
+  mark fault_until "$FAULT_UNTIL"
   upload_gap baseline
   [ $((FAULT_UNTIL - $(date +%s))) -ge "$FAULT_PHASE_NEEDS" ] || die "not enough fault time left for the probe"
   probe fault 6
+  mark fault_probe_end
   worker_log fault
   python "$EXP/analyze.py" gate "$D/fault.csv" --expect failed --min 24 || say "fault phase differs from the prediction, see the summary"
 
@@ -298,7 +304,8 @@ run() {
   sleep "$SCRAPE_GAP"
 }
 
-# Sourced by the tests for the functions above; only act when executed.
+# scripts/tests/test_exp05_model_down.py sources this file and runs run() and single functions
+# against a stub kubectl, with the pauses above set to about 0. Only act when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case $MODE in
     check) preflight ;;

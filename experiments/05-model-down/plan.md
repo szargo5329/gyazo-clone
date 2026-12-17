@@ -31,7 +31,7 @@ slightly **earlier** during this fault. That sharpens, and doesn't replace, the 
 | H5.2 | **Only the description is missing.** 24 of 24 fault images reach `status=ready` and `overview_status=failed`. The overview step (failed minus ready) takes 1.0–2.5 s at p50 and at most 5 s. | Any image not `ready`, any overview `ready`, or times outside the range |
 | H5.3 | **Thumbnails are not slower.** Time-to-thumbnail p95 is 7–10 s in the baseline and 5–8 s in the fault. | The threshold in section 2 is crossed. Times outside the ranges but under the threshold are recorded as a wrong estimate |
 | H5.4 | **No retries, no scale-out.** `max(worker_max_dequeue_count)` stays at 1, the HPA stays at 1 replica, all jobs end `ok`, no alert fires. | Any other value (a second pod during a rollout is normal) |
-| H5.5 | **The outage costs nothing.** No model tokens are counted between the rollout of the fault and its end. | Any token growth in that time |
+| H5.5 | **The outage costs nothing.** No model tokens are counted between the rollout of the fault and its end. | Any token or cost growth in that time (`analyze.py`, section 8) |
 | H5.6 | **It recovers without anyone.** The worker container restarts within 60 s of the planned end, and at least 7 of 8 new uploads get a description. | No restart within 120 s, or fewer than 7 |
 
 The baseline must have at least 22 of 24 descriptions, otherwise the run stops before the fault.
@@ -48,13 +48,15 @@ thumbnail. `analyze.py` prints `CROSSED`, `NOT CROSSED` or `INCONCLUSIVE`.
 3 s is above the normal noise (the worker sleeps up to 2 s between polls, the probe adds 0.5 s)
 and below what one slow model call would cost (15 s timeout).
 - **Crossed:** the orchestrator proposes a separate overview queue as a new decision.
-- **Not crossed:** the slow-endpoint case stays a known gap (section 4).
+- **Not crossed:** this holds only for a model that **fails fast** (here: the name doesn't resolve).
+  It does **not** settle D-045's question of a separate overview queue for a **slow or hanging**
+  model. That case stays an open known gap (section 4).
 
 ## 3. The fault, and why it ends by itself
 
 `run.sh` adds one field to the live worker Deployment: a `command` (`fault.sh`). It starts the
 normal worker with `AZURE_OPENAI_ENDPOINT=https://model-down.invalid/` under `timeout`, which
-stops it 540 s after the patch. Kubernetes restarts the container, and the same script sees that
+stops it 495 s after the patch. Kubernetes restarts the container, and the same script sees that
 the time has passed and starts the worker normally. Any pod created later also starts normally. A
 time more than 600 s ahead is ignored, so a wrong clock can't make a long fault.
 
@@ -93,7 +95,8 @@ repeated image would be a cache hit and never reach the broken endpoint.
 
 **Blind spots**
 - **Slow or hanging endpoint: not tested.** About 35 s per job would limit 3 workers to about 5
-  jobs a minute, below the upload limit, so thumbnails would queue up. 429, 5xx and timeouts are
+  jobs a minute, below the upload limit, so thumbnails would queue up. So this is the case most
+  likely to need a separate queue, and this run says nothing about it. 429, 5xx and timeouts are
   covered by unit tests only.
 - The client's 5 s connect timeout may not cover a slow DNS answer. If CoreDNS is slow for
   `.invalid`, the overview step takes longer than predicted; H5.2 would show it.
@@ -131,8 +134,20 @@ tracked. Every wait has a timeout.
 
 **Checked against real output (2026-12-17 UTC, read-only):** the full pre-flight; the rollout,
 ReplicaSet, KEDA and log checks on the live worker; the Job built from the live `smoke` CronJob;
-the PromQL calls. **Not checked live:** the Job-ended check (tested on sample JSON; no Job exists
-now), and everything that changes the cluster.
+three of the nine PromQL queries.
+
+**Tools in the worker image** (`fault.sh` needs `sh`, `date`, `timeout` and `python`): verified
+2026-12-17 from the file list of the public base image, `python:3.13-slim@sha256:7249d558…` (amd64),
+which has all four. The live worker digest `6f5704d7…` was pushed by build run 49951375689 from commit
+`485d8b2`, whose `app/worker/Dockerfile` uses that base digest and removes only pip.
+
+**Tested with a stub `kubectl`** (`scripts/tests/test_exp05_model_down.py`, also in CI): the order of
+changes in a normal run; the undo after a SIGTERM, after a patch that was applied but returned an
+error, and after a failed first undo; the content of the patch; the rollout and Job-ended checks on
+sample JSON; the H5.5 window.
+
+**Not tested:** everything that really changes the cluster (the patch, the rollout, the restart when
+the fault ends, the probe in its image), and the Job-ended check on a real Job.
 
 ## 6. Abort and rollback
 
@@ -140,7 +155,22 @@ The script stops and undoes everything if: the baseline is unhealthy (nothing is
 4 uploads fail in one phase, a wait times out, or it is interrupted. To abort by hand, stop the
 script (Ctrl-C or SIGTERM).
 
-**If the script dies without its trap,** the fault still ends within 540 s of the patch. What stays
+**How long clean-up takes:** normally 1–2 minutes. The worst case, with every call running into its
+timeout, is:
+
+| Step | At most | Total |
+|---|---|---|
+| The running command or pause ends | 75 s | 75 s |
+| Remove `command`: 5 tries of 2 calls of 60 s, plus 10 s pauses | 650 s | about 12 min |
+| Wait for the worker to settle | 273 s | about 17 min |
+| Save probe logs and events | 240 s | about 21 min |
+| Delete the probe objects | 120 s | about 23 min |
+| Read metrics (changes nothing) | 900 s | about 38 min |
+
+The fault itself never lasts that long: it ends by itself 495 s after the patch (plus up to 45 s if
+the worker has to be killed).
+
+**If the script dies without its trap,** the fault still ends within 9 minutes of the patch. What stays
 behind is harmless but must be removed, **with the owner's approval**:
 
 ```bash
@@ -199,7 +229,10 @@ needed, 1588m free on 2026-12-17).
 `run.sh` writes to `data/<RUN>/`:
 - `run.log`: times, commit, approval, each gate;
 - `baseline.csv`, `fault.csv`, `recovery.csv`: one row per upload (time-to-thumbnail, statuses);
-- `summary.txt`: p50, p95 and max per phase, the threshold verdict, tokens and cost per pod;
+- `epochs.csv`: when the fault was active in every worker, when the fault probe ended, when the
+  fault ended, when the undo started;
+- `summary.txt`: p50, p95 and max per phase, the threshold verdict, the H5.5 verdict, tokens and cost
+  per pod;
 - `workers.log`: replicas, HPA, pod condition times and restarts every 10 s;
 - `promql-*.json`: dequeue count, queue depth, replicas, jobs, overview results, tokens, cost, edge
   responses by status class;
@@ -209,5 +242,16 @@ No keys or image IDs are written: the probe doesn't print them and worker logs a
 they reach the disk. Before committing, still search `data/` for `X-API-Key`, `sig=` and
 22-character IDs.
 
-By hand: a dashboard screenshot, the alert check for H5.4 (query in experiment 3, section 5.4), and
-`results.md` from the archived data with a verdict per hypothesis.
+**H5.5** is read from the time the fault was active only: `analyze.py` takes the growth of tokens,
+cost and failed overviews between those times, also across a restart or for a pod that first appears
+later. Zero tokens counts as confirmed only if the same samples show all the failed overviews.
+
+**Deviation from `experiments/README.md`:** it asks for a scripted dashboard screenshot. This run saves
+the PromQL data instead, which can be checked and plotted later; a screenshot is optional, by hand.
+
+By hand: the alert check for H5.4 (query in experiment 3, section 5.4), and `results.md` from the
+archived data. Its verdict section must:
+- give one verdict per hypothesis;
+- say that H5.3 and the threshold cover a **fast failure only**;
+- keep the slow or hanging model, and D-045's separate-queue question for it, as an open known gap
+  with an owner and a trigger.
