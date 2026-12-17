@@ -937,3 +937,15 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - A server-side gallery behind the owner key: a new listing endpoint, and the key would become a read credential as well. Not needed for one user.
   - Render the page on the server with link-preview tags (`og:image`): it would put the AI text and the image into chat apps' previews and caches. Not in scope.
 - **Known limits:** anyone using the same browser profile sees the recent list. Uvicorn's and Envoy's own stdout access logs contain raw paths, for `/v/<id>` as for `/i/<id>` today; D-040 covers only what is exported to App Insights.
+
+## D-048 History page and delete, behind the owner key — Accepted (owner, 2026-12-16; orchestrator-reported); not built yet
+- **Context:** The recent list (D-047) shows only uploads made in that browser. The owner asked for a full history and a way to delete any upload.
+- **Decision:**
+  - A History page lists every upload, newest first and in pages, including ShareX and older ones. Each image can be deleted from there after a confirmation.
+  - Listing and deleting need `X-API-Key`, checked by the API. No key, no list. The image page shows Delete only when this browser has a key; hiding the button is not the control, the API check is.
+  - This amends D-047's "no listing endpoint": still no public one.
+  - Delete removes the image blob, the thumbnail and the table row. The design must settle the order of the three steps and a retry after a partial failure, a worker job still running for that image, and the cached overview (keyed by content hash, so a second upload of the same image may share it).
+  - It ships after M6, as the first feature delivered by ArgoCD.
+- **Trade-offs:** the owner key becomes a read and delete credential, not only an upload one. Blob soft delete and versioning keep deleted images recoverable for the retention period, so "deleted" means gone from the site at once and from storage later; the UI must say so. A SAS link already issued works for up to 5 minutes or until the blob is deleted.
+- **No IAM change expected (design-verified):** the API identity already has Blob and Table Data Contributor on its container and table.
+- **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
