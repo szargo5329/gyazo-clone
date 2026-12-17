@@ -38,7 +38,7 @@ merge to main ──► Argo CD sees the new commit ──► renders deploy/hel
 | `application.yaml` | Application: keep `gyazo` equal to the chart on `main` |
 
 **Pinned:** chart `argo-cd` 10.20.12 (Argo CD v3.6.6) from `https://argoproj.github.io/argo-helm`;
-digest in the repo index on 2026-12-16:
+digest in the repo index on 2026-12-16 UTC:
 `sha256:f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22`.
 
 ## Does it fit on the node?
@@ -182,7 +182,7 @@ git revert <commit>      # then open a PR and merge it
 Argo CD applies it within about three minutes. This doesn't undo data: stored images stay.
 
 **Good to know:**
-- **A failed smoke test doesn't roll back.** The new version keeps running and the sync says
+- **A failed smoke test doesn't roll back** (design-verified). The new version keeps running and the sync says
   Failed. Argo CD retries once, then waits for a new commit. **Self-heal is off until then.**
 - **A pod that never gets Ready** takes no traffic, and the old pod keeps serving. The sync
   is stopped after 7 minutes, and only then can Argo CD deploy your fix.
