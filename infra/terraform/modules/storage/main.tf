@@ -56,6 +56,36 @@ resource "azurerm_storage_container" "images" {
   container_access_type = "private"
 }
 
+# Removes the content that a delete or an overwrite leaves behind (D-048 addendum).
+# With versioning on, both keep the old bytes as a previous version, and nothing else
+# deletes those. An account has only one management policy: add rules here, never a
+# second resource.
+resource "azurerm_storage_management_policy" "this" {
+  storage_account_id = azurerm_storage_account.this.id
+
+  rule {
+    name    = "delete-previous-image-versions"
+    enabled = true
+
+    filters {
+      # The trailing slash matters: "images" alone also matches any container whose
+      # name starts with "images".
+      prefix_match = ["${azurerm_storage_container.images.name}/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      # Previous versions only. Never add base_blob here: it acts on live images.
+      version {
+        # Age counts from when the version was written, not from the delete, so an older
+        # image qualifies at the next run. The undo window is the account's blob soft
+        # delete, which starts when this rule deletes the version.
+        delete_after_days_since_creation = 1
+      }
+    }
+  }
+}
+
 resource "azurerm_storage_queue" "image_jobs" {
   name               = "image-jobs"
   storage_account_id = azurerm_storage_account.this.id
