@@ -150,15 +150,15 @@ kubectl -n gyazo logs deploy/api --tail=5
 OWNER_API_KEY=<key> PUBLIC_BASE_URL=https://$H uv run python scripts/smoke.py https://$H
 ```
 
-## Owner-route limit (before history and delete go live)
-Adds HTTPRoute and BackendTrafficPolicy `gyazo/api-owner` (D-028 addendum). **Needs the
-owner's approval:** `deploy/edge` is outside the standing approval (D-038). Run it before the
-api image with the list and delete routes (D-048) is deployed. No pod restarts are expected:
+## Owner-route limit (live since 2026-12-17)
+HTTPRoute and BackendTrafficPolicy `gyazo/api-owner` (D-028 addendum). **Applying it again needs the
+owner's approval:** `deploy/edge` is outside the standing approval (D-038). It must be live
+whenever an api with the list and delete routes (D-048) is. It restarts no pods:
 Envoy gets the new routes from the controller.
 
 ```sh
-# Clean checkout of main. Expect exactly two new objects, both named api-owner.
-# Anything else in the diff: stop.
+# Clean checkout of main. On a new cluster, expect two new objects, both named api-owner.
+# On this one, expect no diff. Anything else: stop.
 kubectl diff -k deploy/edge
 
 # -k, not -f on single files: those lack the common labels, so -f would remove them from the
@@ -187,9 +187,9 @@ lim $H/healthz                                 # no limit header, 200 (unchanged
 # Expect 401 (the fake key). 413 means /upload landed on api-owner and its 4 KiB cap: undo.
 head -c 100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -H 'X-API-Key: fake' -F 'file=@-;filename=a.png' $H/upload
 
-# 65 quick requests: 429 after about 60. Then the public route must still answer 404, not 429.
+# 130 requests at once: 429 for most. (One after another they can slip past the once-a-minute refill.) Then the public route must still answer 404, not 429.
 # This uses up your own allowance: wait a minute before using the history page.
-for i in $(seq 1 65); do curl -s -o /dev/null -w '%{http_code} ' $H/api/images; done; echo
+seq 1 130 | xargs -P 8 -I{} curl -s -o /dev/null -w '%{http_code}\n' $H/api/images | sort | uniq -c
 lim $H/api/images/x
 
 # Last: one real upload (ShareX or the web page) must work.

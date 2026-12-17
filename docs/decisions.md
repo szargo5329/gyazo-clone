@@ -379,7 +379,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - **Changed:** the Gateway annotation now names `letsencrypt-prod` (step 2 of "Staging to production"); production issuance is **untested** until it is applied.
   - **Still untested:** the negative NetworkPolicy case on AKS (a non-proxy pod refused), the ACME solver pod's Pod Security on AKS beyond being admitted, stop/start, image digest pinning.
   - **New finding:** the proxy pod didn't fit on one node next to the managed Prometheus add-on (CPU requests 98%); the autoscaler added a second system node. Cost decision tracked in the M3 known gaps.
-- **Addendum (2026-12-16): limits for the owner's routes — Proposed; not applied, needs the owner's approval.**
+- **Addendum (2026-12-16): limits for the owner's routes — Accepted (owner, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 14:08 UTC.**
   - **Context:** D-048 adds `GET /api/images` (list) and `DELETE /api/images/<id>` behind the owner key. At the edge they would fall through to route `api`, which has no limit, so key guessing would be unthrottled, and the key can now list and delete everything (security review of `feat/history-delete`).
   - **Decision:** HTTPRoute and BackendTrafficPolicy `gyazo/api-owner`: 60 requests per minute per client IP and a 4 KiB body cap. Three matches: exact `/api/images`; `DELETE` under `/api/images`; and any other request with an `X-API-Key` header. The public `GET /api/images/<id>` and the existing routes keep their behaviour.
   - **Why the header match:** the app also accepts `/api/images%0A` and `/upload%0A` (the `$` in Starlette's route patterns matches before a trailing newline), and Envoy doesn't treat those as the exact paths. So the key could already be guessed without a limit through `/upload%0A`. The header match closes both, and covers later routes that use the same header.
@@ -392,7 +392,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
     - Rejecting a trailing newline in the app: worth doing too, but it is an app change and doesn't limit anything.
   - **Risks:** per IP only, so many addresses multiply the tries. People behind one NAT address share the buckets. An upload sent to `/upload%0A` now gets 413 above 4 KiB; no known client does that.
   - **Evidence:** **Verified:** the server dry run accepts everything, and `kubectl diff -k deploy/edge` shows only the two new `api-owner` objects. On live AKS, keyless GETs to `/uploa%64`, `//upload` and `/x/%2e%2e/upload` hit the `/upload` limit, `%2F` gets a redirect, and `/healthz%0A` is accepted as `/healthz`; on the `feat/history-delete` code, `/api/images%0A` with the key lists images. **Design-verified** (v1.10.0 and Envoy v1.40.2 source): match order, one bucket per match, and header matching on all values joined.
-  - **Untested:** the new route and policy on a running gateway, including the 429, until applied (checks in `deploy/edge/README.md`).
+  - **Applied 2026-12-17 14:08 UTC** (owner-approved, "Yes to both"). **Verified live:** every variant in `deploy/edge/README.md` gets the expected limit. A 100 kB upload with a fake key still gets 401, so uploads keep their own route. A fast burst gets 429, while `/` and the public image API still answer. The README's original 65 sequential requests showed no 429, most likely because they ran across the once-a-minute refill; it now sends a parallel burst.
 
 ## D-029 Control-plane identity: custom public-IP reader at RG scope — Accepted (owner decision 2026-11-27)
 - **Context:** D-021 granted the AKS control-plane UAMI Network Contributor on the gateway public IP only, assuming that binding the IP by name (`service.beta.kubernetes.io/azure-pip-name`) is a direct GET. Reading the cloud-provider-azure source (release-1.36) shows otherwise:
@@ -953,7 +953,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Render the page on the server with link-preview tags (`og:image`): it would put the AI text and the image into chat apps' previews and caches. Not in scope.
 - **Known limits:** anyone using the same browser profile sees the recent list. Uvicorn's and Envoy's own stdout access logs contain raw paths, for `/v/<id>` as for `/i/<id>` today; D-040 covers only what is exported to App Insights.
 
-## D-048 History page and delete, behind the owner key — Accepted (owner, 2026-12-16; orchestrator-reported); not built yet
+## D-048 History page and delete, behind the owner key — Accepted (owner, 2026-12-16; orchestrator-reported); live since 2026-12-17 14:15 UTC
 - **Context:** The recent list (D-047) shows only uploads made in that browser. The owner asked for a full history and a way to delete any upload.
 - **Decision:**
   - A History page lists every upload, newest first and in pages, including ShareX and older ones. Each image can be deleted from there after a confirmation.
@@ -1060,7 +1060,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Experiment 4 (2026-12-17 06:19 to 06:35, [results](../experiments/04-bad-deploy/results.md)): a deploy by merge, a bad image and the rollback by `git revert` are **verified**. A revert waits until the running sync has ended or timed out (420 s).
   - **Untested:** self-heal, a failed smoke test, the emergency stop and the uninstall.
 
-## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Proposed (orchestrator, 2026-12-17 UTC); built, not deployed
+## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Accepted (owner approved the rate limit and the backfill, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 2026-12-17 14:15 UTC
 Kept at the end of the file and separate from the lifecycle-rule addendum under D-048, which covers old blob versions.
 - **Context:** D-048 left open the order of the delete steps, a retry after a partial failure, a worker job still running for the image, and the shared overview cache. The table's partition key is the random image ID, so it has no order to list by.
 - **Decision, listing:**
@@ -1092,4 +1092,8 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
   - Keep the cached overview while another image uses it: needs reference counting to save about $0.002.
   - Delete the record first: a failure after that leaves blobs that nothing points to.
 - **IAM and configuration:** nothing new. Both identities have Blob Data Contributor on the container and Table Data Contributor on the table (design-verified).
-- **Status:** unit and race tests pass locally against in-memory storage and the real SDK's error handling (**verified**). **Untested:** Azurite, real Azure Storage, a real browser, the backfill on real data, the rollout and the rollback.
+- **Status:** unit and race tests pass locally against in-memory storage and the real SDK's error handling (**verified**). **Untested:** a delete on real Azure Storage, and the rollback.
+- **Rollout evidence (verified 2026-12-17 UTC; run by the orchestrator):**
+  - Edge limit applied 14:08, worker live 14:12 (#98), api live 14:15 (#99). Both smoke tests passed. Images from build run 50062555464.
+  - Backfill, run with `kubectl exec` in the api pod. Dry run: 510 images, 509 without an index row, 38 without a cache key, 0 failed. `--apply` wrote them; a second dry run found nothing missing.
+  - Local stack with Azurite and a browser: history, paging, phone width and a delete. This should have come before the api deploy and came right after it.
