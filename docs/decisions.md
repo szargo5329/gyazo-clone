@@ -977,3 +977,32 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - After a pod delete a shorter gap is still likely: Envoy Gateway v1.10.0 marks both pods as draining, so Envoy also sends requests to the new pod before it listens. A retry policy in `deploy/edge` is the follow-up.
   - Until the kustomize files are retired, settings live in two places, and the evals still read `deploy/manifests/worker-ai.env`.
 - **Status:** the chart renders, lints and passes the schema check and checkov (**verified**). Helm, kubelet and Envoy Gateway behaviour is **design-verified** from source. Install, adoption, upgrade, rollback, undo and the shorter gap are **untested**; a re-run of experiment 1a measures the gap and the time to Ready.
+
+## D-050 Argo CD for GitOps delivery, and a standing approval for routine merges it deploys (M6) — Accepted (owner, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); not installed yet
+- **Context:** M6 needs "git commit → synced deploy" and a documented rollback. The app has been a Helm release since 2026-12-17 02:46 UTC (D-049). Argo CD renders from git, where the connection string is not.
+- **Owner's approval covers two things:**
+  1. Install Argo CD and let it manage the live app, once the review of PR #87 passes: namespace, Role, the chart with its three cluster-wide CRDs, the ConfigMap `appinsights-connection`, the AppProject and the Application. The api and worker restart once.
+  2. The orchestrator may merge routine app updates that Argo CD then deploys (class 4 of D-038, below).
+- **Decision, setup:**
+  - Community chart argo-cd 10.20.12 (v3.6.6), one replica each; no dex, notifications or ApplicationSet controller.
+  - UI by port-forward only: anonymous, read-only, no admin account, no pod logs.
+  - No ClusterRoles. One Role in `gyazo` may write the ten kinds the chart renders. It has no Secrets access and can delete only the Job `smoke-postsync`.
+  - Auto-sync and self-heal on, prune off. Smoke test as a PostSync hook. Syncs stop after 420 s, with one retry. Rollback by `git revert`.
+  - Project, Application and RBAC are applied by hand, so a merge can't widen Argo CD's rights.
+  - Connection string: option A of D-049, a ConfigMap made once outside git.
+- **Decision, D-038 class 4 (an allowlist):** once Argo CD manages the app, the orchestrator may merge a PR that Argo CD then deploys, without asking, when a fresh reviewer approved it, CI is green, and the only differences in the rendered chart are:
+  - **image digests** of the existing api, worker and smoke images in the same registry, each built by this repo's `build` workflow on `main` from a reviewed, merged commit (the PR names the build run, and the reviewer checks the digest against it);
+  - **labels, annotations and comments** that nothing selects on or reads.
+
+  Everything else in `deploy/helm/gyazo` that changes the render is still asked: `images.registry`, `publicBaseUrl`, probes, env and config values, AI model or token settings, ServiceAccounts and identities, NetworkPolicies, secrets, public routes, securityContext, replicas, autoscaling, resources, new object kinds, and removed objects (with prune off they stay live, but removing them is still a decision). A `git revert` of a class 4 merge is covered too, so a rollback never waits. The merge SHA, rendered diff and sync result are reported afterwards. Changes to `deploy/argocd/` are always asked before they are applied.
+- **AI spend:** one overview per deploy, from the smoke test (a fraction of a cent); also one when Argo CD repairs drift after `main` has moved on. It counts towards the $2 operating budget (D-045).
+- **Alternatives:**
+  - Microsoft's `Microsoft.ArgoCD` AKS extension: managed, and CLAUDE.md prefers managed add-ons when equivalent. It isn't equivalent here: it installs with cluster-wide rights, no namespace-scoped mode is documented, its pages disagree on GA or preview, and no price is stated (researched 2026-12-17 UTC).
+  - Flux. `helm upgrade` from CI, which needs cluster credentials in CI.
+- **Risks:**
+  - A merge is a deploy. Write access to `main` implies use of the app's Azure identities, and can loosen NetworkPolicies and change KEDA scaling.
+  - A version that passes its probes but fails the smoke test stays live, with self-heal off, until the next commit.
+  - Argo CD's egress is unrestricted, and the built-in `default` AppProject stays permissive (known gaps).
+- **Open, not decided:** how CI opens image-bump PRs (`GITHUB_TOKEN`, a GitHub App or a personal token), turning prune on, and deleting Helm's release Secret, which still holds the connection string.
+- **Cost:** +200m CPU and +512Mi memory requested; worst case 2817m of 3860m, so no new node.
+- **Status:** rendered, linted and schema-checked (**verified**); namespace-only mode, hooks, retries and timeout read in the v3.6.6 source or docs (**design-verified**); every live step **untested**.

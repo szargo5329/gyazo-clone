@@ -1,0 +1,31 @@
+# AppProject: Argo CD's own fence around an Application (D-050). Which repo, which
+# namespace, which kinds. rbac.yaml enforces the same limits in Kubernetes.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: gyazo
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: gyazo
+    app.kubernetes.io/part-of: gyazo-clone
+spec:
+  description: gyazo-clone app, from its own repo into its own namespace
+  sourceRepos:
+    - https://github.com/szargo5329/gyazo-clone.git
+  destinations:
+    - server: https://kubernetes.default.svc # the cluster Argo CD runs in
+      namespace: gyazo
+  clusterResourceWhitelist: [] # no Namespaces, ClusterRoles, CRDs...
+  # The kinds the chart renders, plus Job for the smoke hook. Anything else fails the sync.
+  # Keep equal to the write rules in rbac.yaml.
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: batch, kind: CronJob }
+    - { group: batch, kind: Job }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: keda.sh, kind: ScaledObject }
+    - { group: keda.sh, kind: TriggerAuthentication }
+    - { group: azmonitoring.coreos.com, kind: PodMonitor }

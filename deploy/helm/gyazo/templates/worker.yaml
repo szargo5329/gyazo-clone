@@ -54,6 +54,11 @@ spec:
           envFrom:
             - configMapRef:
                 name: appinsights
+            {{- with .Values.appInsights.connectionStringConfigMap }}
+            # Holds only the connection string. Last, so it wins over an old copy above.
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
           env:
             {{- include "gyazo.storageEnv" . | nindent 12 }}
             - name: PYTHONDONTWRITEBYTECODE
