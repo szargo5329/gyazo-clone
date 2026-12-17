@@ -1,0 +1,101 @@
+# Settings for the gyazo chart. There is one environment (dev), so its values are the
+# defaults here. A second environment would get its own values-<env>.yaml holding only the
+# differences (helm ... -f values-<env>.yaml).
+#
+# Nothing here is a secret: client IDs, tenant ID and hostnames are identifiers.
+# The one value that must NOT be committed is appInsights.connectionString.
+
+# Container images, always by digest: the bytes that were scanned are the bytes that run
+# (D-026, D-027). CI or Argo CD can bump a single line here later.
+images:
+  registry: acrgyazodevpx0x8.azurecr.io
+  # api and worker: build.yml run 49951375689 (main commit 485d8b2, #77).
+  api:
+    digest: sha256:a2048d6e67527557e801ed305498535734b8291888b89edad9d15311c7a46723
+  worker:
+    digest: sha256:6f5704d7f6babc629a0535858f9b7486ff7fb8ad5c38edf20f47f424ba62112c
+  # smoke: build.yml run 46212944836 (main commit b5698f3). Keep equal to
+  # deploy/manifests/experiments/kustomization.yaml.
+  smoke:
+    digest: sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70
+
+# Public hostname of the Gateway (deploy/edge).
+publicBaseUrl: https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
+
+# Storage names, owned by Terraform. Used by api, worker and the KEDA queue trigger, so
+# they can't drift apart.
+storage:
+  accountName: stgyazodevpx0x8
+  container: images
+  queue: image-jobs
+  table: images
+
+# Workload identity (D-005). Client IDs from `terraform output`; each is federated to
+# exactly one service account in namespace gyazo.
+identity:
+  tenantId: 79906a38-3bc4-4593-a1f4-acc599980625
+  apiClientId: 683be59e-d1eb-4c22-829e-0ecc75ed21e3 # id-gyazo-api-dev
+  workerClientId: 4b21c36d-d17d-4c32-8f32-e55366fa9c87 # id-gyazo-worker-dev
+  smokeClientId: d8b07c69-354e-4bb1-ba5e-a6d8fafd2176 # id-gyazo-smoke-dev
+  kedaClientId: 5cd42ee7-6e4c-4164-a50a-a0de458a3441 # id-gyazo-keda-dev (used by kube-system/keda-operator)
+
+appInsights:
+  # REQUIRED at install time, never committed (see ../README.md). Rendering fails without
+  # it, so a deploy can't silently switch trace export off.
+  connectionString: ""
+
+api:
+  # 1 on purpose (D-033). Going to 2, with a PodDisruptionBudget, is a cost decision.
+  replicas: 1
+  # How long a terminating pod keeps serving before it gets SIGTERM; see templates/api.yaml.
+  preStopSleepSeconds: 15
+  resources:
+    requests:
+      cpu: 50m # keeps the whole cluster on one node (D-033)
+      memory: 192Mi
+      ephemeral-storage: 64Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+      # Covers the 64Mi /tmp volume plus container logs; above it the pod is evicted.
+      ephemeral-storage: 512Mi
+
+worker:
+  # No replicas here: KEDA owns the count (keda.* below).
+  # AI overview (D-043). No key: the worker signs in as its workload identity.
+  ai:
+    endpoint: https://oai-gyazo-dev-px0x8.openai.azure.com/
+    deployment: gpt-4.1-mini
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+      ephemeral-storage: 64Mi
+    limits:
+      cpu: "1"
+      # A 40 MP image needs about 320 MiB while it is converted (D-020).
+      memory: 768Mi
+      ephemeral-storage: 512Mi
+
+# The three blocks below can be switched off. keda and monitoring need CRDs from AKS
+# add-ons, and installing on a cluster without those add-ons fails.
+keda:
+  enabled: true
+  minReplicas: 1 # not 0: no cold start, and the stuck-job alert needs a worker reporting
+  maxReplicas: 3 # abuse cap and node headroom (D-039)
+  queueLength: 5 # target messages per replica
+
+monitoring:
+  enabled: true
+
+smoke:
+  enabled: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+      ephemeral-storage: 16Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+      ephemeral-storage: 128Mi

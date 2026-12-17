@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Catches the two values people paste by hand: image digests and the connection string.",
+  "type": "object",
+  "definitions": {
+    "image": {
+      "type": "object",
+      "required": ["digest"],
+      "properties": {
+        "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+      }
+    }
+  },
+  "properties": {
+    "images": {
+      "type": "object",
+      "properties": {
+        "api": { "$ref": "#/definitions/image" },
+        "worker": { "$ref": "#/definitions/image" },
+        "smoke": { "$ref": "#/definitions/image" }
+      }
+    },
+    "appInsights": {
+      "type": "object",
+      "properties": {
+        "connectionString": { "type": "string", "pattern": "^(InstrumentationKey=.+)?$" }
+      }
+    }
+  }
+}

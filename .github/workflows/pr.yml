@@ -239,10 +239,37 @@ jobs:
     name: checkov (IaC security)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Pinned release + SHA-256 of the linux-amd64 tarball from the release's CHECKSUMS.
+      KUBECONFORM_VERSION: 0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The Helm chart (deploy/helm) can't be scanned as files: templates aren't YAML, and
+      # rendering needs a connection string. So lint it, render it with a fake string and
+      # leave the result in the workspace, where checkov below scans it like any manifest.
+      # Helm is the one preinstalled on the runner.
+      - name: helm lint and render
+        run: |
+          helm version
+          fake='appInsights.connectionString=InstrumentationKey=00000000-0000-0000-0000-000000000000'
+          helm lint --strict deploy/helm/gyazo --set-literal "$fake"
+          mkdir -p helm-rendered
+          helm template gyazo deploy/helm/gyazo --namespace gyazo --set-literal "$fake" > helm-rendered/gyazo.yaml
+      # 1.36 = the cluster's minor version (D-021). CRD kinds (KEDA, PodMonitor) are skipped.
+      - name: validate the render against the Kubernetes schemas
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kubeconform.tar.gz" \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP" kubeconform
+          "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version 1.36.0 \
+            -ignore-missing-schemas helm-rendered/gyazo.yaml
       - uses: bridgecrewio/checkov-action@3f0caf0c3aa9f56ade6b49f6e60b63aaeafb75a3 # v12.3141.0
         with:
           directory: .

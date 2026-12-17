@@ -1,0 +1,21 @@
+{{- /*
+Trace export settings for api and worker, loaded with envFrom (D-039, D-040).
+- parentbased_always_on: the worker keeps exactly the traces the api kept.
+- Logs and metrics export are off: log lines carry image IDs, which are capability links.
+- Statsbeat off: no SDK-usage telemetry to Microsoft.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: appinsights
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-appinsights
+    app.kubernetes.io/component: telemetry-config
+    {{- include "gyazo.labels" . | nindent 4 }}
+data:
+  APPLICATIONINSIGHTS_CONNECTION_STRING: {{ required "appInsights.connectionString is required and is not in git: see deploy/helm/README.md" .Values.appInsights.connectionString | quote }}
+  APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL: "true"
+  OTEL_TRACES_SAMPLER: parentbased_always_on
+  OTEL_LOGS_EXPORTER: none
+  OTEL_METRICS_EXPORTER: none
