@@ -366,10 +366,10 @@ Known gaps:
 |---|---|---|
 | `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). Proposed: close this with a deploy by merge and a rollback by `git revert` (experiment 4). | orchestrator; owner signs off M5 | M6, experiment 4 |
 | The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
-| Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | After the first successful `helm upgrade` |
-| Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6: remove the files once ArgoCD deploys the chart |
+| Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | M6 close, after the first deploy by merge |
+| Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6 close: remove the files once experiment 4 has proved rollback by `git revert` |
 | ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
-| CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app. PR #88 narrows class 3 to manifests Helm doesn't own; class 4 covers Argo CD deploys (D-050). | owner decides the wording; orchestrator proposes | Merge of PR #88 |
+| ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
 | The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
 
 ### M6 — in progress (Argo CD live 2026-12-17; not signed off)
@@ -387,3 +387,7 @@ Known gaps:
 | Nobody is alerted when a sync or its smoke test fails. | orchestrator proposes, owner decides | M6 close |
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
 | Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
+| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. Proposed: a CI job that posts the render diff. | orchestrator | M6 close |
+| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
+| The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
+| The milestone explainer `docs/learning/m6.md` is not written. | tutor | M6 close |

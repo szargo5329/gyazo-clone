@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -193,3 +194,11 @@ def test_main_writes_the_step_output(tmp_path, monkeypatch):
         assert changed_paths.main() == 0
         assert out.read_text() == f"run={str(run).lower()}\n"
     assert "Evals skipped" in step.read_text()
+
+
+def test_argo_cd_does_not_override_the_ai_settings():
+    """The evals read the chart's worker.ai, so an override here would deploy an untested model."""
+    app = Path(__file__).parents[2] / "deploy" / "argocd" / "application.yaml"
+    helm = yaml.safe_load(app.read_text(encoding="utf-8"))["spec"]["source"]["helm"]
+    assert set(helm) <= {"releaseName", "valuesObject"}, "another way to pass values: check it too"
+    assert "worker" not in helm["valuesObject"]

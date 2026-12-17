@@ -86,8 +86,8 @@ kustomize, see "Undo".
 - **Before:** no drift, nothing Pending. Replicas: api 1, worker 1.
 - **Install:** 02:46:50 UTC, revision 1 deployed, both rollouts finished, replicas unchanged.
 - **Availability:** a probe from outside got 200 for 141 of 141 requests between 02:46 and
-  02:47:52; the slowest took 0.20 s. That averages a bit over one request per second, so a gap
-  of up to about a second could have been missed.
+  02:47:52; the slowest took 0.20 s. That is about 2 requests per second, at most
+  0.9 s apart, so a shorter gap could have been missed.
 - **After:** the smoke Job passed all 15 checks, no errors in the api or worker logs, the KEDA
   ScaledObject is Ready.
 - **Not done yet:** step 6. Three old ConfigMaps remain (two `appinsights-<hash>`, one
