@@ -1,0 +1,93 @@
+# Job template for the experiment 5 probe (probe.py). Suspended, never scheduled. ../run.sh
+# creates one Job per phase from it and sets the phase arguments; with the arguments below
+# the probe exits with a config error, so a Job started by hand from it sends nothing.
+#
+# The owner key is read the same way as in the smoke and load Jobs (D-030, D-035): service
+# account `smoke`, Key Vault through the CSI driver, mounted as a file. No new identity.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: model-probe
+  namespace: gyazo
+  labels:
+    app.kubernetes.io/name: gyazo-model-probe
+    app.kubernetes.io/component: experiment-load
+  annotations:
+    checkov.io/skip1: CKV_K8S_43=Pinned by digest via the kustomization.yaml images transformer; checkov scans the raw file, which carries a placeholder tag
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image
+spec:
+  suspend: true # template only, never scheduled
+  schedule: "0 0 1 1 *" # required field; irrelevant while suspended
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gyazo-model-probe
+        app.kubernetes.io/component: experiment-load
+    spec:
+      backoffLimit: 0 # a run is a measurement; a retry would hide what happened
+      activeDeadlineSeconds: 420 # 200 s of bursts + up to 120 s tracking + start-up
+      ttlSecondsAfterFinished: 3600 # if run.sh dies, the Job and its pod still go away
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gyazo-model-probe
+            app.kubernetes.io/component: experiment-load
+        spec:
+          serviceAccountName: smoke
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001 # matches USER 10001 in app/smoke/Dockerfile
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: probe
+              image: gyazo-smoke:placeholder-set-by-kustomize # name and digest rewritten by kustomization.yaml images
+              imagePullPolicy: IfNotPresent
+              command: ["python", "/probe/probe.py"]
+              args: # replaced per phase by run.sh
+                - https://gyazo-dev-px0x8.centralus.cloudapp.azure.com
+                - --phase=unset
+                - --run=unset
+                - --bursts=0
+              env:
+                - name: OWNER_API_KEY_FILE
+                  value: /mnt/secrets-store/owner-api-key
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1" # read-only root filesystem
+              resources:
+                requests:
+                  cpu: 25m # small so it schedules on a full node (D-033)
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: owner-api-key
+                  mountPath: /mnt/secrets-store
+                  readOnly: true
+                - name: probe
+                  mountPath: /probe
+                  readOnly: true
+          volumes:
+            - name: owner-api-key
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  secretProviderClass: smoke-owner-api-key
+            - name: probe
+              configMap:
+                name: model-probe # kustomize adds the hash suffix

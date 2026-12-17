@@ -1,0 +1,35 @@
+# Experiment 5 probe. Applied and removed by ../run.sh, never by a routine deploy.
+# Creates 3 objects in namespace gyazo: ConfigMap model-probe-<hash>, CronJob model-probe
+# (suspended, a Job template only) and NetworkPolicy model-probe.
+# Needs ../../../deploy/manifests/smoke (service account `smoke` and SecretProviderClass
+# `smoke-owner-api-key`), which is already live.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gyazo-clone
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - cronjob.yaml
+  - networkpolicy.yaml
+
+# The probe is mounted instead of built into the image: no image build or digest change.
+configMapGenerator:
+  - name: model-probe
+    namespace: gyazo
+    options:
+      labels:
+        app.kubernetes.io/name: gyazo-model-probe
+        app.kubernetes.io/component: experiment-load
+    files:
+      - probe.py
+
+# Same digest as deploy/manifests/smoke and deploy/manifests/experiments. Only its Python,
+# httpx and Pillow are used here.
+images:
+  - name: gyazo-smoke
+    newName: acrgyazodevpx0x8.azurecr.io/gyazo-smoke
+    digest: sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70
