@@ -127,6 +127,10 @@ in H4.5 was tested: a revert merged less than 300 s after the bad sync started.
 4. **No automated check caught it.** Every required check on #94 passed with 64 zeros as the digest. Outside an
    experiment, the reviewer has to notice.
 
+5. **The time to the nightly stop is not predictable.** `run.sh` assumes 06:17 UTC, the workflow's schedule. GitHub
+   starts it late: the last eight scheduled runs came between 6 h 38 min and 19 h 58 min after 06:17 (`gh run list`,
+   read after the run; not archived). The one for this day came at 12:55. A late stop could have hit the run.
+
 ## 8. Follow-ups
 
 | Follow-up | Owner | Trigger |
@@ -134,4 +138,5 @@ in H4.5 was tested: a revert merged less than 300 s after the bad sync started.
 | Alert when a sync fails or is stuck | orchestrator proposes, owner decides | M6 close |
 | CI check that a pinned image digest exists in the registry | orchestrator | M6 close, with the render-diff job |
 | Run the self-heal step (H4.8) | orchestrator; the owner approved it and has to allow the command | Next time the owner is at the computer |
+| A nightly stop that comes on time. It also means the cluster runs, and costs, longer than planned | orchestrator proposes, owner decides | M6 close |
 | Case C: a version that starts but fails the smoke test | owner decides, needs its own approval | M9 known gaps |
