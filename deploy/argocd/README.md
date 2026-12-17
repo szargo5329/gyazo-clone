@@ -227,8 +227,8 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
 - Nobody is alerted when a sync fails: look in the UI. Argo CD's metrics aren't scraped.
 - Argo CD creates an AppProject called `default` that allows any repo and any namespace. Nothing here
   uses it, and `rbac.yaml` still limits what an Application in it could do.
-- CI renders the chart with its defaults only. It doesn't render it with Argo CD's values or check
-  these files against the Argo CD schemas.
+- CI lints and scans the chart with its defaults only. The render diff on PRs (D-051) does use Argo
+  CD's values. Nothing checks these files against the Argo CD schemas.
 
 ## What has been checked
 - **Verified:** the Argo CD chart renders with `values.yaml`; `project.yaml` and `application.yaml`

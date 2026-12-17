@@ -376,7 +376,7 @@ Known gaps:
 Acceptance: "Git commit → synced deploy; rollback documented".
 
 - **Verified (2026-12-17 03:04:53 to 03:05:14 UTC):** Argo CD adopted the running app and synced it to `main` 79f7daf. 96 of 96 public requests returned 200 meanwhile, at most 0.7 s apart, and the smoke hook passed all 15 checks (D-050).
-- **Verified (2026-12-17 06:20 to 06:34 UTC, [experiment 4](../experiments/04-bad-deploy/results.md)):** three merges deployed by Argo CD. A good version was live 117 s after its merge. A version with an image that doesn't exist never got traffic. Its `git revert` was live 323 s after the merge. 927 of 927 page requests returned 200.
+- **Verified (2026-12-17 06:20 to 06:34 UTC, [experiment 4](../experiments/04-bad-deploy/results.md)):** Argo CD acted on three merges by itself. A good version was live 117 s after its merge. A version with an image that doesn't exist never got traffic. Its `git revert` was live 323 s after the merge. 927 of 927 page requests returned 200.
 - **Documented:** rollback by `git revert` (`deploy/argocd/README.md`).
 
 Known gaps:
@@ -385,15 +385,15 @@ Known gaps:
 |---|---|---|
 | ~~No deploy has been triggered by a merge yet; rollback is untested.~~ **Closed 2026-12-17** (experiment 4). | orchestrator | Closed |
 | Self-heal is untested: that step of experiment 4 was not run. | orchestrator; owner has to allow the command | M6 close |
-| A pinned image digest that doesn't exist passes every required check (experiment 4). Proposed: a CI check against the registry. | orchestrator | M6 close, with the render-diff job |
+| A pinned image digest that doesn't exist passes every required check (experiment 4). **In review (D-051):** a CI job that looks for the digest in the build run's log or in `main`'s history. It doesn't ask the registry, and it isn't a required check yet. | orchestrator; owner decides on "required" | M6 close |
 | CI doesn't open image-bump PRs yet; the token choice is open (D-050). | owner decides | M6 close |
 | Nobody is alerted when a sync or its smoke test fails. | orchestrator proposes, owner decides | M6 close |
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
 | Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
-| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. Proposed: a CI job that posts the render diff. | orchestrator | M6 close |
+| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **In review (D-051):** a CI job that writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. | orchestrator | M6 close |
 | The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
-| The milestone explainer `docs/learning/m6.md` is not written. | tutor | M6 close |
+| ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
 
 ### M6b — live since 2026-12-17 14:15 UTC (not signed off)
 Acceptance: "Without the key: 401, nothing listed or deleted. With it: all uploads listed, including ShareX; a deleted image's `/i/`, `/v/` and thumbnail are gone".
@@ -417,4 +417,4 @@ Known gaps:
 | Finishing open deletes before an api rollback is a written rule only. The rollout itself is done, in the planned order. | orchestrator | Before any api rollback |
 | The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. | orchestrator | Before M6b close: delete a test image and check its version |
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). | owner decides whether to accept | M6b close |
-| The milestone explainer `docs/learning/m6b.md` is not written. | tutor | M6b close |
+| ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |

@@ -1097,3 +1097,32 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
   - Edge limit applied 14:08, worker live 14:12 (#98), api live 14:15 (#99). Both smoke tests passed. Images from build run 50062555464.
   - Backfill, run with `kubectl exec` in the api pod. Dry run: 510 images, 509 without an index row, 38 without a cache key, 0 failed. `--apply` wrote them; a second dry run found nothing missing.
   - Local stack with Azurite and a browser: history, paging, phone width and a delete. This should have come before the api deploy and came right after it.
+
+## D-051 Render diff and image check on PRs that change the chart (M6) — Proposed (in review; making it a required check needs the owner)
+- **Context:** a merge to `main` is a deploy (D-050). In experiment 4 an api digest of 64 zeros passed every check, and class 4 of D-038 relied on a person comparing renders and digests.
+- **Decision:** a job in `pr.yml`, `render diff (Helm chart)`, with its logic in `scripts/render_diff.py`. If the chart didn't change, it stops after one `git diff`. Otherwise it:
+  1. **Renders the chart before and after the merge** and writes the diff to the job summary. It uses Argo CD's own settings from `deploy/argocd/application.yaml` on `main`, because the defaults leave out the smoke hook that Argo CD runs. No secret is involved: the connection string is the fake one CI already uses.
+  2. **Says whether only image digests changed** (a class 4 candidate). This is information, not a failure. It compares text, so even a changed comment or label counts as "more than digests", and a person decides. The same goes for an `image:` line inside a text block, such as a ConfigMap, because part 3 only checks real image fields.
+  3. **Fails if an image that is new in the render isn't shown to be ours.** An image passes in one of two ways:
+     - `main`'s history of `values.yaml` already had it, for the same app. This is what lets a `git revert` through. The 64 zeros are excluded by name, because #94 put them in that history.
+     - A `build.yml run <id>` comment in `values.yaml` names a run of `build.yml` in this repo, by push or manual start, on a commit that is in `main`, and the log of its successful push job says `pushed <exactly this image>`. A digest bump therefore has to name its run in that comment, as ours already do.
+- **Access:** the built-in read-only token with `contents: read` and `actions: read`. No Azure login, role, federated credential or secret. `pull_request` only. The chart is rendered without the token in its environment.
+- **What it doesn't prove:**
+  - **That the image is still in the registry.** It shows that the image was pushed, not that nobody deleted it since. For an image from the history, it only shows that `main` pinned it once.
+  - That the image starts, or is free of newly found vulnerabilities.
+  - That a "digests only" chart is harmless in every case: a template can behave differently in the cluster (`lookup`, `.Capabilities`), and Argo CD has its own Helm version. The summary lists the changed chart files for that reason.
+  - **Anything, if the PR edits `pr.yml` or `scripts/render_diff.py`:** a PR runs its own version of both. Before relying on the result, the reviewer must confirm that neither is touched.
+  - Anything about `deploy/argocd/application.yaml`: a change to that file alone is neither rendered nor checked. It is applied by hand, not by a merge, and always asked (D-050).
+  - Anything about a newer `main`: the result is for `main` as it was when the job ran.
+- **Limits:**
+  - GitHub keeps logs for 90 days (the repo's setting and its maximum). A build older than that which was never on `main` can't be checked and fails: rebuild it. Unchanged digests are never looked up.
+  - If a bad digest is merged despite a red check, it is in the history and passes from then on. Add it to the exclusion in the script.
+  - If GitHub's API fails, a new digest fails with "couldn't check", and the summary is still written. Re-run the job.
+- **Alternatives:**
+  - Ask the registry: the only proof that the image exists now. It needs an Azure identity with pull rights that PR runs can use, so a new role assignment and federated credential (owner).
+  - Build attestations (`actions/attest-build-provenance`): signed, and not tied to log retention. It needs more write permissions in `build.yml` and only covers images built from then on. The better choice if this check becomes important.
+  - Search all build runs for the digest, instead of naming the run: slower, and the PR should name its run anyway.
+- **Proposal, required check (owner decides):** make it required after its first green run on a real digest bump. For: a bad digest would be blocked rather than only flagged, and the job always reports a result, so it can't leave a PR waiting. Against: a GitHub API outage or an expired log would block a digest bump. Reverts need neither, so a rollback stays possible. Required or not, the reviewer must still confirm that the PR doesn't touch `pr.yml` or the script. This entry doesn't change the approval rule (D-038): until the owner decides, the orchestrator treats a red render diff as a stop.
+- **Evidence (verified 2026-12-17, run locally against real commits and the real GitHub API with the owner's `gh` login):** #99, #98 and #91 pass through the build log, #94 (64 zeros) fails, #95 (its revert) passes through the history, and putting the zeros back on today's `main` fails.
+- **Evidence on GitHub (2026-12-17, throwaway PR #103; orchestrator-reported):** a digest of all ones failed the job (run 50076183029). The api and smoke digests from build run 50062555464 passed (run 50076408192), so the job's own token can read the build log.
+- **Untested:** a PR from a fork, an expired log, and a real GitHub outage (unit tests only; a rejected token was tried for real and reported correctly).
