@@ -122,6 +122,7 @@ header {
 }
 .tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .quiet {
@@ -142,6 +143,20 @@ header {
   border-radius: 8px;
   padding: 11px 20px;
   font-weight: 600;
+}
+.danger {
+  color: var(--err);
+}
+.danger:hover {
+  border-color: var(--err);
+}
+.destroy {
+  background: var(--err);
+  color: light-dark(#fff, #2a0906);
+}
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 main {
   flex: 1;
@@ -251,6 +266,32 @@ kbd {
 }
 .shot:hover .caption {
   color: var(--mark);
+}
+
+/* History page */
+.history {
+  padding: 0 32px 40px;
+  gap: 20px;
+}
+.history h1 {
+  margin: 0;
+  font-size: 28px;
+}
+.history .recent {
+  gap: 28px 18px;
+}
+.history .meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.more {
+  align-self: center;
 }
 
 /* Image page */
@@ -419,7 +460,8 @@ dialog small {
     gap: 10px;
   }
   .upload,
-  .message {
+  .message,
+  .history {
     padding: 0 20px 28px;
   }
   .recent {

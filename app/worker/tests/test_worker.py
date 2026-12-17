@@ -23,6 +23,7 @@ from gyazo_worker.processor import THUMB_MAX_PX, InvalidImageError, ThumbnailPro
 from gyazo_worker.worker import (
     MAX_ATTEMPTS,
     AzureBackend,
+    ImageDeletedError,
     Job,
     PeakHold,
     decode_message,
@@ -49,6 +50,7 @@ class FakeBackend:
         self.records: dict[str, dict] = {}
         self.deleted: list[Job] = []
         self.fail_download = False
+        self.gone: set[str] = set()  # images deleted by the owner
 
     def receive(self, max_messages: int) -> list[Job]:
         return []
@@ -64,7 +66,15 @@ class FakeBackend:
     def upload_thumbnail(self, name: str, data: bytes) -> None:
         self.blobs[name] = data
 
+    def check_live(self, image_id: str) -> None:
+        if image_id in self.gone:
+            raise ImageDeletedError
+
+    def delete_thumbnail(self, name: str) -> None:
+        self.blobs.pop(name, None)
+
     def update_record(self, image_id: str, fields: dict) -> None:
+        self.check_live(image_id)
         self.records.setdefault(image_id, {}).update(fields)
 
     def queue_depth(self) -> int:
@@ -241,18 +251,46 @@ def test_worker_queue_client_keeps_encoding_and_parses_api_messages(monkeypatch)
 
 
 def test_handle_drops_job_whose_record_was_deleted():
-    """Past MAX_ATTEMPTS with the table record gone: delete the job instead of looping."""
+    """Never downloaded again; a thumbnail left by an earlier attempt is removed."""
+    for attempt in (1, MAX_ATTEMPTS, MAX_ATTEMPTS + 1):
+        backend = FakeBackend({"thumb/abc.webp": b"left over"})
+        backend.fail_download = True
+        backend.gone = {"abc"}
+        job = Job("abc", attempt, raw=None)
+        assert handle(job, backend, ThumbnailProcessor()) == "dropped"
+        assert backend.deleted == [job]
+        assert backend.blobs == {} and backend.records == {}
+
+
+def test_handle_keeps_the_job_if_cleanup_after_a_delete_fails(caplog):
+    class Backend(FakeBackend):
+        def delete_thumbnail(self, name):
+            raise ConnectionError(f"url: /images/{name}")
+
+    backend = Backend({})
+    backend.gone = {VALID_ID}
+    assert handle(Job(VALID_ID, 1, raw=None), backend, ThumbnailProcessor()) == "retry"
+    assert backend.deleted == [] and VALID_ID not in caplog.text
+
+
+def test_missing_table_is_an_outage_not_a_deleted_image():
     from azure.core.exceptions import ResourceNotFoundError
 
-    class GoneRecord(FakeBackend):
-        def update_record(self, image_id, fields):
-            raise ResourceNotFoundError("entity not found")
+    class Table:
+        code = "TableNotFound"
 
-    backend = GoneRecord({})
-    backend.fail_download = True
-    job = Job("abc", MAX_ATTEMPTS, raw=None)
-    assert handle(job, backend, ThumbnailProcessor()) == "failed"
-    assert backend.deleted == [job]
+        def get_entity(self, *args):
+            error = ResourceNotFoundError("not found")
+            error.error_code = self.code
+            raise error
+
+    backend = AzureBackend.__new__(AzureBackend)
+    backend._table = Table()
+    with pytest.raises(ResourceNotFoundError):
+        backend.check_live("abc")
+    backend._table.code = "ResourceNotFound"
+    with pytest.raises(ImageDeletedError):
+        backend.check_live("abc")
 
 
 # --- metrics ---------------------------------------------------------------------
@@ -271,7 +309,7 @@ def jobs(registry: CollectorRegistry, result: str) -> float | None:
 
 def test_metrics_all_results_start_at_zero(metrics):
     _, registry = metrics
-    for result in ("ok", "error", "invalid", "poison", "malformed"):
+    for result in ("ok", "error", "invalid", "poison", "deleted", "malformed"):
         assert jobs(registry, result) == 0
     assert math.isnan(registry.get_sample_value("worker_queue_depth"))
 
@@ -579,6 +617,15 @@ def test_process_span_records_failure_and_keeps_retry_behaviour(spans, metrics):
     assert span.attributes["gyazo.job.result"] == "error"
     (event,) = [e for e in span.events if e.name == "exception"]
     assert event.attributes["exception.type"] == "ConnectionError"
+
+
+def test_deleted_image_is_counted_and_not_an_error(spans, metrics):
+    m, registry = metrics
+    backend = FakeBackend({})
+    backend.gone = {"abc"}
+    handle(Job("abc", 1, raw=None), backend, ThumbnailProcessor(), m)
+    assert jobs(registry, "deleted") == 1
+    assert process_span(spans).status.status_code == StatusCode.UNSET
 
 
 def test_poison_job_span_is_an_error(spans, metrics):

@@ -305,6 +305,10 @@ class OverviewStep:
         self._sleep = sleep
         self._model_name = model_name
 
+    def key(self, data: bytes) -> str:
+        """The cache key for these bytes, stored on the image so a delete can find the row."""
+        return cache_key(data, self._model_name)
+
     def run(self, data: bytes) -> tuple[str, str]:
         """Return (overview_status, text): ("ready", text) or ("failed", "")."""
         start = time.perf_counter()
@@ -321,7 +325,7 @@ class OverviewStep:
         return ("failed", "") if result == "failed" else ("ready", text)
 
     def _run(self, data: bytes, span: trace.Span) -> tuple[str, str]:
-        digest = cache_key(data, self._model_name)
+        digest = self.key(data)
         cached = self._cache_get(digest)
         if cached:
             return "cache_hit", cached

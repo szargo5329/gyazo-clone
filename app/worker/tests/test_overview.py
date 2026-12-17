@@ -48,6 +48,9 @@ class CachingBackend(FakeBackend):
     def put_cached_overview(self, digest, text):
         self.cache[digest] = text
 
+    def delete_cached_overview(self, digest):
+        self.cache.pop(digest, None)
+
 
 class FakeModel:
     def __init__(self, outcomes):
@@ -371,6 +374,7 @@ def test_handle_writes_thumbnail_then_overview(m):
     record = backend.records["abc"]
     assert record["status"] == "ready" and record["thumb_blob"] == "thumb/abc.webp"
     assert record["overview_status"] == "ready" and record["overview"] == OK.text
+    assert backend.cache == {record["overview_key"]: OK.text}  # a delete finds the row
     assert backend.deleted == [job]
 
 

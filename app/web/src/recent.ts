@@ -36,6 +36,7 @@ export function caption(status: ImageStatus | null | undefined): string {
   if (status === undefined) return 'Loading…'
   if (status === null) return "Couldn't load the details"
   if (status.overview_status === 'ready' && status.overview) return status.overview
+  if (status.status === 'failed') return "Couldn't be processed"
   if (status.status === 'pending') return 'Still processing'
   if (status.status === 'ready' && status.overview_status === 'pending') return 'Writing a description…'
   return 'No description'
