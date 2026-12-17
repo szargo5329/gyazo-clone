@@ -1,0 +1,13 @@
+{{- /* AI overview settings for the worker (D-043). Non-secret: the account is Entra-only. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worker-ai
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-worker-ai
+    app.kubernetes.io/component: ai-config
+    {{- include "gyazo.labels" . | nindent 4 }}
+data:
+  AZURE_OPENAI_ENDPOINT: {{ .Values.worker.ai.endpoint | quote }}
+  AZURE_OPENAI_DEPLOYMENT: {{ .Values.worker.ai.deployment | quote }}
