@@ -949,3 +949,30 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Trade-offs:** the owner key becomes a read and delete credential, not only an upload one. The storage account has versioning and 7-day soft delete on. With versioning, deleting a blob leaves its content behind as a previous version, and nothing in Terraform removes old versions today. So a plain delete takes the image off the site but not out of storage. **Open, to settle before the build:** how the content is really removed (a lifecycle rule for old versions, or deleting versions explicitly), checked against current Azure docs by the researcher. A SAS link already issued works for up to 5 minutes or until the blob is deleted.
 - **IAM:** the API identity already has Blob and Table Data Contributor on its container and table, which covers a plain delete (design-verified). Deleting versions may need more; that, or a lifecycle rule, goes to the owner first.
 - **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
+
+## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Proposed (2026-12-16); nothing applied yet
+- **Context:** M5 replaces `kubectl apply -k` with a Helm chart (D-042). The objects already run in the cluster, the M3 baseline (D-027) must hold, and experiment 1 measured about 2.5 s of errors when the single api pod is deleted.
+- **Decision, layout:**
+  - One chart, `deploy/helm/gyazo`, with one commented `values.yaml`, because there is one environment. Images are pinned by digest there.
+  - It contains the api, worker, service accounts, NetworkPolicies, ConfigMaps, KEDA objects, PodMonitors and the smoke CronJob. The last three have an `enabled` switch.
+  - The Namespace stays outside: it must exist before the release, and deleting it would delete the edge routes too. The SecretProviderClasses stay outside: they decide which identity reads the owner key, and the secrets hook allows only the two existing files.
+  - ConfigMaps have fixed names. A hash of each one in the pod template rolls the pods when it changes, which replaces kustomize's name suffix.
+  - Containers get `ephemeral-storage` requests and limits (M3 known gap). The sizes are estimates.
+- **Decision, adoption:** `helm install --take-ownership --server-side=false`. Objects are patched in place and the pods roll once. Helm 4 uses server-side apply by default, but its v4.3.2 source moves only its own field ownership, not kubectl's, so server-side apply would conflict now and at later upgrades. Steps and undo: `deploy/helm/README.md`.
+- **Decision, api restart:** a 15 s `preStop` sleep, a 1 s startup probe, `maxSurge: 1` / `maxUnavailable: 0` and a 45 s grace period. No extra replica.
+- **Open, owner decides before M6:** ArgoCD renders from git, where the App Insights connection string is not. Options:
+  - A: a ConfigMap created once outside git. Proposed if the string must stay out of git. It needs a small chart change, and changing it doesn't roll the pods.
+  - B: a parameter on the live Argo Application, which then differs from git.
+  - C: commit the string. It is an identifier, not a credential, while App Insights accepts only Entra sign-in, but this reverses D-039 in a public repo.
+- **Alternatives:**
+  - `--force-conflicts` with server-side apply: needed again whenever a field kubectl still owns changes.
+  - Labelling and annotating every object by hand before the install: the same result with more steps.
+  - Delete and reinstall: downtime.
+  - Two api replicas with a PodDisruptionBudget: the real fix for a pod delete, but it uses CPU headroom, so it is a cost decision.
+  - Readiness period of 3 s instead of 10 s: not done. It would also take the pod out of service after about 9 s of storage trouble instead of 30 s, and the kubelet should already run the first check as soon as the startup probe passes.
+- **Risks:**
+  - `helm uninstall`, or `--rollback-on-failure` on the first install, would delete the running app.
+  - The first adoption may lose up to about a second of requests (estimate), because the pod being replaced has no `preStop` yet.
+  - After a pod delete a shorter gap is still likely: Envoy Gateway v1.10.0 marks both pods as draining, so Envoy also sends requests to the new pod before it listens. A retry policy in `deploy/edge` is the follow-up.
+  - Until the kustomize files are retired, settings live in two places, and the evals still read `deploy/manifests/worker-ai.env`.
+- **Status:** the chart renders, lints and passes the schema check and checkov (**verified**). Helm, kubelet and Envoy Gateway behaviour is **design-verified** from source. Install, adoption, upgrade, rollback, undo and the shorter gap are **untested**; a re-run of experiment 1a measures the gap and the time to Ready.
