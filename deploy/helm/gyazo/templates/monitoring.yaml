@@ -51,6 +51,7 @@ spec:
       path: /metrics
       scheme: http
       interval: 30s
+{{- if .Values.monitoring.edgePodMonitor }}
 ---
 # Edge SLI scrape (D-039): the public Gateway's Envoy proxy metrics, for the availability
 # SLO rules in observability/rules/slo.yml. Same add-on CRD group and limits as
@@ -110,4 +111,5 @@ spec:
         - sourceLabels: [envoy_http_conn_manager_prefix]
           action: keep
           regex: https-10443
+{{- end }}
 {{- end }}

@@ -88,7 +88,7 @@ kustomize, see "Undo".
 - **Availability:** a probe from outside got 200 for 141 of 141 requests between 02:46 and
   02:47:52; the slowest took 0.20 s. That averages a bit over one request per second, so a gap
   of up to about a second could have been missed.
-- **After:** the smoke Job passed all 13 checks, no errors in the api or worker logs, the KEDA
+- **After:** the smoke Job passed all 15 checks, no errors in the api or worker logs, the KEDA
   ScaledObject is Ready.
 - **Not done yet:** step 6. Three old ConfigMaps remain (two `appinsights-<hash>`, one
   `worker-ai-<hash>`).
@@ -201,11 +201,11 @@ Closing that needs a retry policy in `deploy/edge` or a second replica. A re-run
 experiment 1a measures the new gap and the time to Ready.
 
 ## Argo CD (M6)
-Argo CD renders the chart from git, so the value typed at install time isn't there and
-rendering would fail. The owner needs to choose:
+Argo CD renders this chart from git, where the connection string isn't.
+`appInsights.connectionStringConfigMap` names a ConfigMap made once by hand that holds it. When
+set, `connectionString` is ignored, and new pods don't start if that ConfigMap is missing.
+`smoke.postSyncHook` and `monitoring.edgePodMonitor` are also there for Argo CD; leave all three
+at their defaults when you use Helm directly.
 
-| Option | For | Against |
-|---|---|---|
-| **A. ConfigMap created once outside git** (recommended if the string must stay out of git) | Argo never sees the value | Small chart change (`envFrom` points at a ConfigMap the chart doesn't create); one manual step per cluster; changing it doesn't restart the pods |
-| B. Parameter on the live Argo `Application` | No chart change | That Application no longer matches git |
-| C. Commit the string | Simplest, everything in git | Reverses the rule in D-039. It is an identifier, not a credential, while App Insights accepts only Entra sign-in, but the repo is public |
+Once Argo CD manages the app, don't run `helm upgrade`, `rollback` or `uninstall`. Steps:
+`deploy/argocd/README.md`. Decision: D-050.

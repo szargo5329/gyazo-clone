@@ -962,7 +962,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Decision, adoption:** `helm install --take-ownership --server-side=false`. Objects are patched in place and the pods roll once. Helm 4 uses server-side apply by default, but its v4.3.2 source moves only its own field ownership, not kubectl's, so server-side apply would conflict now and at later upgrades. Steps and undo: `deploy/helm/README.md`.
 - **Decision, api restart:** a 15 s `preStop` sleep, a 1 s startup probe, `maxSurge: 1` / `maxUnavailable: 0` and a 45 s grace period. No extra replica.
 - **Approval:** D-038 doesn't cover Helm. Every `helm install`, `upgrade` and `rollback` needs the owner's approval.
-- **Open, owner decides before M6:** ArgoCD renders from git, where the App Insights connection string is not. Options:
+- **Was open, decided in D-050 (option A):** ArgoCD renders from git, where the App Insights connection string is not. Options:
   - A: a ConfigMap created once outside git. Proposed if the string must stay out of git. It needs a small chart change, and changing it doesn't roll the pods.
   - B: a parameter on the live Argo Application, which then differs from git.
   - C: commit the string. It is an identifier, not a credential, while App Insights accepts only Entra sign-in, but this reverses D-039 in a public repo.
@@ -981,7 +981,43 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
 - **Evidence, adoption (verified 2026-12-17 UTC; run by the orchestrator at `main` 5abd96f, Helm v4.3.2):**
   - Before: `kubectl diff -k` on `deploy/appinsights`, `keda`, `monitoring` and `smoke` showed no changes; nothing Pending; api 1, worker 1, HPA 1. The preview showed only the expected differences, plus reworded or dropped checkov annotations.
   - `helm install … --take-ownership --server-side=false` at 02:46:50: exit code 0, revision 1 deployed, api and worker rollouts finished, replicas unchanged.
-  - A probe from the owner's PC through the public address (`GET /`, 02:46 to 02:47:52): 141 of 141 returned 200, slowest 0.20 s. That averages about 1.3 requests per second, so a gap of up to about a second, the size of the estimate above, could have been missed.
-  - The smoke Job passed all 13 checks. No errors in the api or worker logs. The KEDA ScaledObject is Ready.
+  - A probe from the owner's PC through the public address (`GET /`, 02:46 to 02:47:52): 141 of 141 returned 200, slowest 0.20 s. That is about 2 requests per second, at most 0.9 s apart, so a shorter gap, close to the estimate above, could have been missed.
+  - The smoke Job passed all 15 checks. No errors in the api or worker logs. The KEDA ScaledObject is Ready.
   - The old ConfigMaps are still there: two `appinsights-<hash>`, one `worker-ai-<hash>`.
 - **Status:** adoption is **verified**. Upgrade, rollback, undo, a new-cluster install and the shorter gap after a pod delete are **untested**; a re-run of experiment 1a measures the gap and the time to Ready. Kubelet and Envoy Gateway behaviour is **design-verified** from source.
+
+## D-050 Argo CD for GitOps delivery, and a standing approval for routine merges it deploys (M6) — Accepted (owner, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 2026-12-17 03:05 UTC
+- **Context:** M6 needs "git commit → synced deploy" and a documented rollback. The app has been a Helm release since 2026-12-17 02:46 UTC (D-049). Argo CD renders from git, where the connection string is not.
+- **Owner's approval covers two things:**
+  1. Install Argo CD and let it manage the live app, once the review of PR #87 passes: namespace, Role, the chart with its three cluster-wide CRDs, the ConfigMap `appinsights-connection`, the AppProject and the Application. The api and worker restart once.
+  2. The orchestrator may merge routine app updates that Argo CD then deploys (class 4 of D-038, below).
+- **Decision, setup:**
+  - Community chart argo-cd 10.20.12 (v3.6.6), one replica each; no dex, notifications or ApplicationSet controller.
+  - UI by port-forward only: anonymous, read-only, no admin account, no pod logs.
+  - No ClusterRoles. One Role in `gyazo` may write the ten kinds the chart renders. It has no Secrets access and can delete only the Job `smoke-postsync`.
+  - Auto-sync and self-heal on, prune off. Smoke test as a PostSync hook. Syncs stop after 420 s, with one retry. Rollback by `git revert`.
+  - Project, Application and RBAC are applied by hand, so a merge can't widen Argo CD's rights.
+  - Connection string: option A of D-049, a ConfigMap made once outside git.
+- **Decision, D-038 class 4 (an allowlist):** once Argo CD manages the app, the orchestrator may merge a PR that Argo CD then deploys, without asking, when a fresh reviewer approved it, CI is green, and the only differences in the rendered chart are:
+  - **image digests** of the existing api, worker and smoke images in the same registry, each built by this repo's `build` workflow on `main` from a reviewed, merged commit (the PR names the build run, and the reviewer checks the digest against it);
+  - **labels, annotations and comments** that nothing selects on or reads. Never `azure.workload.identity/*`, `argocd.argoproj.io/*`, KEDA, autoscaling, scrape or gateway annotations, or labels used by a selector.
+
+  Everything else in `deploy/helm/gyazo` that changes the render is still asked: `images.registry`, `publicBaseUrl`, probes, env and config values, AI model or token settings, ServiceAccounts and identities, NetworkPolicies, secrets, public routes, securityContext, replicas, autoscaling, resources, new object kinds, and removed objects (with prune off they stay live, but removing them is still a decision). A `git revert` of a class 4 merge is covered too, so a rollback never waits. The merge SHA, rendered diff and sync result are reported afterwards. Changes to `deploy/argocd/` are always asked before they are applied.
+- **AI spend:** one overview per deploy, from the smoke test (a fraction of a cent); also one when Argo CD repairs drift after `main` has moved on. It counts towards the $2 operating budget (D-045).
+- **Alternatives:**
+  - Microsoft's `Microsoft.ArgoCD` AKS extension: managed, and CLAUDE.md prefers managed add-ons when equivalent. It isn't equivalent here: it installs with cluster-wide rights, no namespace-scoped mode is documented, its pages disagree on GA or preview, and no price is stated (researched 2026-12-17 UTC).
+  - Flux. `helm upgrade` from CI, which needs cluster credentials in CI.
+- **Risks:**
+  - A merge is a deploy. Write access to `main` implies use of the app's Azure identities, and can loosen NetworkPolicies and change KEDA scaling.
+  - A version that passes its probes but fails the smoke test stays live, with self-heal off, until the next commit.
+  - Argo CD's egress is unrestricted, and the built-in `default` AppProject stays permissive (known gaps).
+- **Open, not decided:** how CI opens image-bump PRs (`GITHUB_TOKEN`, a GitHub App or a personal token), turning prune on, and deleting Helm's release Secret, which still holds the connection string.
+- **Cost:** +200m CPU and +512Mi memory requested; worst case 2817m of 3860m, so no new node.
+- **Status:** rendered, linted and schema-checked (**verified**); namespace-only mode, hooks, retries and timeout read in the v3.6.6 source or docs (**design-verified**).
+- **Evidence (verified 2026-12-17 UTC; run by the orchestrator at `main` 79f7daf):**
+  - The downloaded chart's SHA-256 matched the pinned one. Install at 03:01: exit code 0, four pods Ready, no Argo CD ClusterRoles, no public Service, 2472m of 3860m CPU requested.
+  - With auto-sync off, the diff showed only the expected changes, plus one the README didn't list: the removal of an old `checkov.io/skip1` annotation left over from kustomize (a scanner note with no effect at runtime).
+  - Auto-sync on at 03:04:53: Synced, Healthy and Succeeded at 03:05:14 with no retry. The api and worker restarted once and replicas stayed at 1. The PostSync smoke Job passed all 15 checks, and the controller logged no `forbidden` lines.
+  - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
+  - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing.
+  - **Untested:** a deploy triggered by a merge, self-heal, rollback by `git revert`, a failed smoke test, the emergency stop and the uninstall.

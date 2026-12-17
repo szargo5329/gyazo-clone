@@ -14,7 +14,9 @@ metadata:
     app.kubernetes.io/component: telemetry-config
     {{- include "gyazo.labels" . | nindent 4 }}
 data:
+  {{- if not .Values.appInsights.connectionStringConfigMap }}
   APPLICATIONINSIGHTS_CONNECTION_STRING: {{ required "appInsights.connectionString is required and is not in git: see deploy/helm/README.md" .Values.appInsights.connectionString | quote }}
+  {{- end }}
   APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL: "true"
   OTEL_TRACES_SAMPLER: parentbased_always_on
   OTEL_LOGS_EXPORTER: none

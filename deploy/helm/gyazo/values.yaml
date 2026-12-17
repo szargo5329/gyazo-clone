@@ -47,6 +47,9 @@ appInsights:
   # REQUIRED at install time, never committed (see ../README.md). Rendering fails without
   # it, so a deploy can't silently switch trace export off.
   connectionString: ""
+  # Argo CD (M6): name of a ConfigMap made by hand that holds the string instead. When set,
+  # connectionString is ignored, and pods don't start if that ConfigMap is missing.
+  connectionStringConfigMap: ""
 
 api:
   # 1 on purpose (D-033). Going to 2, with a PodDisruptionBudget, is a cost decision.
@@ -92,9 +95,15 @@ keda:
 
 monitoring:
   enabled: true
+  # The PodMonitor for the public gateway, in namespace envoy-gateway-system. Off under
+  # Argo CD, which may only write to gyazo.
+  edgePodMonitor: true
 
 smoke:
   enabled: true
+  # Run the smoke test after every Argo CD sync. Only Argo CD understands the hook: under
+  # Helm it would be an ordinary Job.
+  postSyncHook: false
   resources:
     requests:
       cpu: 25m

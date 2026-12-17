@@ -358,16 +358,32 @@ Evidence (run by the orchestrator; details in D-049 and `deploy/helm/README.md`)
 - **Verified (lint and template diff):** `helm lint --strict` passes, also in CI. The render matches the old manifests except for the intended differences listed in `deploy/helm/README.md`, and `kubectl diff` against the cluster showed the same list.
 - **Verified (2026-12-17 02:46:50 UTC):** the chart adopted the running objects in place (`helm install --take-ownership`, revision 1, owner-approved). Both rollouts finished and the replica counts didn't change.
 - **Verified, at a limited sampling rate (redeploy without downtime):** that install replaced the api and worker pods. Meanwhile 141 of 141 public requests returned 200, about 2 per second, at most 0.9 s apart. A gap of up to about a second could have been missed.
-- **Verified:** the smoke Job passed all 13 checks, no errors in the api or worker logs, the KEDA ScaledObject is Ready.
+- **Verified:** the smoke Job passed all 15 checks, no errors in the api or worker logs, the KEDA ScaledObject is Ready.
 
 Known gaps:
 
 | Gap | Owner | Close by |
 |---|---|---|
-| `helm upgrade` and `helm rollback` have not been run. The redeploy evidence is from the adoption, not from an upgrade. | orchestrator runs them; owner approves | M5 close |
+| `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). Proposed: close this with a deploy by merge and a rollback by `git revert` (experiment 4). | orchestrator; owner signs off M5 | M6, experiment 4 |
 | The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
 | Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | After the first successful `helm upgrade` |
 | Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6: remove the files once ArgoCD deploys the chart |
-| How ArgoCD gets the App Insights connection string is undecided (options in D-049). | owner decides | Before M6 |
-| CLAUDE.md still describes `kubectl apply -k` as the pre-approved way to deploy the app (D-038 class 3). | owner decides the wording; orchestrator proposes | M5 close |
+| ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
+| ~~CLAUDE.md still describes `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** class 3 now covers only manifests Helm doesn't own (a narrowing), and class 4 covers Argo CD deploys (D-050). | orchestrator | Closed |
 | The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
+
+### M6 — in progress (Argo CD live 2026-12-17; not signed off)
+Acceptance: "Git commit → synced deploy; rollback documented".
+
+- **Verified (2026-12-17 03:04:53 to 03:05:14 UTC):** Argo CD adopted the running app and synced it to `main` 79f7daf. 96 of 96 public requests returned 200 meanwhile, at most 0.7 s apart, and the smoke hook passed all 15 checks (D-050).
+- **Documented, untested:** rollback by `git revert` (`deploy/argocd/README.md`).
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| No deploy has been triggered by a merge yet; self-heal and rollback are untested. | orchestrator | M6 close, experiment 4 |
+| CI doesn't open image-bump PRs yet; the token choice is open (D-050). | owner decides | M6 close |
+| Nobody is alerted when a sync or its smoke test fails. | orchestrator proposes, owner decides | M6 close |
+| Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
+| Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
