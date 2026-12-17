@@ -63,11 +63,16 @@ them with `kubectl top pod -n argocd` after a few days.
 ## What Argo CD may do
 The chart's default lets Argo CD do anything in the whole cluster. This setup has **no
 ClusterRoles**: the controller may write the ten kinds the chart renders, in `gyazo` only. It
-can't read Secrets there, and can't delete anything except Jobs.
+can't read Secrets there, and can't delete anything except one Job, `smoke-postsync` (the
+smoke test).
 
-It is still a powerful account. Whoever can write a Deployment in `gyazo` can run a pod with
-the api's or worker's Azure identity. Argo CD does what `main` says, so write access to
-`main` now includes that. CRDs are cluster-wide too, but the person installing creates those.
+It is still a powerful account. Argo CD does what `main` says, so a merge to `main` can now:
+- **run a pod with the api's, worker's or smoke test's Azure identity** (write access to Deployments);
+- **loosen the network rules,** including the default deny (NetworkPolicies);
+- **change how far the worker scales,** and use KEDA's Azure identity, which can read the
+  queue (ScaledObjects and TriggerAuthentications).
+
+CRDs are cluster-wide too, but the person installing creates those.
 
 ## The connection string
 The App Insights connection string isn't in git, and Argo CD only sees git. This assumes
@@ -82,6 +87,10 @@ including the one that keeps logs (which contain image IDs) from being exported.
 | `appInsights.connectionStringConfigMap: appinsights-connection` | Leaves the string out of the chart's ConfigMap; api and worker also load the named one. If it is missing, new pods don't start, so tracing can't stop silently |
 | `smoke.postSyncHook: true` | Adds the smoke test as a Job that runs after every sync |
 | `monitoring.edgePodMonitor: false` | Skips the gateway's PodMonitor, which lives in `envoy-gateway-system`, outside Argo CD's fence. The live one stays and is managed by hand |
+
+The live `appinsights` ConfigMap keeps its old copy of the string, because Argo CD doesn't remove a
+key it didn't add. People who open the UI may see it there until someone removes it by hand
+(**[OWNER]**).
 
 Changing the string later doesn't restart the pods: run `kubectl -n gyazo rollout restart`
 for api and worker yourself (**[OWNER]**).
@@ -103,6 +112,12 @@ for api and worker yourself (**[OWNER]**).
      -n argocd -f deploy/argocd/values.yaml
    kubectl -n argocd get pods      # four pods, all Ready
    ```
+3. Check that the Role isn't too tight. Run this twice, a few minutes apart, and again after "Adopt
+   the app", because Argo CD reads `gyazo` only once it has an Application:
+   ```sh
+   kubectl -n argocd logs statefulset/argocd-application-controller --since=5m | grep -ci forbidden
+   ```
+   A count that stays above 0 means repeated 403s: read those lines before going on.
 
 ## Adopt the app
 Argo CD doesn't install a second copy. It finds objects with the same names and patches them.
@@ -117,9 +132,11 @@ Argo CD doesn't install a second copy. It finds objects with the same names and 
    kubectl apply -f deploy/argocd/project.yaml
    sed 's/enabled: true/enabled: false/' deploy/argocd/application.yaml | kubectl apply -f -
    ```
-3. **Look at the diff** in the UI ("Access" below). Expect Argo CD's tracking annotation, and the
-   extra ConfigMap on api and worker. Stop if you see anything else, or an object you don't
-   recognise.
+3. **Look at the diff** in the UI ("Access" below). Stop if you see anything other than:
+   - Argo CD's tracking annotation on every object;
+   - on the api and worker pod templates: the extra ConfigMap under `envFrom`, and a new
+     `checksum/appinsights` value;
+   - a new Job, `smoke-postsync`: the smoke test hook.
 4. **[OWNER]** Switch auto-sync on. The api and worker pods restart once, then the smoke test runs:
    ```sh
    kubectl apply -f deploy/argocd/application.yaml
@@ -136,9 +153,8 @@ Argo CD doesn't install a second copy. It finds objects with the same names and 
    Argo CD neither uses nor updates it, so if the string changes, the old one stays there until you
    delete it. Deleting it also removes `helm rollback` as a way back; `git revert` replaces it.
 
-   Older copies also stay in ConfigMaps: `appinsights-<hash>` from kustomize, and probably
-   `appinsights`, because Argo CD doesn't remove a key it didn't add. The pods load
-   `appinsights-connection` last, so its value wins. The string is an identifier, not a
+   Older copies also stay in ConfigMaps: `appinsights-<hash>` from kustomize, and `appinsights` (see
+   "The connection string"). The pods load `appinsights-connection` last, so its value wins. The string is an identifier, not a
    password: App Insights accepts only Entra sign-in.
 
 `project.yaml`, `application.yaml` and `rbac.yaml` are applied by hand, also later. Argo CD doesn't
@@ -170,8 +186,15 @@ Argo CD applies it within about three minutes. This doesn't undo data: stored im
   Failed. Argo CD retries once, then waits for a new commit. **Self-heal is off until then.**
 - **A pod that never gets Ready** takes no traffic, and the old pod keeps serving. The sync
   is stopped after 7 minutes, and only then can Argo CD deploy your fix.
-- **Each deploy's smoke test uploads an image,** so it pays for one or more AI overviews. Self-heal
-  doesn't run the test.
+- **Each deploy's smoke test uploads an image,** so it pays for one or more AI overviews.
+- **Self-heal usually skips the smoke test, but not always** (design-verified, to be confirmed live):
+  - Same commit as the last sync: Argo CD repairs only the objects that differ, and such a partial
+    sync skips hooks.
+  - `main` has moved on since the last sync, even by a docs-only commit: the repair counts as a new
+    deploy, so it is a full sync **with** the smoke test. After that, the first case applies again.
+    So it can't loop: at most one test, plus one retry, per commit.
+  - Source, v3.6.6: `autoSync` and `alreadyAttemptedSync` in `controller/appcontroller.go`;
+    `WithOperationSettings` in `controller/sync.go`, which skips hooks when resources are listed.
 - **Removing an object from git doesn't delete it** (prune is off). The Application shows OutOfSync
   until someone deletes the object: **[OWNER]**.
 
@@ -197,6 +220,8 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
 - Argo CD's pods may connect out to anywhere; only incoming traffic is limited.
 - Argo CD's images are pinned by tag (through the chart version), not by digest.
 - Nobody is alerted when a sync fails: look in the UI. Argo CD's metrics aren't scraped.
+- Argo CD creates an AppProject called `default` that allows any repo and any namespace. Nothing here
+  uses it, and `rbac.yaml` still limits what an Application in it could do.
 - CI renders the chart with its defaults only. It doesn't render it with Argo CD's values or check
   these files against the Argo CD schemas.
 

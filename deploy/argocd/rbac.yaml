@@ -3,12 +3,14 @@
 # (values.yaml, createClusterRoles: false).
 #
 # Left out on purpose:
-#   - delete, except for Jobs (the smoke hook is deleted before each new run). So Argo CD
-#     can't prune or cascade-delete the app, even if someone turns that on in git.
+#   - delete, except for the one Job smoke-postsync, the smoke hook, which is deleted before
+#     each new run. So Argo CD can't prune or cascade-delete the app, even if someone turns that on in git.
 #   - Secrets, SecretProviderClasses, Roles, pods/exec, pods/log and every other namespace.
 #
 # Still powerful: whoever can write Deployments here can run a pod as the api, worker or
-# smoke service account and so use its Azure identity. A merge to main now has that power.
+# smoke service account and so use its Azure identity. Write access to NetworkPolicies can
+# loosen the default deny, and the KEDA kinds control scaling and can use KEDA's identity.
+# A merge to main now has those powers.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -30,7 +32,11 @@ rules:
     verbs: [get, list, watch, create, update, patch]
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get, list, watch, create, update, patch, delete]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [batch]
+    resources: [jobs]
+    resourceNames: [smoke-postsync] # the hook's name in deploy/helm/gyazo/templates/smoke.yaml
+    verbs: [delete]
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [get, list, watch, create, update, patch]
