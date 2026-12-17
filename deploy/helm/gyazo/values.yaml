@@ -11,7 +11,7 @@ images:
   registry: acrgyazodevpx0x8.azurecr.io
   # api: build.yml run 50062555464 (main commit 8dab7cd, #93).
   api:
-    digest: sha256:f9a4227a9efbbe16ce44c9f18d1f902f02fb5dcf3039165a543738e2fa21a75f
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
   # worker: build.yml run 50062555464 (main commit 8dab7cd, #93).
   worker:
     digest: sha256:490a349a33c96542eb67bc9151ee39351c5abce0463c7633011da7d08c60b32e
