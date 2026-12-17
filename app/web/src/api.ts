@@ -1,9 +1,9 @@
 // Pure client logic, kept out of components so it's unit-testable.
 
 export const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
-export const KEY_STORAGE = 'gyazo-owner-key'
 
-export type UploadResult = { id: string; url: string }
+/** url is the image itself (/i/<id>), page_url the page around it (/v/<id>, D-047). */
+export type UploadResult = { id: string; url: string; page_url?: string }
 
 export class UploadError extends Error {
   readonly status: number
@@ -23,9 +23,10 @@ export function pickImage(files: FileList | File[] | null | undefined): File | n
 }
 
 const MESSAGES: Record<number, string> = {
-  401: 'The API key was rejected.',
+  401: 'That upload key was rejected.',
   413: 'That file is too large (max 10 MB).',
   415: 'Only PNG, JPEG, GIF or WebP images are accepted.',
+  429: 'Too many uploads. Wait a minute, then try again.', // the gateway's rate limit
 }
 
 export async function uploadImage(
@@ -43,6 +44,8 @@ export async function uploadImage(
 export type ImageStatus = {
   id: string
   status: 'pending' | 'ready' | 'failed'
+  content_type?: string
+  size?: number
   width: number | null
   height: number | null
   thumbnail_url: string | null
@@ -51,8 +54,12 @@ export type ImageStatus = {
   overview_status?: 'pending' | 'ready' | 'failed' | null
 }
 
-export async function getStatus(id: string, fetchImpl: typeof fetch = fetch): Promise<ImageStatus> {
-  const res = await fetchImpl(`/api/images/${encodeURIComponent(id)}`)
+export async function getStatus(
+  id: string,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<ImageStatus> {
+  const res = await fetchImpl(`/api/images/${encodeURIComponent(id)}`, { signal })
   if (!res.ok) throw new UploadError(res.status, `Status check failed (${res.status}).`)
   return (await res.json()) as ImageStatus
 }
@@ -63,17 +70,30 @@ export function stillProcessing(s: ImageStatus): boolean {
   return s.status === 'pending' || (s.status === 'ready' && s.overview_status === 'pending')
 }
 
+type WaitOptions = {
+  attempts?: number
+  intervalMs?: number
+  fetchImpl?: typeof fetch
+  sleep?: (ms: number) => Promise<void>
+  /** Called with every answer, so the page can show the image before the overview is done. */
+  onUpdate?: (status: ImageStatus) => void
+  /** Aborting rejects with the signal's reason and stops the polling. */
+  signal?: AbortSignal
+}
+
 /** Poll until the worker and the overview finish or the attempts run out; the link works either way. */
 export async function waitForProcessing(
   id: string,
-  { attempts = 45, intervalMs = 1000, fetchImpl = fetch as typeof fetch, sleep = defaultSleep } = {},
+  { attempts = 45, intervalMs = 1000, fetchImpl = fetch, sleep = defaultSleep, onUpdate, signal }: WaitOptions = {},
 ): Promise<ImageStatus> {
-  let last = await getStatus(id, fetchImpl)
-  for (let i = 1; i < attempts && stillProcessing(last); i++) {
+  for (let i = 1; ; i++) {
+    const last = await getStatus(id, fetchImpl, signal)
+    signal?.throwIfAborted()
+    onUpdate?.(last)
+    if (i >= attempts || !stillProcessing(last)) return last
     await sleep(intervalMs)
-    last = await getStatus(id, fetchImpl)
+    signal?.throwIfAborted()
   }
-  return last
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))

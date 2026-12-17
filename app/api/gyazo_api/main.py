@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
@@ -95,6 +95,12 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
         if not is_owner(x_api_key):
             raise HTTPException(status_code=401, detail="invalid or missing API key")
 
+    def links(image_id: str) -> dict[str, str]:
+        return {
+            "url": f"{settings.public_base_url}/i/{image_id}",  # the image itself
+            "page_url": f"{settings.public_base_url}/v/{image_id}",  # the page around it (D-047)
+        }
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}  # liveness: process is up; no dependencies
@@ -130,7 +136,7 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
         )
         s.enqueue(image_id)
         log.info("uploaded id=%s type=%s size=%d", image_id, content_type, len(data))
-        return {"id": image_id, "url": f"{settings.public_base_url}/i/{image_id}"}
+        return {"id": image_id, **links(image_id)}
 
     def signed(s: Store, name: str) -> str:
         # In Azure, signing needs a user-delegation key from Entra; if that call fails the
@@ -164,12 +170,34 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
             "size": record.size,
             "width": record.width,
             "height": record.height,
-            "url": f"{settings.public_base_url}/i/{record.id}",
+            **links(record.id),
             "thumbnail_url": signed(s, record.thumb_blob) if record.thumb_blob else None,
             # Model output: untrusted plain text. The web UI renders it as text, never HTML.
             "overview": record.overview,
             "overview_status": record.overview_status,
         }
+
+    index = settings.static_dir / "index.html" if settings.static_dir else None
+    if index is not None and index.is_file():
+        # Read once: the built UI never changes while the process runs.
+        page = index.read_bytes()
+        # The link is a capability (D-040): keep it out of caches and search indexes.
+        page_headers = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
+
+        @app.api_route("/v/{image_id}", methods=["GET", "HEAD"])
+        def image_page(image_id: str, s: Annotated[Store, Depends(get_store)]) -> HTMLResponse:
+            try:
+                found = is_valid_id(image_id) and s.get_record(image_id) is not None
+            except Exception as e:
+                # Type only: storage errors quote the request URL, i.e. the image ID.
+                log.error("image page lookup failed: %s", type(e).__name__)
+                raise HTTPException(
+                    status_code=503,
+                    detail="storage temporarily unavailable",
+                    headers=page_headers,
+                ) from None
+            # Same page either way; the UI asks /api/images/<id> and shows "not found" itself.
+            return HTMLResponse(page, status_code=200 if found else 404, headers=page_headers)
 
     if settings.static_dir and settings.static_dir.is_dir():
         # Mounted last so API routes win; html=True serves index.html at "/".

@@ -920,3 +920,20 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Loosen the scorer for quoted instructions: not done; the plan's rule stays.
   - Generate the images in CI only: rejected; reviewers couldn't see them in the PR.
   - Two jobs (detect, then evals with `if:`): rejected; a skipped job counts as passing for a required check, also when detect failed.
+
+## D-047 A page per image (`/v/<id>`), additive `page_url`, recent uploads in the browser only — Accepted (owner approved the design, 2026-12-16; orchestrator-reported)
+- **Context:** An upload returned only `/i/<id>`, which redirects to the bare image. The AI description was visible once, on the upload page, and the person who got the link never saw it. The owner asked for a page that shows both and approved the mockup, kept as the visual spec in `docs/design/ui-mockup.html`.
+- **Decision:**
+  - **`GET /v/<id>` serves the web UI** for one image: the picture through the existing `/i/<id>`, the description ("Written by AI. It can be wrong."), copy link, open image only, size and type. The API checks the ID, so an invalid or unknown one gets the same page with status 404, and a storage failure is 503 (JSON, as on the other routes).
+  - **`page_url` is added next to `url`** in `POST /upload` and `GET /api/images/<id>`. `url` stays the direct `/i/` link, because the smoke and load scripts and ShareX use it. The ShareX template is unchanged: an uploader that reads `page_url` fails against an API that doesn't have it yet. `docs/local-dev.md` describes the one-field change.
+  - **No public gallery and no listing endpoint.** The ID is the only access control: whoever has it sees the image (D-004, D-040). A list of IDs would publish every screenshot, and screenshots often contain private data.
+  - **"Your recent uploads" is a list in this browser's `localStorage`:** at most 12 IDs, newest first, 4 shown, details fetched per ID, deleted images dropped on a 404. It is not synced and the server doesn't know it exists. ShareX uploads don't appear in it.
+  - **`/v/<id>` is a capability link like `/i/<id>`:** `scrub_url` redacts it in spans, the metrics label is the route template, and the handler logs only the exception type. The page is `no-store`, `noindex` and `no-referrer`, with the same CSP as before. The page title has no ID.
+  - **The key is asked for only when someone uploads.** It sits behind an "Upload key" dialog; a visitor to `/v/<id>` is never prompted.
+  - **No new runtime dependencies:** two routes need no router library, and the dialog is the native `<dialog>`. Tests gained `jsdom` and Testing Library as dev dependencies.
+- **Left out:** the mockup's Download button. `/i/<id>` redirects to another origin (Blob Storage), where browsers ignore the `download` attribute; a real download needs a blob CORS rule or a signed `Content-Disposition`. "Open image only" covers it.
+- **Alternatives:**
+  - Make `/i/<id>` return the page to browsers and the image to everything else (by `Accept` header): rejected; one URL with two meanings breaks embeds and the existing scripts.
+  - A server-side gallery behind the owner key: a new listing endpoint, and the key would become a read credential as well. Not needed for one user.
+  - Render the page on the server with link-preview tags (`og:image`): it would put the AI text and the image into chat apps' previews and caches. Not in scope.
+- **Known limits:** anyone using the same browser profile sees the recent list. Uvicorn's and Envoy's own stdout access logs contain raw paths, for `/v/<id>` as for `/i/<id>` today; D-040 covers only what is exported to App Insights.

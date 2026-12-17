@@ -86,9 +86,9 @@ _DROP_KEYS = frozenset(
     }
 )
 _HEADER_PREFIXES = ("http.request.header.", "http.response.header.")
-# The ID segment of the short-link and status routes, whatever its shape (a mistyped ID
+# The ID segment of the short-link, image-page and status routes, whatever its shape (a mistyped ID
 # is still close to a real one), plus any bare 22-char base62 segment (the ID format).
-_ID_ROUTE = re.compile(r"/(i|api/images)/(?!{)[^/?#]+")  # not a {template}
+_ID_ROUTE = re.compile(r"/(i|v|api/images)/(?!{)[^/?#]+")  # not a {template}
 _ID_SEGMENT = re.compile(r"(?<=/)[0-9A-Za-z]{22}(?=/|$)")
 
 
