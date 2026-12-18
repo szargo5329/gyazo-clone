@@ -35,7 +35,7 @@ clients actually experience.
 | `EdgeAvailabilityBurnRateHigh` | **ticket** (Sev2) | 5xx ratio > 3 % (6× burn) over **both** 6h and 30m | 5 % gone in 6 hours; all gone in about 5 days |
 | `EdgeErrorRatioExperiment` | experiment (Sev3) | 5xx ratio > 10 % over 2m, for 1m | Fast rule for failure experiments only. Terraform keeps it disabled (`experiment_alerts_enabled = false`) outside experiments |
 | `WorkerStuckJob` | **ticket** (Sev2) | a job was poisoned in the last 10m, **or** a queue message has been delivered more than 3 times | A job can't be processed |
-| `WorkerOverviewFailing` | **ticket** (Sev2) | over 10m, more than half of the AI description attempts failed (cache hits not counted) **and** at least 3 failed; for 2m | The model is unreachable or rejecting calls: new images get no description (D-054) |
+| `WorkerOverviewFailing` | **ticket** (Sev2) | over 10m, more than half of the AI description attempts failed (cache hits not counted) **and** at least 3 failed; for 2m | The model is unreachable or rejecting calls: new images get no description (D-054). A burst of undecodable or oversized images also counts as failed; the exception type in the log tells them apart |
 
 All alerts notify action group `ag-gyazo-dev` and resolve on their own. **The group has no
 receivers yet**, so alerts are visible only in the Azure portal (M4 known gap).
