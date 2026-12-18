@@ -226,6 +226,134 @@ tests:
         alertname: WorkerStuckJob
         exp_alerts: []
 
+  # AI descriptions failing (WorkerOverviewFailing, D-054).
+  # Experiment 5, replayed from the real samples (data/5-20261217T020848Z/promql-overviews.json,
+  # 30 s scrapes; t=0 is 02:08:48 UTC). Old pod: 24 ok (baseline). The faulty pod starts at
+  # 02:14:18 and fails all 24; its restart at 02:22:05 resets the counter to 0; 8 ok in
+  # recovery; a third pod from 02:24:48. The ratio passes 0.5 once the baseline successes
+  # start leaving the 10m window; the alert fires from 14m to 17m (02:22:48-02:25:48, the
+  # fault ended at 02:22:03; probed at each minute) and is clear at 30m.
+  - name: overview outage like experiment 5 fires
+    interval: 30s
+    input_series:
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-old"}'
+        values: '1 1 4 5 9 13 16 17 21 25 25'
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-old"}'
+        values: '0x10'
+      - series: 'worker_overview_requests_total{result="cache_hit",pod="worker-old"}'
+        values: '0x10'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-fault"}'
+        values: '_x10 0x15 0 4 8 8'
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-fault"}'
+        values: '_x10 0 4 8 12 13 16 20 24 24 24 24 24 24 24 24 24 0 0 0 0'
+      - series: 'worker_overview_requests_total{result="cache_hit",pod="worker-fault"}'
+        values: '_x10 0x19'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-new"}'
+        values: '_x31 0x48'
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-new"}'
+        values: '_x31 0x48'
+    alert_rule_test:
+      - eval_time: 9m  # 24 ok and 12 failed in the window: not dominant yet
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: WorkerOverviewFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Most AI screenshot descriptions are failing.
+              description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work, but new images get overview_status=failed and are not retried. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
+      - eval_time: 30m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+
+  # Failures split over two worker pods (2 each, 4 in total) while cache hits keep coming:
+  # the sum over pods reaches 3, and cache hits don't dilute the ratio.
+  - name: overview failures across pods with cache hits fire
+    interval: 1m
+    input_series:
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-a"}'
+        values: '0x11 1x3 2x25'
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-b"}'
+        values: '0x12 1x4 2x23'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-a"}'
+        values: '0x40'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-b"}'
+        values: '0x40'
+      - series: 'worker_overview_requests_total{result="cache_hit",pod="worker-a"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: WorkerOverviewFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Most AI screenshot descriptions are failing.
+              description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work, but new images get overview_status=failed and are not retried. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
+
+  # Two isolated failures and no other traffic: 100% of calls, but under the floor of 3.
+  - name: overview two isolated failures stay quiet
+    interval: 1m
+    input_series:
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-a"}'
+        values: '0x10 1x5 2x25'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-a"}'
+        values: '0x40'
+      - series: 'worker_overview_requests_total{result="cache_hit",pod="worker-a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+
+  # No uploads at all: 0/0 is NaN, nothing fires.
+  - name: overview without traffic stays quiet
+    interval: 1m
+    input_series:
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-a"}'
+        values: '0x40'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-a"}'
+        values: '0x40'
+      - series: 'worker_overview_requests_total{result="cache_hit",pod="worker-a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+
+  # Healthy: every call ok or a cache hit, on two pods.
+  - name: overview all ok or cached stays quiet
+    interval: 1m
+    input_series:
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-a"}'
+        values: '0+2x40'
+      - series: 'worker_overview_requests_total{result="ok",pod="worker-b"}'
+        values: '0+1x40'
+      - series: 'worker_overview_requests_total{result="cache_hit",pod="worker-a"}'
+        values: '0+3x40'
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-a"}'
+        values: '0x40'
+      - series: 'worker_overview_requests_total{result="failed",pod="worker-b"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: WorkerOverviewFailing
+        exp_alerts: []
+
   # Argo CD (group argocd). '_' = no sample. Counter series as the controller exports them:
   # created at 1 by the first sync that ends in that phase.
   - name: argocd sync failure on an existing series fires, then clears
