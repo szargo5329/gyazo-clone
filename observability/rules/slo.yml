@@ -124,3 +124,69 @@ groups:
         annotations:
           summary: A worker job was poisoned or keeps being retried.
           description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 3 times. Check the worker logs and the images table for status=failed.
+
+  # Failed or stuck deploys (D-053, experiment 4: a hung sync ended after 420 s and nothing
+  # alerted). Series from the Argo CD application controller (v3.6.6,
+  # controller/metrics/metrics.go), scraped by deploy/argocd/monitoring.yaml, which keeps
+  # only these two:
+  #   argocd_app_sync_total{name,phase,dry_run,...}: counter, +1 when a sync operation ends.
+  #     Only finished phases count (Succeeded, Failed, Error); Running and Terminating never
+  #     do. A sync stopped by the 420 s timeout ends Failed ("Operation terminated") or Error.
+  #     A failed PostSync smoke Job ends Failed, after the one retry (the first failure only
+  #     schedules the retry and isn't counted).
+  #   argocd_app_info{name,sync_status,health_status,phase,...}: gauge = 1, one series per
+  #     app; phase is the last operation's phase, kept in the Application's status, so it
+  #     survives a controller restart.
+  # No absent() rules: the cluster is stopped every night, and then there is no series at
+  # all. Both rules aggregate by name, so target labels (pod, instance) don't matter.
+  - name: argocd
+    rules:
+      # Event: a sync ended Failed or Error in the last 15 minutes. Fires within about two
+      # minutes, clears 15 minutes later.
+      # The counter's series for a phase is created by the first sync that ends in it, at 1,
+      # and again after every controller restart (the nightly stop included). increase()
+      # can't see that first step (it needs two samples and doesn't assume a start at 0), so
+      # the second branch fires for a (name, phase) series that exists now and didn't 15
+      # minutes ago. Grouped by (name, phase) so a new pod name or IP after a restart isn't
+      # "new". Blind spots: a controller restart less than 15 minutes after an earlier
+      # failure hides a new failure from both branches (the state rule below still catches
+      # it); a scrape gap of over 15 minutes without a restart makes an old series look new
+      # (a false alarm, cleared within 20 minutes).
+      - alert: ArgoCDSyncFailed
+        expr: |
+          sum by (name) (increase(argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"}[15m])) > 0
+          or
+          count by (name) (
+            sum by (name, phase) (argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"})
+            unless
+            sum by (name, phase) (argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"} offset 15m)
+          ) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: An Argo CD sync ended Failed or Error.
+          description: A sync of an Argo CD application (label name) failed in the last 15 minutes, for example a pod that never got Ready (stopped after 420 s) or a failed smoke test. The old pods may still be serving. Check the app in the Argo CD UI (deploy/argocd/README.md, "Access") and revert the commit if needed.
+
+      # State: the app has not been where git says for 20 minutes. Any of
+      #   - not Synced (OutOfSync, or Unknown when Argo CD can't read git): a normal deploy is
+      #     OutOfSync for up to about 5 minutes before auto-sync starts, plus at most 7 minutes
+      #     of sync. An object removed from git also stays OutOfSync (prune is off);
+      #   - health Degraded or Missing (Progressing is left out: a rollout that never finishes
+      #     turns Degraded after the Deployment's progress deadline);
+      #   - the last sync ended Failed or Error. This keeps alerting after the event rule
+      #     clears: after a failed sync, auto-sync and self-heal wait for a new commit.
+      # One series per app with the state in its labels; max by (name) keeps the 20-minute
+      # timer running when the state changes from one bad value to another.
+      - alert: ArgoCDAppNotHealthy
+        expr: |
+          max by (name) (
+            argocd_app_info{sync_status!="Synced"}
+            or argocd_app_info{health_status=~"Degraded|Missing"}
+            or argocd_app_info{phase=~"Failed|Error"}
+          ) > 0
+        for: 20m
+        labels:
+          severity: ticket
+        annotations:
+          summary: An Argo CD app has been out of sync, unhealthy or failed for 20 minutes.
+          description: For 20 minutes an Argo CD application (label name) has been not Synced, Degraded or Missing, or its last sync ended Failed or Error. Argo CD won't retry the same commit. Check the app in the Argo CD UI (deploy/argocd/README.md, "Access"); fix or revert in git.
