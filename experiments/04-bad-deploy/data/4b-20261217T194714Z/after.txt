@@ -1,0 +1,6 @@
+# pods and jobs after, 2026-12-17T19:48:40Z
+NAME                          READY   STATUS    RESTARTS   AGE
+pod/api-78dfc99b49-rl6vz      1/1     Running   0          16m
+pod/worker-8667864857-xcgnr   1/1     Running   0          16m
+GEN   RHL
+19    3

@@ -87,7 +87,7 @@ including the one that keeps logs (which contain image IDs) from being exported.
 |---|---|
 | `appInsights.connectionStringConfigMap: appinsights-connection` | Leaves the string out of the chart's ConfigMap; api and worker also load the named one. If it is missing, new pods don't start, so tracing can't stop silently |
 | `smoke.postSyncHook: true` | Adds the smoke test as a Job that runs after every sync |
-| `monitoring.edgePodMonitor: false` | Skips the gateway's PodMonitor, which lives in `envoy-gateway-system`, outside Argo CD's fence. The live one stays and is managed by hand |
+| `monitoring.edgePodMonitor: false` | Skips the gateway's PodMonitor, which lives in `envoy-gateway-system`, outside Argo CD's fence. The live one stays and is applied by hand from `deploy/manifests/monitoring/envoy-podmonitor.yaml` |
 
 The live `appinsights` ConfigMap keeps its old copy of the string, because Argo CD doesn't remove a
 key it didn't add. People who open the UI may see it there until someone removes it by hand
@@ -192,7 +192,8 @@ were seen on 2026-12-17; the v3.6.6 source allows about 300 s). This doesn't und
   retried: the one retry is for syncs that fail by themselves (design-verified). Any other merge
   while the bad version is on `main` starts another 7-minute wait.
 - **Each deploy's smoke test uploads an image,** so it pays for one or more AI overviews.
-- **Self-heal usually skips the smoke test, but not always** (design-verified, to be confirmed live):
+- **Self-heal usually skips the smoke test, but not always** (first case verified live 2026-12-17,
+  second case design-verified):
   - Same commit as the last sync: Argo CD repairs only the objects that differ, and such a partial
     sync skips hooks.
   - `main` has moved on since the last sync, even by a docs-only commit: the repair counts as a new
@@ -219,7 +220,7 @@ The app keeps running throughout.
 3. **[OWNER]** The CRDs stay on purpose. To remove them:
    `kubectl delete crd applications.argoproj.io applicationsets.argoproj.io appprojects.argoproj.io`
 
-To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/helm/README.md`.
+To go back to Helm, run the `helm install --take-ownership` command in `deploy/helm/README.md` ("Migration").
 
 ## Known gaps
 - Argo CD's pods may connect out to anywhere; only incoming traffic is limited.
@@ -238,4 +239,5 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
   timeout, retries, hooks and self-heal behaviour.
 - **Verified live (2026-12-17):** "Install" and "Adopt the app", steps 1 to 4.
 - **Verified (experiment 4, 2026-12-17):** a deploy by merge, and a rollback by `git revert`. Details: `experiments/04-bad-deploy/results.md`.
-- **Untested:** self-heal, a failed smoke test, the emergency stop and "Uninstall".
+- **Verified (2026-12-17):** self-heal undid a manual change in 0.68 s (experiment 4, section 9).
+- **Untested:** a failed smoke test, the emergency stop and "Uninstall".

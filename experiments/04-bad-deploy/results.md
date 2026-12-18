@@ -1,6 +1,6 @@
 # Experiment 4: bad deploy and rollback — results
 
-Status: **run 2026-12-17 06:19–06:35 UTC, written up.** The self-heal step was not run. Plan:
+Status: **run 2026-12-17 06:19–06:35 UTC, written up.** The self-heal step was run later that day, at 19:47 UTC (section 9). Plan:
 [plan.md](plan.md). Data: [`data/4-20261217T061902Z/`](data/4-20261217T061902Z/).
 
 Labels: **verified** (a data file or command output), **design-verified** (read in the code only),
@@ -17,7 +17,8 @@ Argo CD did every deploy by itself.
 - **The rollback worked, but it had to wait.** The revert was live 5 min 23 s after its merge. 5 min 9 s of that
   was Argo CD waiting for the bad sync to time out. Applying it took 14 s. **Verified.**
 - **Nobody would have known.** No alert started, although the deploy was stuck for 7 minutes. **Verified.**
-- Eight of nine hypotheses held. H4.8 (self-heal) has no data.
+- **A manual change was undone in 0.7 s,** in a separate run at 19:47 UTC (section 9). **Verified.**
+- All nine hypotheses held.
 
 **What this does not show:** what happens when a bad version *does* start. This one never ran any code, which
 is the easy case. A version that passes its probes but fails the smoke test would go live (section 6).
@@ -37,7 +38,7 @@ is the easy case. A version that passes its probes but fails the smoke test woul
 | Revert | #95 | `c734631` | same as good; the chart is identical (`run.log`) |
 
 **Deviations:** no dashboard screenshot was taken; the metrics are saved as data. Step 7 of the plan, the manual change that Argo CD should undo, was skipped. It needs a command
-that asks the owner for permission, and the owner was asleep.
+that asks the owner for permission, and the owner was asleep. It was run at 19:47 UTC the same day (section 9).
 
 ## 2. Timeline (verified: `merges.csv`, `argocd-controller.log`, `events-gyazo.tsv`, `state.jsonl`)
 
@@ -109,7 +110,7 @@ The revert was prepared and expected here. In a real incident, someone first has
 | H4.5 the revert waits for that | **Confirmed** | Predicted 06:33:21–06:33:36 in `run.log` at 06:28:21, five minutes before. Started 06:33:21, finished 14 s later |
 | H4.6 no new pod for the rollback | **Confirmed** | The same pod from start to end of the bad phase, 0 restarts |
 | H4.7 nobody is alerted | **Confirmed** | No alert started during the run. Read once, right after the end, so one that came later would be missed |
-| H4.8 self-heal within 10 s | **Inconclusive** | Step not run |
+| H4.8 self-heal within 10 s | **Confirmed** (19:47 UTC, section 9) | Set back after 0.68 s by a partial sync. Same pod, 0 restarts, no smoke Job seen |
 | H4.9 almost no cost | **Confirmed** | 2 smoke Jobs, $0 of model tokens |
 
 One run per case. The pick-up times (94 s and 25 s) are samples, not averages. Only the first of three windows
@@ -136,7 +137,31 @@ in H4.5 was tested: a revert merged less than 300 s after the bad sync started.
 | Follow-up | Owner | Trigger |
 |---|---|---|
 | Alert when a sync fails or is stuck | orchestrator proposes, owner decides | M6 close |
-| CI check that a pinned image digest exists in the registry | orchestrator | M6 close, with the render-diff job |
-| Run the self-heal step (H4.8) | orchestrator; the owner approved it and has to allow the command | Next time the owner is at the computer |
+| ~~CI check that a pinned image digest exists in the registry~~ Done 2026-12-17 (#102, D-051). It checks that our build pushed the image, not that the registry still has it | orchestrator | Closed |
+| ~~Run the self-heal step (H4.8)~~ Done 2026-12-17 19:47 UTC (section 9) | orchestrator | Closed |
 | A nightly stop that comes on time. It also means the cluster runs, and costs, longer than planned | orchestrator proposes, owner decides | M6 close |
 | Case C: a version that starts but fails the smoke test | owner decides, needs its own approval | M9 known gaps |
+
+## 9. Self-heal (H4.8), run separately at 19:47 UTC
+
+Data: [`data/4b-20261217T194714Z/`](data/4b-20261217T194714Z/). Before it, the app was Synced and Healthy at `main` 34c2e2c. One command, as in
+plan.md section 5:
+
+`kubectl -n gyazo patch deployment api --type=merge -p '{"spec":{"revisionHistoryLimit":4}}'`
+
+| Time (`watch.log`, the observer's clock) | Event |
+|---|---|
+| 19:47:32.060 | First read with the manual value, 4 |
+| 19:47:32.738 | **Back to 3**, git's value: **0.68 s later** |
+
+- **How:** Argo CD marked the app OutOfSync and ran a *partial* sync of this one Deployment, done at 19:47:33
+  (`controller.log`). **Verified.**
+- **No side effects:** the same api pod with 0 restarts, and no smoke Job in the list or the events afterwards
+  (`after.txt`, `events-gyazo.txt`). **Verified.**
+- **Deviation:** this step ran without `run.sh`. A separate watch recorded the Deployment, so there is no request
+  log for it.
+- **Not shown:** one run, one harmless field, and `main` hadn't moved since the last sync. If it has, a repair is
+  expected to be a full sync with the smoke test (design-verified). Self-heal doesn't remove objects that someone
+  adds by hand.
+- **Unrelated:** the api and worker pods were 14 minutes old. Azure had replaced the node (node image upgrade
+  started 19:22:58, new node 19:31:55; activity log and node list, read by the orchestrator, not archived).

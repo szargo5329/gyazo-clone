@@ -1,8 +1,8 @@
 # Experiment 5 probe. Applied and removed by ../run.sh, never by a routine deploy.
 # Creates 3 objects in namespace gyazo: ConfigMap model-probe-<hash>, CronJob model-probe
 # (suspended, a Job template only) and NetworkPolicy model-probe.
-# Needs ../../../deploy/manifests/smoke (service account `smoke` and SecretProviderClass
-# `smoke-owner-api-key`), which is already live.
+# Needs service account `smoke` (Helm chart) and SecretProviderClass `smoke-owner-api-key`
+# (../../../deploy/manifests/smoke/secretproviderclass.yaml), both already live.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -27,7 +27,7 @@ configMapGenerator:
     files:
       - probe.py
 
-# Same digest as deploy/manifests/smoke and deploy/manifests/experiments. Only its Python,
+# Same digest as images.smoke in deploy/helm/gyazo/values.yaml and deploy/manifests/experiments. Only its Python,
 # httpx and Pillow are used here.
 images:
   - name: gyazo-smoke
