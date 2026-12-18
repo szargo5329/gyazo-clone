@@ -154,6 +154,8 @@ plan.md section 5:
 | 19:47:32.060 | First read with the manual value, 4 |
 | 19:47:32.738 | **Back to 3**, git's value: **0.68 s later** |
 
+The patch time itself wasn't logged, so 0.68 s is how long the manual value was seen, not the exact time from the command to the repair. Both events fall in the same second as Argo CD's OutOfSync and its sync start.
+
 - **How:** Argo CD marked the app OutOfSync and ran a *partial* sync of this one Deployment, done at 19:47:33
   (`controller.log`). **Verified.**
 - **No side effects:** the same api pod with 0 restarts, and no smoke Job in the list or the events afterwards
