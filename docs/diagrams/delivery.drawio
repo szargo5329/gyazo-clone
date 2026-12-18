@@ -26,7 +26,7 @@
         <mxCell id="acr" value="acrgyazodev&amp;lt;sfx&amp;gt;" style="image;aspect=fixed;html=1;points=[];align=center;fontSize=12;image=img/lib/azure2/containers/Container_Registries.svg;whiteSpace=nowrap;" vertex="1" parent="1">
           <mxGeometry x="895" y="136" width="56" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="tag" value="&lt;b&gt;Helm chart deploy/helm/gyazo&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;digest-pin PR to values.yaml&lt;br&gt;by hand for now; bot PR [M9]&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+        <mxCell id="tag" value="&lt;b&gt;Helm chart deploy/helm/gyazo&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;digest-pin PR to values.yaml&lt;br&gt;by hand for now (bot PR postponed, D-050)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
           <mxGeometry x="1060" y="100" width="190" height="70" as="geometry" />
         </mxCell>
         <mxCell id="argo" value="&lt;b&gt;Argo CD (in the cluster)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;auto-sync main · self-heal · prune off&lt;br&gt;PostSync smoke Job · alerts (D-053)&lt;br&gt;rollback = git revert&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
@@ -102,7 +102,7 @@
         <mxCell id="graf" value="gyazo-red-dev&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;Azure Monitor dashboard&lt;br&gt;with Grafana (D-031)&lt;/font&gt;" style="image;aspect=fixed;html=1;points=[];align=center;fontSize=12;image=img/lib/azure2/other/Grafana.svg;whiteSpace=nowrap;" vertex="1" parent="1">
           <mxGeometry x="750" y="735" width="64" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="am" value="&lt;b&gt;Prometheus rule groups&lt;/b&gt; (prg-gyazo-dev-*)&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;edge SLO burn-rate, 2 windows&lt;br&gt;WorkerStuckJob · WorkerOverviewFailing&lt;br&gt;ArgoCDSyncFailed · ArgoCDAppNotHealthy&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+        <mxCell id="am" value="&lt;b&gt;Prometheus rule groups&lt;/b&gt; (prg-gyazo-dev-*)&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;edge SLO multi-window burn-rate (1h/5m, 6h/30m)&lt;br&gt;WorkerStuckJob · WorkerOverviewFailing&lt;br&gt;ArgoCDSyncFailed · ArgoCDAppNotHealthy&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
           <mxGeometry x="880" y="715" width="250" height="100" as="geometry" />
         </mxCell>
         <mxCell id="you2" value="You&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#666666&quot;&gt;email&lt;/font&gt;" style="shape=actor;html=1;whiteSpace=nowrap;verticalLabelPosition=bottom;verticalAlign=top;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
@@ -133,7 +133,7 @@
         <mxCell id="lg_built" value="built" style="rounded=1;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="legend">
           <mxGeometry x="10" y="26" width="70" height="24" as="geometry" />
         </mxCell>
-        <mxCell id="lg_planned" value="planned [M9]" style="rounded=1;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#999999;dashed=1;fontColor=#999999;" vertex="1" parent="legend">
+        <mxCell id="lg_planned" value="planned" style="rounded=1;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#999999;dashed=1;fontColor=#999999;" vertex="1" parent="legend">
           <mxGeometry x="90" y="26" width="100" height="24" as="geometry" />
         </mxCell>
         <mxCell id="lg_note" value="milestone in brackets" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#999999;" vertex="1" parent="legend">
