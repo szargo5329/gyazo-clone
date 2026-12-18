@@ -30,7 +30,7 @@ resource "azurerm_user_assigned_identity" "smoke" {
 
 # KEDA operator (managed add-on, D-039): reads the image-jobs queue length for the worker's
 # ScaledObject. Its own identity, not the worker's: the operator is cluster-wide, and the
-# worker identity holds blob, table and message-delete rights.
+# worker identity holds blob, table, message-send and message-delete rights.
 # The add-on owns the kube-system/keda-operator ServiceAccount, so its
 # azure.workload.identity/client-id annotation (plus an operator restart) is a manual
 # runbook step outside Terraform (D-039 known gap).
@@ -82,6 +82,12 @@ locals {
     }
     queue_processor = {
       role  = "Storage Queue Data Message Processor"
+      scope = var.image_jobs_queue_id
+    }
+    # AI overview retries (D-043 retry addendum): the worker puts a delayed, overview-only
+    # message back on image-jobs. Put Message only (messages/add/action); same queue scope.
+    queue_sender = {
+      role  = "Storage Queue Data Message Sender"
       scope = var.image_jobs_queue_id
     }
     # worker_queue_depth metric (D-031, D-032): Get Queue Metadata (approximate message

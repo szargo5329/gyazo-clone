@@ -263,7 +263,7 @@ tests:
               severity: ticket
             exp_annotations:
               summary: Most AI screenshot descriptions are failing.
-              description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work, but new images get overview_status=failed and are not retried. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
+              description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work; a failed description is retried up to 2 more times (about 2 and 10 minutes later), then the image keeps overview_status=failed. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
       - eval_time: 30m
         alertname: WorkerOverviewFailing
         exp_alerts: []
@@ -291,7 +291,7 @@ tests:
               severity: ticket
             exp_annotations:
               summary: Most AI screenshot descriptions are failing.
-              description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work, but new images get overview_status=failed and are not retried. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
+              description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work; a failed description is retried up to 2 more times (about 2 and 10 minutes later), then the image keeps overview_status=failed. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
 
   # Two isolated failures and no other traffic: 100% of calls, but under the floor of 3.
   - name: overview two isolated failures stay quiet
