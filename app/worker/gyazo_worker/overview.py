@@ -1,7 +1,7 @@
 """AI screenshot overview (M-AI, D-043): image bytes in, short plain-text description out.
 
 Runs after the thumbnail, on the bytes the worker already downloaded (no extra copy).
-Never fails the job: any error marks only ``overview_status=failed``.
+Never fails the job: an error marks only the overview failed, or schedules a later retry.
 
 - Cache: SHA-256 of the image bytes → overview text, so a re-upload costs nothing.
 - Bounded cost: ``max_tokens`` cap, image downscaled to a 1536 px long edge, and at most
@@ -15,6 +15,10 @@ Never fails the job: any error marks only ``overview_status=failed``.
 - Secrets: the prompt alone didn't stop the model from repeating a visible password (D-046), so
   it lists the secrets it sees in a separate field and ``redact`` removes them from the text.
   The list is never stored or logged. A secret the model doesn't list can still get through.
+- Later retries (``attempt``): a failure that may pass on its own (429, 5xx, timeout,
+  connection or token error) is reported as ``transient``, and the worker schedules the
+  overview again with a growing delay (worker.OVERVIEW_RETRY_DELAYS). A content filter,
+  an image that can't be prepared or an answer that doesn't parse is final.
 - Keyless: the model is called with an Entra token from the workload identity.
 - Spans and logs carry no overview text and no image ID (D-040 redaction).
 """
@@ -32,6 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
+from azure.core.exceptions import AzureError
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from PIL import Image
@@ -73,6 +78,25 @@ class RetryableError(OverviewError):
     def __init__(self, reason: str, retry_after: float | None = None) -> None:
         super().__init__(reason)
         self.retry_after = retry_after
+
+
+@dataclass(frozen=True)
+class OverviewResult:
+    """One overview attempt: status "ready" or "failed"; ``transient`` only when failed."""
+
+    status: str
+    text: str = ""
+    transient: bool = False
+
+
+def is_transient(exc: BaseException) -> bool:
+    """Could the same call succeed later? Model 429/5xx/timeouts, network and token errors.
+
+    Token and network errors from azure-identity/azure-core happen before the model is
+    called, so a retry costs nothing. Anything else (content filter, bad request, an image
+    Pillow can't read) would fail the same way again.
+    """
+    return isinstance(exc, (RetryableError, AzureError))
 
 
 class Model(Protocol):
@@ -311,31 +335,45 @@ class OverviewStep:
 
     def run(self, data: bytes) -> tuple[str, str]:
         """Return (overview_status, text): ("ready", text) or ("failed", "")."""
+        result = self.attempt(data)
+        return result.status, result.text
+
+    def attempt(self, data: bytes) -> OverviewResult:
+        """One attempt (cache, then at most ATTEMPTS model calls). Never raises.
+
+        Every attempt counts once in worker_overview_requests_total (ok | cache_hit |
+        failed), whether it is the first one or a later retry the worker scheduled.
+        """
         start = time.perf_counter()
         with _tracer.start_as_current_span("overview.generate", kind=SpanKind.INTERNAL) as span:
             if self._model_name:
                 span.set_attribute("gen_ai.request.model", self._model_name)
-            result, text = self._run(data, span)
+            result, text, transient = self._run(data, span)
             span.set_attribute("gyazo.overview.result", result)  # ok | cache_hit | failed
             if result == "failed":
+                span.set_attribute("gyazo.overview.transient", transient)
                 span.set_status(Status(StatusCode.ERROR, "overview failed"))
         self._m.overview_requests.labels(result).inc()
         if result == "ok":
             self._m.overview_latency.observe(time.perf_counter() - start)
-        return ("failed", "") if result == "failed" else ("ready", text)
+        if result == "failed":
+            return OverviewResult("failed", "", transient)
+        return OverviewResult("ready", text)
 
-    def _run(self, data: bytes, span: trace.Span) -> tuple[str, str]:
+    def _run(self, data: bytes, span: trace.Span) -> tuple[str, str, bool]:
+        """(result label, text, transient)."""
         digest = self.key(data)
         cached = self._cache_get(digest)
         if cached:
-            return "cache_hit", cached
+            return "cache_hit", cached, False
         try:
             image = prepare_image(data)
             ov = call_with_retries(lambda: self._model.describe(image), sleep=self._sleep)
         except Exception as e:  # never fail the job over an overview
             span.record_exception(e)
-            log.warning("overview failed: %s", type(e).__name__)
-            return "failed", ""
+            transient = is_transient(e)
+            log.warning("overview failed: %s (transient=%s)", type(e).__name__, transient)
+            return "failed", "", transient
         cost = self._prices.cost(ov.input_tokens, ov.output_tokens)
         self._m.overview_tokens.labels("in").inc(ov.input_tokens)
         self._m.overview_tokens.labels("out").inc(ov.output_tokens)
@@ -343,10 +381,10 @@ class OverviewStep:
         span.set_attribute("gen_ai.usage.input_tokens", ov.input_tokens)
         span.set_attribute("gen_ai.usage.output_tokens", ov.output_tokens)
         span.set_attribute("gyazo.overview.cost_usd", cost)
-        if not ov.text:
-            return "failed", ""
+        if not ov.text:  # unparseable, cut off, filtered or redacted away: final
+            return "failed", "", False
         self._cache_put(digest, ov.text)
-        return "ok", ov.text
+        return "ok", ov.text, False
 
     def _cache_get(self, digest: str) -> str | None:
         try:
