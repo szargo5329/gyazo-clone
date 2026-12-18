@@ -9,12 +9,12 @@
 # (D-026, D-027). CI or Argo CD can bump a single line here later.
 images:
   registry: acrgyazodevpx0x8.azurecr.io
-  # api: build.yml run 50062555464 (main commit 8dab7cd, #93).
+  # api: build.yml run 50370234893 (main commit 576ba98, #111; base images #38).
   api:
-    digest: sha256:f9a4227a9efbbe16ce44c9f18d1f902f02fb5dcf3039165a543738e2fa21a75f
-  # worker: build.yml run 50062555464 (main commit 8dab7cd, #93).
+    digest: sha256:55803342b68c95a1743eae2258a476a09c415dfc8ab88b5dc842479a5a6e10c0
+  # worker: build.yml run 50370234893 (main commit 576ba98, #111; base images #38).
   worker:
-    digest: sha256:490a349a33c96542eb67bc9151ee39351c5abce0463c7633011da7d08c60b32e
+    digest: sha256:f910cc3bf40f07ec30f651a834e48849f5dd1e63e7317a64fbeeb723ea1adcff
   # smoke: build.yml run 46212944836 (main commit b5698f3). Keep equal to
   # deploy/manifests/experiments/kustomization.yaml.
   smoke:
