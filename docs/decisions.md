@@ -843,7 +843,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - **Destroy:** `purge_soft_delete_on_destroy = true` is set explicitly, because teardown intends full deletion and an unpurged account keeps the custom subdomain. Whether ci-apply holds the purge permission is checked in the M9 teardown checklist. M9 teardown order: remove the bootstrap-owned eval role assignment (bootstrap PR 2) before the main destroy, so it doesn't dangle; then confirm the account is purged, not left soft-deleted.
 - **Cost (researcher estimate):**
   - Prices: $0.40 per 1M input tokens and $1.60 per 1M output tokens (GlobalStandard; DataZone is $0.44 / $1.76; centralus Retail Prices API).
-  - A 1080p screenshot is about 2.5k image tokens, plus about 300 prompt tokens and at most 150 output tokens. That is about $0.002 per image.
+  - A 1080p screenshot is about 2.5k image tokens, plus about 300 prompt tokens and at most 150 output tokens (the cap when this was written; 250 since D-046, `MAX_OUTPUT_TOKENS` in `app/worker/gyazo_worker/overview.py`). That is about $0.002 per image.
   - A 30-image eval run is about $0.05. Continuous demo load at 1 upload/min is about $0.12/h.
   - **Spend ceiling** for eval and demo token use during M-AI: $2 total (owner-approved 2026-12-13). The eval runner aborts any single run above $0.25.
   - The account has no base fee. This is negligible against the $50 budget (D-017), and the cost metric tracks it.
@@ -906,7 +906,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Split the overview into its own queue now: deferred until experiment 5 measures whether thumbnails are actually delayed.
 - **Why:** each adopted item makes a written claim match what is deployed or names a failure mode the repo didn't state, at no cost and without touching infra. The deferred items change process, cost or milestone acceptance, which are the owner's calls.
 
-## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Proposed (baselines done; pending review)
+## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Accepted (owner in chat, 2026-12-18; orchestrator-reported)
 - **Context:** `docs/m-ai-plan.md` ("Evals", B3, B4, B8, B9) fixes the design: 30 labeled synthetic screenshots, a deterministic scorer, a model judge for hallucination only, a pass rate of at least 80 %, and a hard abort at $0.25. These are the choices it left open.
 - **Decision:**
   - **A model error counts as a failed case**, and the pass rate is always over all 30. If no call succeeds (no access, outage), the exit code is 2 ("not evaluated"), not 1 ("below threshold"), so an outage can't be mistaken for a worse prompt.
@@ -1175,7 +1175,7 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
   - `azurerm_logic_app_action_http`: has no authentication block in azurerm 5.14, hence `azurerm_logic_app_action_custom` with the workflow-definition JSON.
   - A second, earlier GitHub cron: still best-effort.
   - Reuse `gyazo AKS start-stop (dev)`: it includes start, which the owner excluded.
-- **Untested (all of it is design-verified only until the first live run):** the MSI token and the custom role on the GET and the POST (a 403 would show in run history); whether api-version `2026-09-01` is served in `centralus` (fallback: set `aks_api_version`); the name lookup of the custom role at cluster scope during apply (role definitions are listed "at scope and above", so it should resolve); whether the custom action JSON round-trips without a perpetual diff (check with a re-plan after apply). Evidence to collect: the first scheduled run's history (06:17 UTC) and `aks-power` status showing `Stopped`.
+- **Before the apply: untested (all of it is design-verified only until the first live run; see the Live bullet below for the manual run):** the MSI token and the custom role on the GET and the POST (a 403 would show in run history); whether api-version `2026-09-01` is served in `centralus` (fallback: set `aks_api_version`); the name lookup of the custom role at cluster scope during apply (role definitions are listed "at scope and above", so it should resolve); whether the custom action JSON round-trips without a perpetual diff (check with a re-plan after apply). Evidence to collect: the first scheduled run's history (06:17 UTC) and `aks-power` status showing `Stopped`.
 - **Live (2026-12-18; orchestrator-reported from command output and the Logic App run history):** bootstrap applied first (1 added, 1 changed, 0 destroyed), then CI (run 50349645171: 7 added with the Argo CD rule group, 0 changed, 0 destroyed). A re-plan shows no changes, so no permanent diff. **Manual run at 17:32 UTC:** `get_cluster` OK, `stop_cluster` Accepted, the cluster then showed Stopped. So the identity, the custom role and the api-version work. The first scheduled run (06:17 UTC) is still to be seen.
 
 ## D-054 Alert when AI descriptions fail (M-AI) — Proposed (orchestrator; the owner decides, per the M-AI known-gaps row "No alert for failed descriptions")

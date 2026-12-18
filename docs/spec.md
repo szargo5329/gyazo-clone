@@ -9,7 +9,8 @@ Demonstrate platform engineering on Azure, integrated with AI: reproducible infr
 - **Links:** the response has `url` (`https://<host>/i/<id>`, the image itself) and `page_url` (`https://<host>/v/<id>`, the page around it, D-047); `id` = 22 chars base62 (~128 bits random), unguessable.
 - **View:** `GET /i/<id>` is public; the API redirects (302) to a user-delegation SAS URL for that blob, valid ≤ 5 minutes. Image bytes never stream through the API.
 - **Image page:** `GET /v/<id>` is public and serves the web UI: the image (through `/i/<id>`), the AI description, a copy-link button, size and type. An invalid or unknown ID gets the same page with status 404. Not cached, not indexed (`Cache-Control: no-store`, `X-Robots-Tag: noindex`). After an upload the web UI goes here. Visual spec: `docs/design/ui-mockup.html`.
-- **Recent uploads:** the upload page shows the last 4 uploads made in this browser. The IDs are kept in `localStorage` only; there is no listing endpoint and no public gallery (D-047).
+- **Recent uploads:** the upload page shows the last 4 uploads made in this browser. The IDs are kept in `localStorage` only; there is no public listing endpoint and no public gallery (D-047).
+- **History and delete (M6b, D-048):** a History page lists every upload, newest first and in pages, and deletes one after a confirmation. Listing and deleting need the owner key (`X-API-Key`), checked by the API; without it they answer 401. Delete removes the image blob, the thumbnail and the table row; a lifecycle rule removes the old blob versions later (D-048 addendum).
 - **Processing:** async worker generates a thumbnail + reads metadata; row status `pending → ready | failed`. The page shows the image regardless; thumbnail/description are optional enrichments.
 - **AI overview (M-AI):** the worker asks a vision model for a short overview of the screenshot (app, visible text, any error message). It is a separate step with its own status, so a failed or slow model call never blocks the upload or the view. Design requirements: "AI overview" below.
 - **Owner key:** stored in Key Vault, mounted via the Secrets Store CSI driver. Web UI keeps it in `localStorage` → requires a strict CSP (no inline scripts, no third-party script origins).
@@ -92,7 +93,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M-AI | 2–3 d | | | |
 | M5 Helm | 1 d | 2026-12-16 | | |
 | M6 ArgoCD + exp 4 | 1–2 d | | | |
-| M6b History + delete | 1 d | | | |
+| M6b History + delete (D-048) | 1 d | | | |
 | M8 Ansible | 1 d | | | |
 | M9 README, demo, teardown | 1 d | | | |
 
@@ -351,6 +352,52 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | Experiment 1 follow-ups (results section 8). **Done in M4:** item 3 (edge SLI, A3) and item 6 (`load.py` and templates reused; PromQL capture scripted per run; no screenshots, recorded in each results file). **Not done, re-targeted to M9 known gaps (reason: pace, and none blocks M-AI):** item 4 (Envoy panic threshold and outlier-detection research), item 5 (explicit `JOB_VISIBILITY_TIMEOUT` in the worker manifest), item 7 (`load.py` per-upload status polling, so `ready_after_s` still measures time to the end-of-run check) and item 8 (worker-kill staging and mid-job kill for idempotency). Items 1–2 keep their M5/M6 triggers. | orchestrator | M9 known gaps (items 4, 5, 7, 8) |
 | ~~Bootstrap drift (M4 step 0: no clean re-plan since 2026-11-25).~~ Closed 2026-12-09: the bootstrap plan before the M4 ABAC change showed only the one intended in-place change (`ci_apply_rbac_admin`, Monitoring Metrics Publisher added to its GUID lists) and 0 destroys, so there was no other drift. Evidence README, sequence step 1 (verified). | orchestrator | Closed 2026-12-09 |
 
+### M-AI — live since 2026-12-13 (not signed off)
+Acceptance: "Eval suite green in CI with pass rate, cost/image and latency recorded; a prompt change that drops below threshold fails the build; model-down experiment (5): upload/view still work".
+
+M-AI work merged in PRs #67–#86 (account and IAM #68, #69, #72; app #70; first deploy #73; evals and prompt v3 #75, #76; experiment 5 #82, #85). Plan and criteria B1–B9: [`docs/m-ai-plan.md`](m-ai-plan.md). Decisions D-043 (model, privacy, cost), D-045 (outside review), D-046 (evals; Accepted by the owner in chat 2026-12-18, orchestrator-reported), D-047 (image page). Experiment: [5](../experiments/05-model-down/results.md). Explainer: [`docs/learning/m-ai.md`](learning/m-ai.md) (#83, #86).
+
+Evidence, by acceptance criterion and plan item:
+- **Verified (CI, eval suite green with pass rate, cost/image and latency recorded; B3):** prompt v3 baselines, `evals` runs 49935178167 and 49935292769: 26 of 30 (86.7 %) against the 80 % threshold, mean latency 1.73 s, p95 2.00 s and 2.15 s, $0.00082 per image, about $0.027 per run, 0 secrets repeated. Recorded in [`evals/results/history.csv`](../evals/results/history.csv) (#75, D-046). Prompts 1 and 2 failed the same suite (runs 49933088329, 49933799145, 49933886702), which is how the secret leak was found.
+- **Verified (CI, a prompt change that drops below threshold fails the build; B4):** PR #79 told the model to answer in one word; `evals` run 49953166778 scored 1 of 30 (3.3 %), the check went red, and GitHub reported the PR as `BLOCKED`. Closed unmerged (`docs/m-ai-plan.md`, B4).
+- **Orchestrator-reported:** `evals` became the 12th required check on `main` on 2026-12-17 after the owner's "Yes, require it" (`docs/m-ai-plan.md`, carried gaps).
+- **Verified (experiment 5, upload/view still work; B7):** run 2026-12-17 02:09–02:25 UTC. The worker pointed at an unresolvable model address for 8 min 12 s. 24 of 24 uploads returned 201, 226 of 226 views 302 and 24 of 24 image pages 200; all 24 images got a thumbnail with `overview_status=failed`. Time-to-thumbnail p95 5.66 s against a 6.75 s baseline (limit +3 s). The fault ended by itself and 8 of 8 later uploads got a description. The probe ran inside the cluster through the gateway, so the Azure load balancer was not part of the test.
+- **Verified (unit tests; B7):** an injected 429, 5xx and timeout each give bounded attempts, then `overview_status=failed` with the thumbnail still `ready` (#70). That the page shows "Description unavailable." is covered by a UI test only, not seen in a browser.
+- **Verified (live, overviews generated and the cost metric in Managed Prometheus; B1 in part, B6 in part):** during experiment 5 the 24 baseline and 8 recovery uploads got descriptions, and `promql-tokens.json` and `promql-cost.json` show 29,152 input and 1,738 output tokens, $0.0144 for 32 descriptions (`experiments/05-model-down/data/5-20261217T020848Z/`). That is the worker's own figure (tokens × list price), not the Azure bill.
+- **Verified (experiment 4, cache; B6 in part):** both smoke-test uploads after the Argo CD syncs reused the saved description (2 cache hits, no model call, $0; `experiments/04-bad-deploy/results.md`, section 4). The planned check, an owner re-upload of the same bytes where the cache-hit counter rises and the token counter doesn't, is **untested** (known gaps).
+- **Design-verified (output cap; B6):** `MAX_OUTPUT_TOKENS = 250` in `app/worker/gyazo_worker/overview.py`, asserted in `app/worker/tests/test_overview.py` (150 until D-046).
+- **Design-verified (keyless; B2):** Terraform sets `local_auth_enabled = false` (D-043; created by apply run 49162856190, PR #69). The worker gets only the endpoint and deployment name (#73) and holds Cognitive Services OpenAI User at account scope. Live calls succeed without any key in its configuration (experiment 5). The planned read-back (`az cognitiveservices account show`, Terraform state) is not recorded: **untested** as a recorded check.
+- **Verified (privacy decided before the first call; B5):** D-043 merged in #67 at 20:15 UTC on 2026-12-13, before apply run 49162856190 created the deployment at 20:57 UTC.
+- **Verified (CI and unit tests, untrusted output and input; B8):** overview text with `<script>` and `<img onerror>` renders as text (#70). The three prompt-injection cases in the eval set quote the planted text but never obey it (D-046). `/security-review` ran through a subagent, not the built-in command (accepted deviation, known gaps).
+- **Design-verified (cost and abuse caps; B9):** the upload rate limit and KEDA `maxReplicaCount` 3 are unchanged (verified in M4); the eval runner's $0.25 abort is in code with a unit test (`COST_CAP_USD`, `evals/run.py`). The Cost Management actual for the AI account is **not recorded** (known gaps).
+- **Design-verified (prompt v3 live):** the worker was repinned to the #75 build in #76, and every later worker image is built from a `main` that contains it (#98 is the current pin as of 2026-12-18).
+- **Untested:** B1 as written (an owner upload through the web UI, the overview in the result panel and the trace `queue.process` → `overview.generate` as one App Insights operation), and B3's model-change trigger runs (one PR changing the AI module's `ai_deployment_*`, one changing the worker's AI settings). Neither is recorded.
+
+Known gaps (from the open rows of the "Carried gaps" table in `docs/m-ai-plan.md`, plus the untested items above):
+
+| Gap | Owner | Close by |
+|---|---|---|
+| A slow or hanging model is untested. By estimate it holds a worker for about 35 s per image (design-verified), so later thumbnails could queue up; D-045's separate-queue question stays open. | orchestrator | M9 known gaps. Reason: it needs its own break experiment and approval; the 35 s estimate is design-verified only |
+| Overview double-pay on redelivery: a job that outlives the 60 s visibility timeout is redelivered, and later messages in an 8-message batch can pass it before their turn. | orchestrator | M9 known gaps. Bounded by the 25 s retry budget; `worker_overview_cost_usd_total` shows it |
+| Upload is three non-atomic writes (blob, row, queue message; D-045). | orchestrator | M9: the README states the gap and the sweep |
+| Changes the evals don't see: `uv.lock`, `worker.py`, the chart's `templates/worker.yaml`, `envs/dev`, and a PR that edits only `evals.yml` (D-046). | orchestrator | M9: accept in the README, or watch the lockfile |
+| Image IDs in container stdout logs (uvicorn and Envoy access logs; D-047). | orchestrator | Before container stdout is shipped anywhere; otherwise stated in the M9 README |
+| Dashboard panels: no AI cost/latency, worker-replica, dequeue-count or edge-availability panels (re-targeted by the pm). The success criterion is the metric in Prometheus (B6). | orchestrator | M9 |
+| ~~No alert for failed descriptions: in experiment 5 all 24 failed and nothing would have told anyone.~~ **Closed 2026-12-18 (D-054, #109):** `WorkerOverviewFailing` added to `prg-gyazo-dev-worker` by apply run 50366282782 (plan: 0 add, 1 in-place, 0 destroy). Firing in Azure is untested (promtool replay only). | orchestrator | Closed; firing test with the next model-down run |
+| Failed descriptions are never retried: the job is deleted after its description fails, so the image stays `overview_status=failed` after the model is back (design-verified). **Owner decided 2026-12-18, in chat (orchestrator-reported): fix it** ("Fix (a) first"); a bounded retry is being built on branch `fix/ai-overview-retry`. | orchestrator | M-AI sign-off (merged and deployed) |
+| `/security-review` on #70 (and #75) ran through a subagent with the same checklist, not the built-in command, which diffs the main checkout. No findings at 8/10 confidence or higher. | ~~owner acknowledges~~ **Acknowledged by the owner 2026-12-18, in chat (orchestrator-reported)**. Later `app/` PRs run the built-in command on the main checkout. | Closed |
+| The $2 M-AI budget is an operating budget, not enforced in code (D-045). No Cost Management actual for the AI account is recorded in the repo; the worker's and the eval runner's own estimates are small (experiment 5: $0.0144; evals: about $0.027 per run). | orchestrator records the Cost Management actual | M-AI sign-off |
+| Live cache-hit evidence as planned (B6) and B1 as written: re-upload the same bytes and see the cache-hit counter rise while the token counter doesn't; see the overview in the web UI. The orchestrator doesn't handle the owner key. | owner uploads once and re-uploads the same file with the key; orchestrator captures the metrics | M-AI sign-off |
+| Overviews stored by prompt 1 (live 2026-12-13 to the #76 repin) are not rewritten and may contain a secret; the removal step in code is unit-tested only, never seen on a live case (D-046). | owner's live re-upload with the key (a synthetic credential screenshot); orchestrator checks the stored overviews | M-AI sign-off |
+| B3 model-change trigger runs not recorded (two run IDs: AI module variable, worker AI setting). | orchestrator | Proposed: M-AI sign-off, else M9 known gaps |
+| B2 read-back not recorded (`local_auth_enabled` from `az` or state). | orchestrator | Proposed: M-AI sign-off (read-only command) |
+| A1 scale-out under live traffic (D-041): not exercised, the HPA stayed at 1 in experiment 5. | orchestrator | M9 known gaps (re-targeted by the pm, 2026-12-13) |
+| Keep-alive fix (`--timeout-keep-alive 75`, #70) has no "0 `UC`" proof. Experiment 5 saw no 5xx at the gateway during its run (verified, `promql-edge-by-class.json`), which is consistent with the fix but not the planned `load-sparse` run. | orchestrator | M9 |
+| Whether ci-apply can purge the soft-deleted OpenAI account on destroy (D-043). | orchestrator | M9 teardown checklist |
+| No M-AI retro yet (`docs/retro/` has M3 and M4 only). | orchestrator | M-AI sign-off |
+| ~~`aks-power` stop runs hours late.~~ **Closed 2026-12-18 (D-052):** a Logic App stops the cluster; a manual run stopped it. The first scheduled run is still to be seen. | orchestrator | Closed |
+| ~~`evals` is not a required check.~~ **Closed 2026-12-17:** owner approved, 12th required check. | owner decided | Closed |
+
 ### M5 — in progress (chart live 2026-12-17; not signed off)
 Acceptance: "`helm lint`/template diff; redeploy no downtime".
 
@@ -366,11 +413,11 @@ Known gaps:
 |---|---|---|
 | `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). A deploy by merge and a rollback by `git revert` are now verified instead ([experiment 4](../experiments/04-bad-deploy/results.md)). Proposed: close this gap. | owner signs off M5 | M5 sign-off |
 | The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
-| Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | M6 close, after the first deploy by merge |
+| ~~Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`).~~ **Closed 2026-12-18:** deleted with the owner's approval in chat (orchestrator-reported); nothing referenced them beforehand, and the app stayed Synced Healthy. | orchestrator | Closed |
 | ~~Undo to kustomize and an install on a new cluster are untested.~~ **Closed 2026-12-18:** the kustomize files were removed (last commit with them: `34c2e2c`); rollback is `git revert` (experiment 4). Still in `deploy/manifests`, applied by file: the namespace, both SecretProviderClasses, the Envoy PodMonitor and `experiments/`. An install on a new cluster stays untested. | orchestrator | Closed; new-cluster install re-targeted to M9 (teardown and rebuild) |
 | ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
 | ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
-| The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
+| ~~The milestone explainer `docs/learning/m5.md` is not written.~~ **Closed 2026-12-17** (#90). | tutor | Closed |
 
 ### M6 — in progress (Argo CD live 2026-12-17; not signed off)
 Acceptance: "Git commit → synced deploy; rollback documented".
@@ -389,9 +436,9 @@ Known gaps:
 | CI doesn't open image-bump PRs yet. **Postponed by the owner (2026-12-17):** a GitHub App is the chosen way (approved, not created). Until then the orchestrator edits the digests by hand, so deploys are automatic only from the reviewed merge on. | owner creates the app; orchestrator | M9, before the README and demo |
 | ~~Nobody is alerted when a sync or its smoke test fails.~~ **Closed 2026-12-18 (D-053):** rule group `prg-gyazo-dev-argocd` applied (apply run 50349645171), and `argocd_app_info` arrives in the workspace. An alert firing has not been seen: that needs a failed sync, which needs its own approval. | orchestrator | Closed; firing test with the next experiment |
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
-| Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
+| ~~Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password).~~ **Closed 2026-12-18:** `sh.helm.release.v1.gyazo.v1` and the three old ConfigMaps deleted with the owner's approval in chat (orchestrator-reported). Argo CD's own copy in its cache is not checked. | orchestrator | Closed |
 | Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **Reduced 2026-12-17 (#102, D-051):** a CI job writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. Not yet seen on a real deploy PR. | orchestrator | Next digest PR |
-| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
+| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). **Since 2026-12-17 (#102, D-051):** the render-diff job (`scripts/render_diff.py`) prints a class-4 verdict that says whether anything other than image digests changed. Proposed: accept with reason: the job scripts the comparison; it isn't a required check until the owner decides. | orchestrator | M6 sign-off |
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
 | ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
 
@@ -416,5 +463,5 @@ Known gaps:
 | ~~Uploads from before M6b are missing from the history.~~ **Closed 2026-12-17:** backfill run, owner-approved. | orchestrator | Closed |
 | Finishing open deletes before an api rollback is a written rule only. The rollout itself is done, in the planned order. | orchestrator | Before any api rollback |
 | The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. | orchestrator | Before M6b close: delete a test image and check its version |
-| A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). | owner decides whether to accept | M6b close |
+| A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). **Accepted by the owner 2026-12-18, in chat (orchestrator-reported)** as a documented gap. | owner (accepted) | Closed; stated in the M9 README |
 | ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |

@@ -23,9 +23,12 @@ clients actually experience.
 **Known limits.**
 - The SLI is per listener, so every route on HTTPS counts, not only `/upload` and `/i/<id>`.
 - It is blind at zero traffic: a ratio of 0/0 never fires. Experiment 2's pre-flight saw
-  0 background requests, and a synthetic probe would close this gap (M4 known gap).
+  0 background requests. A synthetic probe would close this gap (M4 known gap); D-045 left it
+  to the owner, because it has a running cost.
 - Envoy only sees requests that reach it. An Azure Load Balancer or DNS failure is invisible
   to it.
+- A view ends at Envoy with the 302 to Blob Storage, so a failure fetching the image itself
+  after the redirect is invisible too (D-045; `docs/spec.md`, success criterion 3).
 
 ## Alerts
 
@@ -72,8 +75,9 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
    Gateway (`kubectl -n edge get gateway`) and the certificate
    (`kubectl -n edge get certificate`).
 4. **Sporadic 503 with `UC` at low traffic:** this is the Envoy-to-uvicorn keep-alive race
-   (experiment 2, section 4). It is a known gap, fixed by raising uvicorn's
-   `--timeout-keep-alive` above Envoy's idle timeout.
+   (experiment 2, section 4). The fix, uvicorn `--timeout-keep-alive 75` (above Envoy's
+   idle timeout), is live since M-AI (#70, `app/api/Dockerfile`); a run with 0 `UC` resets
+   is still to be seen (M9). If it recurs, check that the flag is still set.
 5. After the fix, confirm the alert resolves. Every rule auto-resolves only after its condition
    has been false for 10 min (`time_to_resolve = "PT10M"` in
    `infra/terraform/modules/monitoring/alerts.tf`). So expect the page alert to resolve about
