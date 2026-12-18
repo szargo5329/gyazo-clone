@@ -6,6 +6,13 @@ Failures:
 - transient error        → leave the job; it reappears after the visibility timeout
 - dequeued MAX_ATTEMPTS+ → poison: mark ``failed`` and delete, so one bad job can't loop forever
 
+AI overview retries: a transient overview failure (model 429/5xx/timeout, network or token
+error) doesn't mark the overview failed. The job sends a new, overview-only message
+{"id", "overview_attempt": n} that stays invisible for OVERVIEW_RETRY_DELAYS[n], and the
+overview stays "pending". That message never touches the thumbnail. At most
+MAX_OVERVIEW_ATTEMPTS attempts per image; after the last one, or on a permanent failure
+(content filter, unreadable answer), the overview is marked failed.
+
 The owner can delete an image at any moment (D-048). Every record write therefore refuses a
 record that is gone or "deleting" (ImageDeletedError), and the job then removes what it may
 have written after the delete passed by: the thumbnail and the cached overview.
@@ -49,6 +56,12 @@ QUEUE_DEPTH_TIMEOUT = 5  # seconds, per Get Queue Metadata call (it runs on the 
 PARTITION_ROW = "meta"
 DELETING = "deleting"  # must match the API (gyazo_api.storage)
 CONFLICT_ATTEMPTS = 5  # re-reads when another writer changed the record in between
+# Overview attempts per image (the first in the upload's job, then overview-only retries).
+# Each attempt is one OverviewStep run: at most overview.ATTEMPTS model calls.
+MAX_OVERVIEW_ATTEMPTS = 3
+# Seconds the retry message for attempt n stays invisible: growing, so a long outage
+# costs at most two extra attempts per image, about 12 minutes apart from the first.
+OVERVIEW_RETRY_DELAYS = {2: 120, 3: 600}
 
 # Spans carry fixed names and attributes only: never image IDs, blob names or URLs.
 _tracer = trace.get_tracer("gyazo_worker")
@@ -86,6 +99,9 @@ class Job:
     raw: Any  # the SDK message, needed to delete it
     message_id: str | None = None  # the queue's message GUID, for the span
     trace: dict[str, str] = field(default_factory=dict)  # validated W3C carrier, or {}
+    # None: the upload's job (thumbnail, then overview). 2..MAX_OVERVIEW_ATTEMPTS: an
+    # overview-only retry message.
+    overview_attempt: int | None = None
 
 
 class Backend(Protocol):
@@ -97,11 +113,19 @@ class Backend(Protocol):
     def update_record(self, image_id: str, fields: dict[str, Any]) -> None: ...  # same
     def delete_thumbnail(self, name: str) -> None: ...
     def delete_cached_overview(self, digest: str) -> None: ...
+    def enqueue_overview_retry(self, image_id: str, attempt: int, delay: int) -> None: ...
     def queue_depth(self) -> int: ...
 
 
 def _give_up(job: Job, backend: Backend, error: str) -> str:
     backend.update_record(job.image_id, {"status": "failed", "error": error})
+    backend.delete(job)
+    return "failed"
+
+
+def _give_up_overview(job: Job, backend: Backend) -> str:
+    """Poison overview-only retry: mark only the overview failed, never the image."""
+    backend.update_record(job.image_id, {"overview_status": "failed"})
     backend.delete(job)
     return "failed"
 
@@ -135,7 +159,10 @@ def handle(
     m = metrics or default_metrics()
     start = time.perf_counter()
     with _process_span(job) as span:
-        outcome, result = _handle(job, backend, processor, overview)
+        if job.overview_attempt is None:
+            outcome, result = _handle(job, backend, processor, overview, m)
+        else:
+            outcome, result = _handle_overview_retry(job, backend, overview, m)
         span.set_attribute("gyazo.job.result", result)  # fixed set (metrics.RESULTS)
         if result not in ("ok", "deleted"):
             span.set_status(Status(StatusCode.ERROR, result))
@@ -145,7 +172,11 @@ def handle(
 
 
 def _handle(
-    job: Job, backend: Backend, processor: Processor, overview: OverviewStep | None = None
+    job: Job,
+    backend: Backend,
+    processor: Processor,
+    overview: OverviewStep | None = None,
+    metrics: WorkerMetrics | None = None,
 ) -> tuple[str, str]:
     """handle() without metrics: returns (outcome, metrics result label)."""
     image_id = job.image_id
@@ -187,13 +218,9 @@ def _handle(
         )
         if overview is not None:
             # After the thumbnail is safe: a model failure only marks the overview failed
-            # (run() never raises), and a crash here redelivers the job, where the cache
-            # avoids paying twice for a call that already finished.
-            overview_status, text = overview.run(data)
-            backend.update_record(
-                image_id,
-                {"overview_status": overview_status, **({"overview": text} if text else {})},
-            )
+            # or schedules a retry (attempt() never raises), and a crash here redelivers
+            # the job, where the cache avoids paying twice for a call that already finished.
+            _overview_attempt(job, backend, overview, data, 1, metrics or default_metrics())
         backend.delete(job)
     except ImageDeletedError:
         return _drop_deleted(job, backend, overview_key)
@@ -211,6 +238,82 @@ def _handle(
         log.exception("transient failure id=%s attempt=%d", image_id, job.dequeue_count)
         return "retry", "error"
     log.info("processed id=%s %dx%d", image_id, result.width, result.height)
+    return "done", "ok"
+
+
+def _overview_attempt(
+    job: Job,
+    backend: Backend,
+    overview: OverviewStep,
+    data: bytes,
+    attempt: int,
+    metrics: WorkerMetrics,
+) -> None:
+    """Run overview attempt ``attempt`` and record it: ready, failed, or a retry scheduled.
+
+    Raises ImageDeletedError if the record went away meanwhile (the caller cleans up).
+    """
+    result = overview.attempt(data)
+    if result.status == "ready":
+        backend.update_record(job.image_id, {"overview_status": "ready", "overview": result.text})
+        return
+    if result.transient and attempt < MAX_OVERVIEW_ATTEMPTS:
+        nxt = attempt + 1
+        try:
+            backend.enqueue_overview_retry(job.image_id, nxt, OVERVIEW_RETRY_DELAYS[nxt])
+        except Exception as e:
+            # Not retried through the visibility timeout: that would call the model again.
+            log.warning("could not schedule an overview retry: %s", type(e).__name__)
+        else:
+            metrics.overview_retries.labels("scheduled").inc()
+            log.info("overview retry %d scheduled in %ds", nxt, OVERVIEW_RETRY_DELAYS[nxt])
+            return  # overview_status stays "pending"
+    if result.transient:
+        metrics.overview_retries.labels("gave_up").inc()
+    backend.update_record(job.image_id, {"overview_status": "failed"})
+
+
+def _handle_overview_retry(
+    job: Job, backend: Backend, overview: OverviewStep | None, metrics: WorkerMetrics
+) -> tuple[str, str]:
+    """An overview-only retry message: never touches the thumbnail or the image status."""
+    image_id = job.image_id
+    attempt = job.overview_attempt
+    overview_key: str | None = None
+    try:
+        if attempt not in OVERVIEW_RETRY_DELAYS:  # receive() drops these; belt and braces
+            log.warning("dropping overview retry with a bad attempt number")
+            backend.delete(job)
+            return "dropped", "malformed"
+        if job.dequeue_count > MAX_ATTEMPTS:
+            log.error("poison overview retry id=%s dequeued %d times", image_id, job.dequeue_count)
+            return _give_up_overview(job, backend), "poison"
+        # Deleted meanwhile (D-048): nothing is downloaded, sent or written back.
+        backend.check_live(image_id)
+        if overview is None:  # the AI overview was switched off since the retry was sent
+            backend.update_record(image_id, {"overview_status": "failed"})
+            backend.delete(job)
+            return "done", "ok"
+        data = backend.download(blob_name(image_id))
+        overview_key = overview.key(data)
+        _overview_attempt(job, backend, overview, data, attempt, metrics)
+        backend.delete(job)
+    except ImageDeletedError:
+        return _drop_deleted(job, backend, overview_key)
+    except Exception as e:
+        trace.get_current_span().record_exception(e)
+        if job.dequeue_count >= MAX_ATTEMPTS:
+            log.exception("giving up overview retry id=%s", image_id)
+            try:
+                return _give_up_overview(job, backend), "poison"
+            except ImageDeletedError:
+                return _drop_deleted(job, backend, overview_key)
+            except Exception:
+                log.exception("could not mark the overview of id=%s failed", image_id)
+                return "retry", "error"
+        log.exception("transient failure in overview retry id=%s", image_id)
+        return "retry", "error"
+    log.info("overview retry %d handled id=%s", attempt, image_id)
     return "done", "ok"
 
 
@@ -245,6 +348,8 @@ def _process_span(job: Job) -> Iterator[Span]:
     }
     if job.message_id:
         attributes["messaging.message.id"] = str(job.message_id)
+    if job.overview_attempt is not None:
+        attributes["gyazo.overview.attempt"] = int(job.overview_attempt)
     with _tracer.start_as_current_span(
         "queue.process",
         context=parent,  # None = no parent: a new trace
@@ -279,6 +384,20 @@ def job_id(body: dict[str, Any] | None) -> str | None:
 def parse_message(content: str) -> str | None:
     """The image ID of a job {"id": ..., "trace"?: {...}}, or None if malformed."""
     return job_id(decode_message(content))
+
+
+def overview_attempt(body: dict[str, Any] | None) -> tuple[bool, int | None]:
+    """(valid, attempt) for the optional "overview_attempt" key of a job.
+
+    Missing → (True, None): the upload's job. Anything but an int in 2..MAX_OVERVIEW_ATTEMPTS
+    is invalid, so a forged or corrupted retry can't bypass the attempt limit.
+    """
+    if not body or "overview_attempt" not in body:
+        return True, None
+    value = body["overview_attempt"]
+    if type(value) is int and value in OVERVIEW_RETRY_DELAYS:
+        return True, value
+    return False, None
 
 
 def trace_carrier(body: dict[str, Any] | None) -> dict[str, str]:
@@ -341,7 +460,8 @@ class AzureBackend:
         ):
             body = decode_message(msg.content)
             image_id = job_id(body)
-            if image_id is None:
+            valid_attempt, attempt = overview_attempt(body)
+            if image_id is None or not valid_attempt:
                 log.warning("dropping malformed message id=%s", msg.id)
                 self._queue.delete_message(msg)
                 self._metrics.jobs.labels("malformed").inc()
@@ -353,6 +473,7 @@ class AzureBackend:
                     raw=msg,
                     message_id=msg.id,
                     trace=trace_carrier(body),
+                    overview_attempt=attempt,
                 )
             )
         return jobs
@@ -360,6 +481,16 @@ class AzureBackend:
     def delete(self, job: Job) -> None:
         with _tracer.start_as_current_span("queue.delete", kind=SpanKind.CLIENT):
             self._queue.delete_message(job.raw)
+
+    def enqueue_overview_retry(self, image_id: str, attempt: int, delay: int) -> None:
+        """Send an overview-only job that becomes visible after ``delay`` seconds."""
+        with _tracer.start_as_current_span("queue.publish", kind=SpanKind.PRODUCER):
+            carrier: dict[str, str] = {}
+            propagate.inject(carrier)  # the retry's span continues this trace
+            body: dict[str, Any] = {"id": image_id, "overview_attempt": attempt}
+            if carrier := trace_carrier({"trace": carrier}):
+                body["trace"] = carrier
+            self._queue.send_message(json.dumps(body), visibility_timeout=delay)
 
     def download(self, name: str) -> bytes:
         with _tracer.start_as_current_span("blob.download", kind=SpanKind.CLIENT):
