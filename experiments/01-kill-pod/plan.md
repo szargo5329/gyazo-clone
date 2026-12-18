@@ -1,7 +1,9 @@
 # Experiment 1: kill pod (M3)
 
 Status: **run 2026-11-29; results in [results.md](results.md).** Method decision: D-035. The
-hypotheses below are unchanged since the run; surprises are recorded in the results.
+hypotheses below are unchanged since the run; surprises are recorded in the results. A
+single 1a re-run after the M5 restart fix (D-049) is planned in
+[Re-run after D-049](#re-run-after-d-049-2026-12-18) at the end.
 
 Two variants, run separately, each approved by the owner:
 - **1a: delete the api pod** while steady load runs through the public gateway.
@@ -371,3 +373,184 @@ In `results.md` (template there):
 - Verdict for each hypothesis ID.
 - Lessons and follow-ups (each with an owner and a trigger), plus the update to
   `docs/spec.md` "Milestone status" and the experiments index.
+
+## Re-run after D-049 (2026-12-18)
+
+**One run, not three.** The owner approved a single re-run of 1a in chat on 2026-12-18, to
+measure the api restart fix from M5 (D-049; follow-up 1 in `results.md`). Section 5.1's
+"repeat three times" does not apply. One run gives one number per measure, not a
+distribution: the verdict compares it with the 2026-11-29 range (2.5 s window, 5–6 failed
+requests, Ready after 12.2–12.7 s). 1b is not re-run. Everything above this section stays
+as written for the 2026-11-29 runs. Results go in a new section of `results.md`.
+
+### What changed since the first runs
+
+From the chart at `main` 22f0949 (`deploy/helm/gyazo`), checked against the live Deployment
+on 2026-12-18 (`rerun-1a.sh check`, verified):
+
+| Setting | 2026-11-29 | Now |
+|---|---|---|
+| `preStop` | none | `sleep` 15 s (`api.preStopSleepSeconds`, run by the kubelet, no shell) |
+| `terminationGracePeriodSeconds` | 30 | 45 (30 + the preStop) |
+| `startupProbe` | none | `/healthz`, every 1 s, timeout 2 s, up to 60 failures |
+| `readinessProbe` | `/readyz`, 10 s / 5 s / 3 | unchanged |
+| Replicas, PDB | 1, none | 1, none (2 replicas is a cost decision, follow-up 2) |
+| uvicorn `--timeout-keep-alive` | 5 s | 75 s (experiment 2 fix) |
+| Edge | Envoy Gateway v1.10.0, no retry policy | unchanged (Envoy 1.40.2); the retry follow-up from D-049 is not done |
+| Node CPU | 1900m allocatable, ~108m free | 3860m allocatable, 2472m requested, **1388m free** (2026-12-18 19:19 UTC) |
+| Edge metrics | none | `envoy_http_downstream_rq_xx` (HTTPS listener) scraped by the edge PodMonitor |
+
+### Model: what should happen after the delete
+
+Times are from the delete (T). The step times come from the 2026-11-29 runs (results.md
+section 2: replacement created T+0.7–1.2 s, sandbox ready T+1.7–2.2 s, uvicorn listening
+about T+4.2 s in 1a-2, first client success after the window T+4.1–4.6 s). Envoy behaviour is
+design-verified from the researcher's reading of Envoy Gateway and Envoy (results.md
+section 6): not-ready and terminating endpoints stay in the cluster as `DRAINING`, and with
+fewer than 50 % healthy hosts Envoy's panic mode balances over all of them.
+
+1. **T+0 to 1 s.** The old endpoint becomes `ready=false, serving=true, terminating=true`.
+   The kubelet starts the 15 s preStop sleep; uvicorn keeps listening and serving. Envoy has
+   0 healthy hosts, so panic mode keeps sending to the old pod. **No failures** (before the
+   fix it failed from T+1.6 s, when uvicorn had already exited).
+2. **About T+2 to 3 s.** The replacement gets an IP and joins the EndpointSlice as not ready;
+   Envoy Gateway pushes it (about 1 s). Panic mode now spreads requests over both pods.
+   The new one refuses connections until uvicorn listens, so Envoy answers **503** for the
+   requests it sends there (no retry policy).
+3. **About T+4.2 to 4.6 s.** uvicorn listens on the new pod. From here both pods answer.
+   The failure period of step 2 is about 1.1–2.6 s, and only about half of its requests go
+   to the new pod: at 2 GET/s plus 1 upload per 10 s that is **about 1–3 failed requests**,
+   scattered among successes (so possibly several short `load.py` windows, not one).
+4. **About T+5 to 8 s.** The startup probe passes within 1 s of uvicorn listening. The
+   kubelet then runs the readiness probe at once (D-049, from kubelet source, untested), and
+   `/readyz` (storage ping, first Entra token) takes well under its 5 s timeout. The new pod
+   is Ready; Envoy sees 1 healthy host of 2 (50 %, not under the panic threshold) and sends
+   everything to it.
+5. **T+15 s.** The preStop ends, the old pod gets SIGTERM, uvicorn exits in about 1 s, the
+   endpoint leaves the slice. No traffic is going there any more: **no failures**.
+
+Bad case (still plausible): if the first `/readyz` times out (slow first token fetch), the
+next readiness check is about 10 s later, so Ready lands near T+15–16 s, when the old pod
+stops. Panic mode then still includes the exiting old pod for 1–2 s: 1–2 more failures at
+about T+15–17 s. That would refute H1a-R.4 and explain a failure under H1a-R.2.
+
+### Hypotheses for the re-run
+
+Checked separately in `results.md`. "Sent" times are the CSV `ts` minus T_kill (the
+orchestrator's clock; both NTP-synced, compared at about 1 s accuracy).
+
+| ID | Prediction | Refuted if |
+|---|---|---|
+| H1a-R.1 | **Fewer failures than before: at most 4 failed requests** (expected 1–3, 0 possible), each `load.py` failure window ≤ 1.0 s, all failed requests sent between T+1.5 s and T+6 s. About a 10 % chance one of them is an upload. | 5 or more failed requests, or any window ≥ 2.5 s (no better than 2026-11-29), or consecutive failures for > 1.0 s (that would mean no pod was serving, so the preStop did not keep the old one up) |
+| H1a-R.2 | **The old pod's stop costs nothing:** no request sent between T+12 s and T+20 s fails, provided the new pod was Ready by T+10 s. | Any failure in that range with Ready ≤ T+10 s (Envoy still sent to the old pod after the new one was healthy, or the keep-alive close raced) |
+| H1a-R.3 | **Every failure is an Envoy 503** for a request sent to the replacement before it listened: Envoy access log `response_code` 503 with flag `UF` (connection failure) and `upstream_host` = the new pod's IP. No client `ReadTimeout` or connection error. | Any non-503 failure, or a 503 whose `upstream_host` is the old pod before its SIGTERM |
+| H1a-R.4 | **Ready sooner: delete → Ready 4–9 s** (expected about 6 s; before: 12.2–12.7 s). The new pod's first `/readyz` request comes ≤ 2 s after its first startup `/healthz` 200 (api log). | Delete → Ready ≥ 12 s, or ≥ 5 s between the first startup `/healthz` 200 and the first `/readyz` (the readiness check waited for its 10 s tick: the D-049 kubelet claim is wrong) |
+| H1a-R.5 | **The old pod runs its preStop:** `Killing` event at T+0–1 s; uvicorn's `Shutting down` at T+15–16.5 s; container exits with code 0 by T+18 s; pod `DELETED` in the watch by T+20 s. EndpointSlice order: old endpoint `serving=true, terminating=true` within 1.5 s of T; new endpoint present (not ready) by T+3 s; new `ready=true` within 1 s of the Ready condition; old endpoint gone by T+20 s. | `Shutting down` before T+14 s (no preStop), exit code 137 (SIGKILL), or the pod still present at T+45 s. The EndpointSlice part is recorded, not a verdict, unless it contradicts the model above. |
+| H1a-R.6 | **No data loss, worker unaffected** (as H1a.4 and H1a.5): `data check: PASS` and exit code 0; worker restarts unchanged; `worker_jobs_total` non-ok results do not increase; no 429. | Any of those |
+| H1a-R.7 | **The api still sees no errors; the edge does:** no 5xx in `http_requests_total`; `increase(envoy_http_downstream_rq_xx{envoy_response_code_class="5"})` over the run equals the CSV's 503 count within ±2 (30 s scrapes, `increase()` extrapolates; other traffic at the edge is near zero, sole user). | Any api 5xx, or edge 5xx far from the CSV count (then the edge SLO numbers can't be trusted at this scale) |
+
+If H1a-R.1 holds with **0 failures**, record it as the fix working better than modelled and
+step 2 refuted (Envoy did not send to the not-listening pod). If the bad case happens,
+H1a-R.4 is refuted, and the extra failures near T+15 s are its consequence, not a separate
+finding.
+
+### Steady state and gate
+
+As in section 2: 2 GET/s of `/i/<seed>` return 302, 1 upload per 10 s returns 201. The
+script gates the fault on the **last** baseline event: a CSV row with `t ≥ 185 s` (180 s
+of baseline plus the 5 s client timeout, so every request sent before 180 s has its row;
+`load.py` writes a row when a request ends). Clean means: no failed row, no 429, no
+`# aborted` line, at least 340 views. Checked against the three 2026-11-29 CSVs cut at
+t = 185 s: 390 rows, 371 views, 0 failed, 0 429s each (verified, 2026-12-18).
+
+Extra blind spots for this run: the EndpointSlice and pod watch times are receive times on
+the orchestrator's machine (sub-second, but include watch latency); Envoy's view of the
+endpoints is not observed directly, only inferred from the access log's `upstream_host`;
+the edge counter is per listener, not per upstream.
+
+### Pre-flight
+
+`bash experiments/01-kill-pod/rerun-1a.sh check` runs the section 4 list read-only and stops
+on any failure: context `aks-gyazo-dev`; api 1/1 with exactly one pod, worker ready; no
+unschedulable pod; the live api carries the chart's preStop, grace period and probe periods
+(so the run really measures D-049); `kubectl describe nodes` Allocated resources leaves
+≥ 75m CPU; `gyazo-tls` Ready; `cronjob/load-steady` exists, is suspended and runs the
+chart's smoke digest (`values.yaml` `images.smoke`); NetworkPolicy `load`, service account
+`smoke` and SecretProviderClass `smoke-owner-api-key` exist; no other Job running; Argo CD
+`gyazo` Synced/Healthy and not syncing; clock skew to the site ≤ 15 s; time budget (below);
+the Prometheus endpoint resolves. It also records the api and worker restart counts.
+
+Dry run on 2026-12-18 19:19 UTC (verified): everything passed except the two expected
+misses, `cronjob/load-steady` and NetworkPolicy `load`, deleted on 2026-12-12.
+
+**Load templates first** (D-038 class 3, from a clean checkout at `origin/main`):
+`kubectl apply --dry-run=server -k deploy/manifests/experiments` then `kubectl diff -k …`,
+then `kubectl apply -k deploy/manifests/experiments`. On 2026-12-18 the dry run created
+four objects (CronJobs `load-steady`, `load-burst`, `load-sparse`, all suspended, and
+NetworkPolicy `load`) and the diff showed only those four as new; the image is
+`gyazo-smoke@sha256:7612eb03…`, the same digest as the chart's smoke CronJob (verified).
+No template change is needed. Whether NetworkPolicy `load` fits class 3 is the
+orchestrator's call: it adds egress only for pods labelled `gyazo-load` (DNS, the Envoy
+proxy pods on 10443, the gateway's public IP on 443), selects no app pod, and matches the
+live labels (`smoke` and the app policies select `gyazo-smoke`, `gyazo-api`,
+`gyazo-worker`; the Envoy proxy labels and `172.169.202.160` are unchanged). If in doubt,
+ask the owner.
+
+Also: no merge that changes the api image or the chart during the run (Argo CD would roll
+the api pod mid-run).
+
+### Method
+
+The orchestrator runs, in the background with a Monitor on its output (never a foreground
+wait):
+
+```bash
+SCRATCH=<session scratchpad> OWNER_APPROVAL="<owner's words, UTC time>" \
+  bash experiments/01-kill-pod/rerun-1a.sh run
+```
+
+The script (`set -euo pipefail`, a timeout on every wait, an `EXIT` trap):
+1. Pre-flight as above; then starts two watches into `data/<run>/`: api pods and the `api`
+   EndpointSlice, each line stamped with its receive time.
+2. `kubectl create job load-steady-<epoch> --from=cronjob/load-steady`; waits ≤ 120 s for
+   the pod; streams the CSV (re-attaches if the stream drops; the final CSV is the Job's
+   full log, fetched at the end); follows the old api pod's log into `$SCRATCH`.
+3. Waits ≤ 305 s for the gate row (t ≥ 185 s), checks the baseline, stops if not clean.
+4. Writes T_kill and the predicted absolute times into `run.log` (README rule P3), then
+   `kubectl delete pod <old> --wait=false`.
+5. Waits ≤ 300 s for a Ready replacement and ≤ 120 s for the old pod to be gone, checking
+   the abort criteria on every poll; records pod condition times and worker restarts.
+6. Waits ≤ 780 s for the Job to end (Complete or Failed).
+7. Trap, always: deletes the load Job **only if it is still running**; records the end
+   state; then events since the start (with `Killing`), the api lifecycle and probe lines
+   (no request paths), the Envoy access log from T−10 s to T+40 s with paths redacted, the
+   section 2 PromQL plus the edge counter over the run (`az rest` on the workspace query
+   endpoint, as in experiments 4 and 5, after a 45 s scrape gap), a timeline relative to
+   T_kill, the `load.py` summary lines, and the hygiene grep from section 8.
+
+It changes nothing else: no rollout restart, no scale, no template apply or delete. Worker
+logs are not read. Take the dashboard screenshots after it ends.
+
+### Abort criteria
+
+Section 6, the 1a items, unchanged. The script checks them itself and stops the load (the
+trap deletes the Job): baseline not clean; replacement not Ready 5 min after the delete;
+client failures continuous for more than 2 min; any pod unschedulable (tell the owner: the
+autoscaler may add a node); any 429. A `rollout restart` after an abort still needs the
+owner's approval. The pod delete itself needs no undo: the ReplicaSet replaces the pod.
+
+### Time budget
+
+The nightly stop is now the Logic App at **06:17 UTC** (D-052). Rule unchanged: no run with
+less than 60 minutes left (the script checks it). The run takes about 12 minutes (about
+10 s to start, 480 s of load, the verify phase, about 2 minutes of evidence capture). The
+`aks-power` GitHub cron stays as a late backup and has run 6.6–20 h late, so the script
+also checks that the scheduled run for the latest 06:17 has already happened; otherwise it
+could stop the cluster mid-run. A cut-off run is discarded, not re-run without a new
+approval.
+
+### Afterwards
+
+Leave the load templates in place (suspended, no cost) or remove them with
+`kubectl delete -k deploy/manifests/experiments`, which is a deletion and needs the owner's
+approval. Test uploads (about 48 small PNGs) stay in storage (section 5.3).
