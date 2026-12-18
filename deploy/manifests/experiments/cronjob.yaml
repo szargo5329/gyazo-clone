@@ -17,9 +17,9 @@
 #   kubectl -n gyazo logs -f job/load-steady-<ts> > experiments/01-kill-pod/data/<run>.csv
 # The pod log is the CSV (stdout); it holds no key and no image IDs (load.py docstring).
 #
-# Reuses service account `smoke` and SecretProviderClass `smoke-owner-api-key` from
-# ../smoke (id-gyazo-smoke-<env>: Key Vault Secrets User only), so no new identity,
-# federated credential or role assignment (no IAM change). Apply ../smoke first.
+# Reuses service account `smoke` (from the Helm chart) and SecretProviderClass
+# `smoke-owner-api-key` (../smoke/secretproviderclass.yaml), both as id-gyazo-smoke-<env>: Key
+# Vault Secrets User only. So no new identity, federated credential or role assignment.
 # Reuses the gyazo-smoke image, which carries load.py next to smoke.py (app/smoke/Dockerfile).
 apiVersion: batch/v1
 kind: CronJob

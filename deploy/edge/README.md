@@ -34,7 +34,7 @@ client ──► pip-gyazo-dev (static, DNS label) ──► Azure LB ──► 
 | `kustomization.yaml` | The manifests above, common labels |
 
 The matching NetworkPolicy (only these proxy pods may reach the api) is in
-`deploy/manifests/networkpolicy.yaml`.
+the Helm chart (`deploy/helm/gyazo/templates/networkpolicy.yaml`).
 
 ## Pinned versions
 
@@ -49,8 +49,8 @@ Bump the CRDs chart and the Envoy Gateway chart together, always to the same ver
 
 ## Prerequisites
 1. The cluster is running and your IP is in the API server's authorized ranges (D-021).
-2. The app is installed: `deploy/manifests/namespace.yaml` (namespace `gyazo`), then the Helm
-   chart (api Service, network policy), see `deploy/helm/README.md`.
+2. The app is installed: the namespace and SecretProviderClasses from
+   `deploy/manifests`, then the Helm chart (api Service, network policy), see `deploy/helm/README.md`.
 3. Terraform created `pip-gyazo-dev` in `rg-gyazo-dev`, with the DNS label, and gave the
    AKS control-plane identity Network Contributor on it (D-021) **and** the custom role
    `gyazo AKS public IP reader (dev)` at `rg-gyazo-dev` scope (D-029: the cloud provider

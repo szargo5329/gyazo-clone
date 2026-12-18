@@ -1,0 +1,8 @@
+time="2026-12-17T19:46:41Z" level=info msg="Skipping auto-sync: application status is Synced" app-namespace=argocd application=gyazo project=gyazo
+time="2026-12-17T19:47:32Z" level=info msg="Updated sync status: Synced -> OutOfSync" application=gyazo dest-namespace=gyazo dest-server="https://kubernetes.default.svc" reason=ResourceUpdated type=Normal
+time="2026-12-17T19:47:32Z" level=info msg="Initialized new operation: {&SyncOperation{Revision:34c2e2c50011a6deea64940e66a55bbf64dd1447,Prune:false,DryRun:false,SyncStrategy:nil,Resources:[]SyncOperationResource{SyncOperationResource{Group:apps,Kind:Deployment,Name:api,Namespace:,},},Source:&ApplicationSource{RepoURL:https://gi
+time="2026-12-17T19:47:33Z" level=info msg="Partial sync operation to 34c2e2c50011a6deea64940e66a55bbf64dd1447 succeeded" application=gyazo dest-namespace=gyazo dest-server="https://kubernetes.default.svc" reason=OperationCompleted type=Normal
+time="2026-12-17T19:47:33Z" level=info msg="Skipping auto-sync: already attempted sync to [34c2e2c50011a6deea64940e66a55bbf64dd1447] with timeout 0s (retrying in 1.42792534s)" app-namespace=argocd application=gyazo project=gyazo
+time="2026-12-17T19:47:33Z" level=info msg="Skipping auto-sync: application status is Synced" app-namespace=argocd application=gyazo project=gyazo
+time="2026-12-17T19:47:33Z" level=info msg="Updated sync status: OutOfSync -> Synced" application=gyazo dest-namespace=gyazo dest-server="https://kubernetes.default.svc" reason=ResourceUpdated type=Normal
+time="2026-12-17T19:47:35Z" level=info msg="Skipping auto-sync: application status is Synced" app-namespace=argocd application=gyazo project=gyazo

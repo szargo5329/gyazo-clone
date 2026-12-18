@@ -109,7 +109,7 @@ Target: all required milestones, including the demo and verified teardown, by 20
 | M4 | Queue + KEDA worker, traces, SLO + alerts, experiments 2–3 | Done with gaps 2026-12-12 |
 | M-AI | AI screenshot overview, evals in CI, experiment 5 | In progress ([plan](docs/m-ai-plan.md)) |
 | M5 | Helm chart replaces the raw manifests | In progress: chart live 2026-12-17, deploys and rollbacks go through Argo CD; sign-off open |
-| M6 | ArgoCD GitOps, experiment 4 | In progress: ArgoCD live 2026-12-17, experiment 4 done except self-heal |
+| M6 | ArgoCD GitOps, experiment 4 | In progress: ArgoCD live 2026-12-17, experiment 4 done |
 | M7 | Loki logs | Dropped (D-042) |
 | M8 | Ansible-configured self-hosted runner VM | Pending |
 | M9 | README, write-ups, demo, teardown | Pending |
@@ -131,7 +131,7 @@ app/web/          React (Vite) frontend
 app/worker/       queue worker (thumbnail, metadata, AI overview)
 infra/bootstrap/  one-time Terraform state backend and CI identities
 infra/terraform/  main Terraform (modules/ + envs/dev)
-deploy/           Helm chart for the app, edge install, ArgoCD setup, older raw manifests
+deploy/           Helm chart for the app, edge install, ArgoCD setup, objects outside the chart
 observability/    dashboards, alert rules, SLO definition
 experiments/      failure experiments: plan + results per experiment
 docs/             spec, decisions, runbooks, evidence, retros, explainers
