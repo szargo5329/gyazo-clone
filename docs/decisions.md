@@ -906,7 +906,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Split the overview into its own queue now: deferred until experiment 5 measures whether thumbnails are actually delayed.
 - **Why:** each adopted item makes a written claim match what is deployed or names a failure mode the repo didn't state, at no cost and without touching infra. The deferred items change process, cost or milestone acceptance, which are the owner's calls.
 
-## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Proposed (baselines done; pending review)
+## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Accepted (owner, 2026-12-18)
 - **Context:** `docs/m-ai-plan.md` ("Evals", B3, B4, B8, B9) fixes the design: 30 labeled synthetic screenshots, a deterministic scorer, a model judge for hallucination only, a pass rate of at least 80 %, and a hard abort at $0.25. These are the choices it left open.
 - **Decision:**
   - **A model error counts as a failed case**, and the pass rate is always over all 30. If no call succeeds (no access, outage), the exit code is 2 ("not evaluated"), not 1 ("below threshold"), so an outage can't be mistaken for a worse prompt.
