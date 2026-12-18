@@ -1,0 +1,5 @@
+{"rx":1797623003427,"ev":"ADDED","slice":"api-qtv8c","eps":[{"ip":"10.244.0.87","pod":"api-78d767d896-vkb8c","ready":true,"serving":true,"terminating":false}]}
+{"rx":1797623196951,"ev":"MODIFIED","slice":"api-qtv8c","eps":[{"ip":"10.244.0.87","pod":"api-78d767d896-vkb8c","ready":false,"serving":true,"terminating":true}]}
+{"rx":1797623198072,"ev":"MODIFIED","slice":"api-qtv8c","eps":[{"ip":"10.244.0.87","pod":"api-78d767d896-vkb8c","ready":false,"serving":true,"terminating":true},{"ip":"10.244.0.164","pod":"api-78d767d896-ls422","ready":false,"serving":false,"terminating":false}]}
+{"rx":1797623200954,"ev":"MODIFIED","slice":"api-qtv8c","eps":[{"ip":"10.244.0.87","pod":"api-78d767d896-vkb8c","ready":false,"serving":true,"terminating":true},{"ip":"10.244.0.164","pod":"api-78d767d896-ls422","ready":true,"serving":true,"terminating":false}]}
+{"rx":1797623212633,"ev":"MODIFIED","slice":"api-qtv8c","eps":[{"ip":"10.244.0.164","pod":"api-78d767d896-ls422","ready":true,"serving":true,"terminating":false}]}

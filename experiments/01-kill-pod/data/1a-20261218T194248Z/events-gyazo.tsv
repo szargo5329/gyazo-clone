@@ -1,0 +1,14 @@
+2026-12-18T19:43:23Z	2026-12-18T19:43:23Z	1	Normal	Scheduled	Pod/load-steady-1797623001-6vdrm	Successfully assigned gyazo/load-steady-1797623001-6vdrm to aks-system-37964184-vmss00000d
+2026-12-18T19:43:23Z	2026-12-18T19:43:23Z	1	Normal	SuccessfulCreate	Job/load-steady-1797623001	Created pod: load-steady-1797623001-6vdrm
+2026-12-18T19:43:23Z	2026-12-18T19:51:29Z	5	Warning	UnexpectedJob	CronJob/load-steady	Saw a job that the controller did not create or forgot: load-steady-1797623001
+2026-12-18T19:43:24Z	2026-12-18T19:43:24Z	1	Normal	Created	Pod/load-steady-1797623001-6vdrm	Container created
+2026-12-18T19:43:24Z	2026-12-18T19:43:24Z	1	Normal	Pulled	Pod/load-steady-1797623001-6vdrm	Container image "acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70" already present on machine and can be accessed by the pod
+2026-12-18T19:43:24Z	2026-12-18T19:43:24Z	1	Normal	Started	Pod/load-steady-1797623001-6vdrm	Container started
+2026-12-18T19:46:37Z	2026-12-18T19:46:37Z	1	Normal	Killing	Pod/api-78d767d896-vkb8c	Stopping container api
+2026-12-18T19:46:37Z	2026-12-18T19:46:37Z	1	Normal	Scheduled	Pod/api-78d767d896-ls422	Successfully assigned gyazo/api-78d767d896-ls422 to aks-system-37964184-vmss00000d
+2026-12-18T19:46:37Z	2026-12-18T19:46:37Z	1	Normal	SuccessfulCreate	ReplicaSet/api-78d767d896	Created pod: api-78d767d896-ls422
+2026-12-18T19:46:38Z	2026-12-18T19:46:38Z	1	Normal	Created	Pod/api-78d767d896-ls422	Container created
+2026-12-18T19:46:38Z	2026-12-18T19:46:38Z	1	Normal	Pulled	Pod/api-78d767d896-ls422	Container image "acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:55803342b68c95a1743eae2258a476a09c415dfc8ab88b5dc842479a5a6e10c0" already present on machine and can be accessed by the pod
+2026-12-18T19:46:38Z	2026-12-18T19:46:38Z	1	Normal	Started	Pod/api-78d767d896-ls422	Container started
+2026-12-18T19:46:38Z	2026-12-18T19:46:39Z	2	Warning	Unhealthy	Pod/api-78d767d896-ls422	Startup probe failed: Get "http://10.244.0.164:8000/healthz": dial tcp 10.244.0.164:8000: connect: connection refused
+2026-12-18T19:51:29Z	2026-12-18T19:51:29Z	1	Normal	Completed	Job/load-steady-1797623001	Job completed

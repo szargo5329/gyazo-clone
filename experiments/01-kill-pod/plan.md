@@ -2,8 +2,10 @@
 
 Status: **run 2026-11-29; results in [results.md](results.md).** Method decision: D-035. The
 hypotheses below are unchanged since the run; surprises are recorded in the results. A
-single 1a re-run after the M5 restart fix (D-049) is planned in
-[Re-run after D-049](#re-run-after-d-049-2026-12-18) at the end.
+single 1a re-run after the M5 restart fix (D-049), planned in
+[Re-run after D-049](#re-run-after-d-049-2026-12-18) at the end, ran on 2026-12-18:
+[results](results.md#re-run-after-d-049-2026-12-18) (4 failed requests in 2.0 s, Ready 4 s
+after creation; its hypotheses are unchanged since the run).
 
 Two variants, run separately, each approved by the owner:
 - **1a: delete the api pod** while steady load runs through the public gateway.

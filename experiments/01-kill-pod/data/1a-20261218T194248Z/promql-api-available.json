@@ -1,0 +1,112 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "cluster": "aks-gyazo-dev",
+          "deployment": "api",
+          "instance": "ama-metrics-ksm.kube-system.svc.cluster.local:8080",
+          "job": "kube-state-metrics",
+          "microsoft.amwresourceid": "/subscriptions/564d0e75-b821-4c95-bcab-325846cbb223/resourcegroups/rg-gyazo-dev/providers/microsoft.monitor/accounts/amw-gyazo-dev",
+          "microsoft.resourcegroupname": "rg-gyazo-dev",
+          "microsoft.resourceid": "/subscriptions/564d0e75-b821-4c95-bcab-325846cbb223/resourcegroups/rg-gyazo-dev/providers/microsoft.containerservice/managedclusters/aks-gyazo-dev",
+          "microsoft.resourcetype": "microsoft.containerservice/managedclusters",
+          "microsoft.subscriptionid": "564d0e75-b821-4c95-bcab-325846cbb223",
+          "namespace": "gyazo"
+        },
+        "values": [
+          [
+            1797622908,
+            "1"
+          ],
+          [
+            1797622938,
+            "1"
+          ],
+          [
+            1797622968,
+            "1"
+          ],
+          [
+            1797622998,
+            "1"
+          ],
+          [
+            1797623028,
+            "1"
+          ],
+          [
+            1797623058,
+            "1"
+          ],
+          [
+            1797623088,
+            "1"
+          ],
+          [
+            1797623118,
+            "1"
+          ],
+          [
+            1797623148,
+            "1"
+          ],
+          [
+            1797623178,
+            "1"
+          ],
+          [
+            1797623208,
+            "1"
+          ],
+          [
+            1797623238,
+            "1"
+          ],
+          [
+            1797623268,
+            "1"
+          ],
+          [
+            1797623298,
+            "1"
+          ],
+          [
+            1797623328,
+            "1"
+          ],
+          [
+            1797623358,
+            "1"
+          ],
+          [
+            1797623388,
+            "1"
+          ],
+          [
+            1797623418,
+            "1"
+          ],
+          [
+            1797623448,
+            "1"
+          ],
+          [
+            1797623478,
+            "1"
+          ],
+          [
+            1797623508,
+            "1"
+          ],
+          [
+            1797623538,
+            "1"
+          ]
+        ]
+      }
+    ],
+    "resultType": "matrix"
+  },
+  "status": "success"
+}
