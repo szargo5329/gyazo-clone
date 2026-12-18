@@ -37,6 +37,7 @@ merge to main ──► Argo CD sees the new commit ──► renders deploy/hel
 | `values.yaml` | Settings for the Argo CD Helm chart |
 | `project.yaml` | AppProject: this repo, namespace `gyazo`, ten kinds of object |
 | `application.yaml` | Application: keep `gyazo` equal to the chart on `main` |
+| `monitoring.yaml` | Scrape of the controller's metrics for the failed-deploy alert, and the one policy that lets it in ("Alerts") |
 
 **Pinned:** chart `argo-cd` 10.20.12 (Argo CD v3.6.6) from `https://argoproj.github.io/argo-helm`;
 digest in the repo index on 2026-12-16 UTC:
@@ -159,7 +160,7 @@ Argo CD doesn't install a second copy. It finds objects with the same names and 
    "The connection string"). The pods load `appinsights-connection` last, so its value wins. The string is an identifier, not a
    password: App Insights accepts only Entra sign-in.
 
-`project.yaml`, `application.yaml` and `rbac.yaml` are applied by hand, also later. Argo CD doesn't
+`project.yaml`, `application.yaml`, `rbac.yaml` and `monitoring.yaml` are applied by hand, also later. Argo CD doesn't
 manage them, so a merge can't widen its own fence.
 
 ## Access
@@ -173,7 +174,44 @@ There is no login and no admin password: every visitor is read-only. Changes go 
 `kubectl` for someone with cluster rights. Pod logs are blocked because ours contain image IDs,
 which work as links.
 
-## Deploy and roll back
+## Alerts
+A failed or stuck deploy now sends an alert to the action group (D-053). Two rules, group
+`argocd` in `observability/rules/slo.yml`, both non-paging (`ticket`):
+
+| Alert | Fires when | Clears |
+|---|---|---|
+| `ArgoCDSyncFailed` | a sync ended Failed or Error (timeout, failed smoke test, rejected object), within about 2 minutes | 15 minutes later |
+| `ArgoCDAppNotHealthy` | for 20 minutes the app is not Synced, or Degraded/Missing, or its last sync failed | when a sync succeeds and the app is Synced and Healthy |
+
+A failed smoke test counts once, after Argo CD's one retry. An object removed from git keeps the app
+OutOfSync (prune is off), so it fires the second rule until someone deletes the object. Nothing fires
+while the cluster is stopped.
+
+**How the metrics get there:** the managed Prometheus collector (`ama-metrics` in `kube-system`)
+scrapes the controller's port 8082 every 60 s and keeps two metrics (`monitoring.yaml`). The chart's
+own policies used to allow the metrics ports from every namespace; `values.yaml` closes that, and
+`monitoring.yaml` allows only the collector.
+
+**Apply, in this order:**
+1. Merge the PR. `apply.yml` creates the rule group `prg-gyazo-dev-argocd` (one new resource, no
+   role change).
+2. **[OWNER]** The scrape and its policy (needs the metrics add-on, which installs the PodMonitor CRD):
+   ```sh
+   kubectl apply -f deploy/argocd/monitoring.yaml
+   ```
+3. **[OWNER]** Argo CD's values. The render changes only the controller and repo-server
+   NetworkPolicies; no pod restarts. Look first, then upgrade:
+   ```sh
+   helm template argocd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.12 \
+     -n argocd -f deploy/argocd/values.yaml | kubectl diff -n argocd -f -
+   helm upgrade argocd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.12 \
+     -n argocd -f deploy/argocd/values.yaml
+   ```
+   Step 2 comes first so the collector's way in exists before the chart's wide one closes. The
+   other order only delays the first scrape.
+4. Check: after a few minutes, `argocd_app_info` returns one series in the Azure Monitor workspace
+   (Prometheus explorer), and `kubectl -n argocd get podmonitor` lists `argocd-application-controller`.
+
 **Deploy:** change an image digest in `deploy/helm/gyazo/values.yaml` in a PR and merge it. Later, CI
 opens that PR itself (not built yet: it needs the owner's choice of token).
 
@@ -224,7 +262,8 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
 ## Known gaps
 - Argo CD's pods may connect out to anywhere; only incoming traffic is limited.
 - Argo CD's images are pinned by tag (through the chart version), not by digest.
-- Nobody is alerted when a sync fails: look in the UI. Argo CD's metrics aren't scraped.
+- The failed-deploy alerts ("Alerts") haven't fired for real yet. A controller restart less than
+  15 minutes after one failure can hide the next from `ArgoCDSyncFailed`; `ArgoCDAppNotHealthy` still fires.
 - Argo CD creates an AppProject called `default` that allows any repo and any namespace. Nothing here
   uses it, and `rbac.yaml` still limits what an Application in it could do.
 - CI lints and scans the chart with its defaults only. The render diff on PRs (D-051) does use Argo
@@ -238,4 +277,10 @@ To go back to Helm, repeat the `helm install --take-ownership` step in `deploy/h
   timeout, retries, hooks and self-heal behaviour.
 - **Verified live (2026-12-17):** "Install" and "Adopt the app", steps 1 to 4.
 - **Verified (experiment 4, 2026-12-17):** a deploy by merge, and a rollback by `git revert`. Details: `experiments/04-bad-deploy/results.md`.
-- **Untested:** self-heal, a failed smoke test, the emergency stop and "Uninstall".
+- **Verified (2026-12-18, locally):** the chart renders and lints with the new values, and only the two
+  metrics rules change; `monitoring.yaml` matches the Kubernetes and PodMonitor schemas; the alert
+  rules pass their promtool tests.
+- **Design-verified:** the metric names and labels, and which phase a timeout or a failed hook ends in
+  (v3.6.6 source, D-053).
+- **Untested:** self-heal, a failed smoke test, the emergency stop and "Uninstall"; the scrape and
+  both alerts live.
