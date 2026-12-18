@@ -139,7 +139,7 @@ in H4.5 was tested: a revert merged less than 300 s after the bad sync started.
 | ~~Alert when a sync fails or is stuck~~ Done 2026-12-18 (D-053); not yet seen firing | orchestrator | Closed |
 | ~~CI check that a pinned image digest exists in the registry~~ Done 2026-12-17 (#102, D-051). It checks that our build pushed the image, not that the registry still has it | orchestrator | Closed |
 | ~~Run the self-heal step (H4.8)~~ Done 2026-12-17 19:47 UTC (section 9) | orchestrator | Closed |
-| ~~A nightly stop that comes on time~~ Done 2026-12-18 (D-052, Logic App at 06:17 UTC) | orchestrator | Closed |
+| ~~A nightly stop that comes on time~~ Done 2026-12-18 (D-052, Logic App at 06:17 UTC); a manual run worked, the first scheduled run not yet seen | orchestrator | Closed |
 | Case C: a version that starts but fails the smoke test | owner decides, needs its own approval | M9 known gaps |
 
 ## 9. Self-heal (H4.8), run separately at 19:47 UTC
