@@ -86,6 +86,20 @@ module "aks" {
   tags                 = local.tags
 }
 
+# On-time nightly AKS stop from an Azure Logic App (D-052); aks-power.yml stays as the
+# manual start/stop and a late backup. Needs the Microsoft.Logic resource provider
+# registered first (owner step) and the bootstrap custom role "gyazo AKS stop (<env>)"
+# applied before this module's role assignment.
+module "autostop" {
+  source = "../../modules/autostop"
+
+  env                 = var.env
+  resource_group_name = data.azurerm_resource_group.this.name
+  location            = var.location
+  cluster_id          = module.aks.id
+  tags                = local.tags
+}
+
 # Managed Prometheus + Azure Monitor dashboard with Grafana (D-031, D-032). Needs the
 # Microsoft.Monitor, Microsoft.Dashboard and Microsoft.Insights resource providers
 # registered in the subscription first (owner step; azurerm 5.x registers none by default).
