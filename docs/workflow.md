@@ -21,6 +21,8 @@ Actions → the `apply` run → **Review deployments** → tick **apply** → **
 
 **If the plan changes `azurerm_kubernetes_cluster`, start the cluster first.** AKS accepts configuration changes only while the cluster is Running; the nightly `aks-power` stop makes such an apply fail partway with `400 OperationNotAllowed` ("not in the Running power state"), leaving everything before the cluster step applied. Run `aks-power` with the start action (owner-approved), wait for it to finish, then merge or approve the apply (D-032 amendment; first seen in apply run 46194847561).
 
+**Nightly stop (D-052):** the Logic App `logic-gyazo-dev` stops `aks-gyazo-dev` at 06:17 UTC (GET first; no-op if already Stopped). Run history: portal → `logic-gyazo-dev` → Run history, or `az rest --method get --url "https://management.azure.com/subscriptions/<sub>/resourceGroups/rg-gyazo-dev/providers/Microsoft.Logic/workflows/logic-gyazo-dev/runs?api-version=2019-05-01"`. To pause it, set `enabled = false` on `module.autostop` (reviewed PR + apply). `aks-power` start/stop/status still works and its own 06:17 cron stays as a late backup.
+
 Optional guardrail (M3 retro P11): `.claude/hooks/aks_power_check.py` asks for confirmation
 when a Claude Code session runs `terraform apply` or `gh workflow run apply.yml` while
 `aks-gyazo-dev` is Stopped. It doesn't see `gh pr merge` (which also triggers `apply.yml` for
