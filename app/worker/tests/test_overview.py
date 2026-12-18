@@ -27,12 +27,23 @@ from gyazo_worker.overview import (
     cache_key,
     call_with_retries,
     clean_text,
+    is_transient,
     parse_description,
     prepare_image,
     redact,
 )
 from gyazo_worker.processor import ThumbnailProcessor
-from gyazo_worker.worker import Job, handle
+from gyazo_worker.worker import (
+    MAX_ATTEMPTS,
+    MAX_OVERVIEW_ATTEMPTS,
+    OVERVIEW_RETRY_DELAYS,
+    AzureBackend,
+    Job,
+    decode_message,
+    handle,
+    job_id,
+    overview_attempt,
+)
 
 from .test_worker import FakeBackend, image_bytes
 
@@ -388,8 +399,10 @@ def test_handle_model_down_still_finishes_job_with_thumbnail(m):
     )
     record = backend.records["abc"]
     assert record["status"] == "ready"
-    assert record["overview_status"] == "failed" and "overview" not in record
-    assert backend.deleted == [job]  # no retry loop over a model outage
+    # Not failed yet: an overview-only retry is scheduled instead (see the retry tests).
+    assert record["overview_status"] == "pending" and "overview" not in record
+    assert backend.deleted == [job]  # the job itself is not redelivered over a model outage
+    assert backend.sent == [("abc", 2, OVERVIEW_RETRY_DELAYS[2])]
 
 
 def test_handle_without_overview_step_is_unchanged(m):
@@ -433,3 +446,261 @@ def test_overview_from_env(monkeypatch, m):
     assert overview_from_env(CachingBackend({}), metrics) is None
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://oai.example.invalid/")
     assert isinstance(overview_from_env(CachingBackend({}), metrics), OverviewStep)
+
+
+# --- later retries of failed overviews (experiment 5 gap) -------------------------------
+# A transient failure sends an overview-only message, delayed 2 then 10 minutes; at most
+# MAX_OVERVIEW_ATTEMPTS attempts per image. The thumbnail is never redone.
+
+DOWN = [RetryableError("APIConnectionError")] * ATTEMPTS  # one attempt's worth of failures
+ID = "a" * 22
+
+
+def retries(registry, result):
+    return registry.get_sample_value("worker_overview_retries_total", {"result": result})
+
+
+def uploaded(backend, metrics, model):
+    """Run the upload's job (thumbnail + first overview attempt)."""
+    job = Job(ID, 1, raw="upload")
+    assert handle(job, backend, ThumbnailProcessor(), metrics, step(model, backend, metrics)) == (
+        "done"
+    )
+    return backend.records[ID]
+
+
+def deliver_retry(backend, metrics, model, dequeue_count=1):
+    """Deliver the oldest overview retry message the way the queue would."""
+    image_id, attempt, _ = backend.sent.pop(0)
+    job = Job(image_id, dequeue_count, raw=f"retry-{attempt}", overview_attempt=attempt)
+    return job, handle(job, backend, ThumbnailProcessor(), metrics, step(model, backend, metrics))
+
+
+class SpyUploads(CachingBackend):
+    def __init__(self, blobs):
+        super().__init__(blobs)
+        self.uploads = 0
+        self.downloads = 0
+
+    def upload_thumbnail(self, name, data):
+        self.uploads += 1
+        super().upload_thumbnail(name, data)
+
+    def download(self, name):
+        self.downloads += 1
+        return super().download(name)
+
+
+def test_transient_failure_schedules_retry_with_delay_and_attempt(m):
+    metrics, registry = m
+    backend = CachingBackend({f"img/{ID}": image_bytes("PNG")})
+    model = FakeModel(DOWN)
+    record = uploaded(backend, metrics, model)
+    assert record["status"] == "ready" and record["thumb_blob"] == f"thumb/{ID}.webp"
+    assert record["overview_status"] == "pending"
+    assert backend.sent == [(ID, 2, 120)]
+    assert model.calls == ATTEMPTS
+    # The failed attempt still counts as failed, as WorkerOverviewFailing expects.
+    assert requests(registry, "failed") == 1
+    assert retries(registry, "scheduled") == 1 and retries(registry, "gave_up") == 0
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        OverviewError("BadRequestError"),  # e.g. the content filter: a 400
+        Overview("", 2800, 40),  # unparseable, cut off or redacted away
+    ],
+)
+def test_permanent_failure_is_not_retried(m, outcome):
+    metrics, registry = m
+    backend = CachingBackend({f"img/{ID}": image_bytes("PNG")})
+    model = FakeModel([outcome])
+    record = uploaded(backend, metrics, model)
+    assert record["overview_status"] == "failed"
+    assert backend.sent == [] and model.calls == 1
+    assert retries(registry, "scheduled") == 0 and retries(registry, "gave_up") == 0
+
+
+def test_third_failure_stops_and_marks_failed(m):
+    metrics, registry = m
+    backend = SpyUploads({f"img/{ID}": image_bytes("PNG")})
+    model = FakeModel(DOWN * MAX_OVERVIEW_ATTEMPTS)
+    uploaded(backend, metrics, model)
+    job2, outcome2 = deliver_retry(backend, metrics, model)
+    assert outcome2 == "done" and backend.records[ID]["overview_status"] == "pending"
+    assert backend.sent == [(ID, 3, 600)]  # growing delay
+    job3, outcome3 = deliver_retry(backend, metrics, model)
+    assert outcome3 == "done"
+    assert backend.records[ID]["overview_status"] == "failed"
+    assert backend.records[ID]["status"] == "ready"  # the image itself is fine
+    assert backend.sent == []  # no fourth attempt
+    assert model.calls == MAX_OVERVIEW_ATTEMPTS * ATTEMPTS  # the cost bound
+    assert requests(registry, "failed") == MAX_OVERVIEW_ATTEMPTS
+    assert retries(registry, "scheduled") == 2 and retries(registry, "gave_up") == 1
+    assert backend.uploads == 1  # the thumbnail was made once, by the upload's job
+    assert backend.deleted[-2:] == [job2, job3]
+
+
+def test_retry_succeeds_and_stores_overview(m):
+    metrics, registry = m
+    backend = SpyUploads({f"img/{ID}": image_bytes("PNG")})
+    model = FakeModel([*DOWN, OK])
+    uploaded(backend, metrics, model)
+    thumb = backend.blobs[f"thumb/{ID}.webp"]
+    job, outcome = deliver_retry(backend, metrics, model)
+    assert outcome == "done" and backend.deleted[-1] == job
+    record = backend.records[ID]
+    assert record["overview_status"] == "ready" and record["overview"] == OK.text
+    assert backend.cache == {record["overview_key"]: OK.text}  # a delete still finds it
+    assert backend.uploads == 1 and backend.blobs[f"thumb/{ID}.webp"] == thumb
+    assert backend.sent == []
+    assert requests(registry, "failed") == 1 and requests(registry, "ok") == 1
+
+
+def test_retry_after_delete_is_a_no_op(m):
+    metrics, _ = m
+    backend = SpyUploads({f"img/{ID}": image_bytes("PNG")})
+    model = FakeModel([*DOWN, OK])
+    uploaded(backend, metrics, model)
+    # The owner deletes the image (D-048) before the retry becomes visible.
+    backend.gone = {ID}
+    backend.blobs.clear()
+    backend.records.clear()
+    downloads = backend.downloads
+    job, outcome = deliver_retry(backend, metrics, model)
+    assert outcome == "dropped" and backend.deleted[-1] == job
+    assert model.calls == ATTEMPTS  # the retry never called the model
+    assert backend.downloads == downloads
+    assert backend.records == {} and backend.blobs == {} and backend.cache == {}
+    assert backend.sent == []
+
+
+def test_delete_during_retry_removes_the_text_it_cached(m):
+    metrics, _ = m
+    backend = CachingBackend({f"img/{ID}": image_bytes("PNG")})
+
+    class DeletedWhileDescribing(FakeModel):
+        def describe(self, image_png):
+            backend.gone = {ID}  # the delete lands during the model call
+            return super().describe(image_png)
+
+    uploaded(backend, metrics, FakeModel(DOWN))
+    backend.records.clear()
+    _, outcome = deliver_retry(backend, metrics, DeletedWhileDescribing([OK]))
+    assert outcome == "dropped"
+    assert backend.cache == {} and backend.records == {}  # no resurrected row or cache entry
+    assert f"thumb/{ID}.webp" not in backend.blobs
+
+
+def test_retry_that_cannot_be_sent_marks_failed_without_redelivery(m):
+    metrics, registry = m
+    backend = CachingBackend({f"img/{ID}": image_bytes("PNG")})
+    backend.fail_enqueue = True
+    record = uploaded(backend, metrics, FakeModel(DOWN))
+    assert record["overview_status"] == "failed" and len(backend.deleted) == 1
+    assert retries(registry, "gave_up") == 1
+
+
+def test_poison_retry_marks_only_the_overview_failed(m):
+    metrics, registry = m
+    backend = CachingBackend({f"img/{ID}": image_bytes("PNG")})
+    uploaded(backend, metrics, FakeModel(DOWN))
+    model = FakeModel([])
+    job, outcome = deliver_retry(backend, metrics, model, dequeue_count=MAX_ATTEMPTS + 1)
+    assert outcome == "failed" and backend.deleted[-1] == job
+    assert backend.records[ID]["overview_status"] == "failed"
+    assert backend.records[ID]["status"] == "ready" and model.calls == 0
+
+
+def test_retry_with_bad_attempt_number_is_dropped(m):
+    metrics, registry = m
+    backend = CachingBackend({})
+    job = Job(ID, 1, raw=None, overview_attempt=MAX_OVERVIEW_ATTEMPTS + 1)
+    model = FakeModel([])
+    assert handle(job, backend, ThumbnailProcessor(), metrics, step(model, backend, metrics)) == (
+        "dropped"
+    )
+    assert backend.deleted == [job] and backend.records == {} and model.calls == 0
+    assert registry.get_sample_value("worker_jobs_total", {"result": "malformed"}) == 1
+
+
+def b64json(body) -> str:
+    import base64
+
+    return base64.b64encode(json.dumps(body).encode()).decode()
+
+
+@pytest.mark.parametrize(
+    ("body", "valid", "attempt"),
+    [
+        ({"id": ID}, True, None),
+        ({"id": ID, "overview_attempt": 2}, True, 2),
+        ({"id": ID, "overview_attempt": 3}, True, 3),
+        ({"id": ID, "overview_attempt": 1}, False, None),
+        ({"id": ID, "overview_attempt": 4}, False, None),
+        ({"id": ID, "overview_attempt": "2"}, False, None),
+        ({"id": ID, "overview_attempt": 2.0}, False, None),
+        ({"id": ID, "overview_attempt": True}, False, None),
+        ({"id": ID, "overview_attempt": None}, False, None),
+    ],
+)
+def test_overview_attempt_is_validated(body, valid, attempt):
+    assert overview_attempt(body) == (valid, attempt)
+
+
+def test_malformed_retry_messages_are_dropped_by_receive(m):
+    metrics, registry = m
+    good = {"id": ID, "overview_attempt": 2}
+    bad = [{"id": ID, "overview_attempt": 9}, {"id": "x", "overview_attempt": 2}]
+
+    class Queue:
+        def __init__(self) -> None:
+            self.deleted = []
+
+        def receive_messages(self, **kwargs):
+            return [
+                SimpleNamespace(id=f"m{i}", content=b64json(body), dequeue_count=1)
+                for i, body in enumerate([*bad, good])
+            ]
+
+        def delete_message(self, msg) -> None:
+            self.deleted.append(msg.id)
+
+    backend = AzureBackend.__new__(AzureBackend)  # skip __init__: no Azure clients
+    backend._queue, backend._visibility, backend._metrics = Queue(), 60, metrics
+    jobs = backend.receive(8)
+    assert [(j.image_id, j.overview_attempt) for j in jobs] == [(ID, 2)]
+    assert backend._queue.deleted == ["m0", "m1"]
+    assert registry.get_sample_value("worker_jobs_total", {"result": "malformed"}) == 2
+
+
+def test_azure_backend_sends_a_delayed_overview_only_message():
+    from azure.storage.queue import TextBase64EncodePolicy
+
+    sent = []
+    policy = TextBase64EncodePolicy()
+    policy.configure(require_encryption=False, key_encryption_key=None, resolver=None)
+
+    class Queue:
+        def send_message(self, content, visibility_timeout=None):
+            sent.append((policy(content), visibility_timeout))  # what the client puts on the wire
+
+    backend = AzureBackend.__new__(AzureBackend)
+    backend._queue = Queue()
+    backend.enqueue_overview_retry(ID, 2, 120)
+    ((wire, delay),) = sent
+    body = decode_message(wire)  # the worker's own receive path reads it back
+    assert delay == 120
+    assert job_id(body) == ID and overview_attempt(body) == (True, 2)
+    assert set(body) <= {"id", "overview_attempt", "trace"}
+
+
+def test_transient_errors_are_classified():
+    from azure.core.exceptions import ClientAuthenticationError, ServiceRequestError
+
+    assert is_transient(RetryableError("RateLimitError"))
+    assert is_transient(ServiceRequestError("dns"))
+    assert is_transient(ClientAuthenticationError("token endpoint down"))
+    assert not is_transient(OverviewError("BadRequestError"))
+    assert not is_transient(OSError("cannot identify image file"))

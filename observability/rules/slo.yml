@@ -159,7 +159,7 @@ groups:
           severity: ticket
         annotations:
           summary: Most AI screenshot descriptions are failing.
-          description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work, but new images get overview_status=failed and are not retried. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
+          description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work; a failed description is retried up to 2 more times (about 2 and 10 minutes later), then the image keeps overview_status=failed. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
 
   # Failed or stuck deploys (D-053, experiment 4: a hung sync ended after 420 s and nothing
   # alerted). Series from the Argo CD application controller (v3.6.6,

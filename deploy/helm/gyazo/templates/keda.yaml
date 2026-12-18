@@ -39,6 +39,7 @@ spec:
         accountName: {{ .Values.storage.accountName | quote }}
         queueName: {{ .Values.storage.queue | quote }}
         queueLength: {{ .Values.keda.queueLength | quote }} # desired replicas = ceil(messages / this)
+        queueLengthStrategy: {{ .Values.keda.queueLengthStrategy | quote }} # visibleonly: delayed retries aren't work yet
         cloud: AzurePublicCloud
       authenticationRef:
         name: worker-queue

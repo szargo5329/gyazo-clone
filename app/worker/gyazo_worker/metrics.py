@@ -27,6 +27,9 @@ RESULTS = ("ok", "error", "invalid", "poison", "deleted", "malformed")
 # Thumbnails of images up to 10 MB: tens of ms to a few seconds, plus storage round trips.
 DURATION_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
 OVERVIEW_RESULTS = ("ok", "cache_hit", "failed")
+# scheduled  a transient overview failure sent an overview-only retry message
+# gave_up    a transient failure on the last attempt, or the retry couldn't be sent
+OVERVIEW_RETRY_RESULTS = ("scheduled", "gave_up")
 OVERVIEW_BUCKETS = (0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 20.0, 35.0)
 
 QUEUE_DEPTH_INTERVAL = 15.0  # seconds; one queue-properties call per interval at most
@@ -84,8 +87,17 @@ class WorkerMetrics:
             buckets=OVERVIEW_BUCKETS,
             registry=registry,
         )
+        self.overview_retries = Counter(
+            "worker_overview_retries_total",
+            "Transient overview failures, by what happened next (scheduled, gave_up). Each "
+            "retry's attempt also counts in worker_overview_requests_total.",
+            ["result"],
+            registry=registry,
+        )
         for result in OVERVIEW_RESULTS:
             self.overview_requests.labels(result)
+        for result in OVERVIEW_RETRY_RESULTS:
+            self.overview_retries.labels(result)
         for kind in ("in", "out"):
             self.overview_tokens.labels(kind)
 

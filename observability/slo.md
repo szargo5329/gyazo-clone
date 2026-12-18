@@ -119,8 +119,9 @@ Uploads, thumbnails and views keep working; only the AI description is missing (
    status) and the worker's `AZURE_OPENAI_ENDPOINT` (ConfigMap from the Helm chart). A 401/403
    points at the worker identity's *Cognitive Services OpenAI User* role on the account (Terraform
    owns it; `apply.yml` restores it).
-4. Images processed during the outage keep `overview_status=failed`: nothing retries them
-   (M-AI known gap).
+4. A transient failure is retried up to 2 more times, about 2 and 10 minutes later (D-043 retry
+   addendum); each retry counts as an attempt here. Images whose third attempt also fails, or that
+   fail permanently, keep `overview_status=failed`: nothing retries them after that.
 5. It resolves on its own: the 10m window clears after the last failure (or once successes
    outnumber failures), plus the 10 min `time_to_resolve`. In the experiment 5 replay
    (`rules/slo_test.yml`) it fired 9 min after the fault began. Blind spot: a model that fails

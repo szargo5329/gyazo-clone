@@ -106,6 +106,14 @@ histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_
   change the owner approves). It works under Azurite (shared key).
 - The read runs on the job loop, so it is bounded: 5 s server and client timeouts and no SDK
   retries (the next interval is the retry).
+- `worker_overview_retries_total{result}` (Counter; `scheduled`, `gave_up`, both exported at 0):
+  what happened after a *transient* AI overview failure (D-043 retry addendum). `scheduled`: an
+  overview-only retry message was sent, delayed 120 s or 600 s. `gave_up`: the failure was on the
+  last of 3 attempts, or the retry message couldn't be sent; the overview is then marked
+  `failed`. Every retry's attempt also counts in `worker_overview_requests_total` as `ok`,
+  `cache_hit` or `failed`, so `failed` still means "one attempt failed" and the
+  `WorkerOverviewFailing` ratio is unchanged in meaning. Overview-only retry messages are also
+  ordinary jobs in `worker_jobs_total` (`ok`, `error`, `poison`, `deleted` or `malformed`).
 
 ## Cardinality rules
 

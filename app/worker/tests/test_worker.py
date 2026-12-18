@@ -51,6 +51,8 @@ class FakeBackend:
         self.deleted: list[Job] = []
         self.fail_download = False
         self.gone: set[str] = set()  # images deleted by the owner
+        self.sent: list[tuple[str, int, int]] = []  # overview retries: (id, attempt, delay)
+        self.fail_enqueue = False
 
     def receive(self, max_messages: int) -> list[Job]:
         return []
@@ -76,6 +78,11 @@ class FakeBackend:
     def update_record(self, image_id: str, fields: dict) -> None:
         self.check_live(image_id)
         self.records.setdefault(image_id, {}).update(fields)
+
+    def enqueue_overview_retry(self, image_id: str, attempt: int, delay: int) -> None:
+        if self.fail_enqueue:
+            raise ConnectionError("queue blip")
+        self.sent.append((image_id, attempt, delay))
 
     def queue_depth(self) -> int:
         return 0
