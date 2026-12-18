@@ -1,8 +1,10 @@
 # deploy/helm: the gyazo chart (M5)
 
 > **Status: live since 2026-12-17.** The chart took over the running objects (see "Migration").
-> **Still untested:** `helm upgrade` and `helm rollback` (Argo CD replaced both), an install on a
-> new cluster, and the shorter gap after an api pod delete.
+> Argo CD now deploys it (D-050). `helm upgrade` and `helm rollback` were never run: Argo CD and
+> `git revert` replaced them, and that gap was closed at M5 sign-off on experiment 4's evidence.
+> **Still untested:** an install on a new cluster. The gap after an api pod delete is measured
+> (experiment 1a re-run, "Restarts of the api").
 > Every `helm install`, `upgrade` and `rollback` needs the owner's approval: the standing
 > approval D-038 doesn't cover Helm.
 
@@ -51,7 +53,7 @@ a Secret in the `gyazo` namespace. It also shows up in `helm get values`, `helm 
 and possibly your shell history, so don't paste those anywhere public.
 
 ## Install (new cluster only)
-The current cluster already has the release: use "Upgrade".
+Not for the current cluster: Argo CD manages it, and its Helm release record was deleted on 2026-12-18.
 ```sh
 helm install gyazo deploy/helm/gyazo -n gyazo --set-literal "appInsights.connectionString=$CS"
 kubectl -n gyazo rollout status deploy/api --timeout=180s
@@ -59,6 +61,8 @@ kubectl -n gyazo rollout status deploy/worker --timeout=180s
 ```
 
 ## Upgrade
+Not used under Argo CD (D-050): a merge deploys. Kept for a setup without Argo CD.
+
 Edit `values.yaml` (for example an image digest), merge the PR, then from a clean `main`:
 ```sh
 helm template gyazo deploy/helm/gyazo -n gyazo \
@@ -74,6 +78,8 @@ Changing a ConfigMap value also restarts the pods that read it, because each pod
 carries a hash of its ConfigMaps (`checksum/...`).
 
 ## Rollback
+Not used under Argo CD (D-050): roll back with `git revert`. Kept for a setup without Argo CD.
+
 ```sh
 helm history gyazo -n gyazo
 helm rollback gyazo <revision> -n gyazo
@@ -90,8 +96,7 @@ doesn't touch stored images. Revision 1 is the oldest you can return to.
   0.9 s apart, so a shorter gap could have been missed.
 - **After:** the smoke Job passed all 15 checks, no errors in the api or worker logs, the KEDA
   ScaledObject is Ready.
-- **Not done yet:** the clean-up below. Three old ConfigMaps remain (two `appinsights-<hash>`, one
-  `worker-ai-<hash>`).
+- **Clean-up:** done 2026-12-18 (owner-approved), see below.
 
 **How it worked.** The objects already existed, so a plain `helm install` refused to touch them.
 `--take-ownership` skips that refusal: Helm writes its name on each object and patches it in
@@ -110,11 +115,8 @@ The full steps (checks before and after), and the kustomize files they started f
 **There is no way back to kustomize any more.** Roll back with `git revert`
 (experiment 4, `experiments/04-bad-deploy/`).
 
-**Clean up the old ConfigMaps.** Nothing uses `appinsights-<hash>` and `worker-ai-<hash>`. List them:
-```sh
-kubectl -n gyazo get configmap -o name | grep -E '/(appinsights|worker-ai)-' | grep -v appinsights-connection
-```
-**Needs the owner's approval:** `kubectl -n gyazo delete <name>` for each one listed. Never delete
+**Old ConfigMaps: cleaned up 2026-12-18** (owner-approved). The unused `appinsights-<hash>` and
+`worker-ai-<hash>` ConfigMaps from kustomize, and Helm's release Secret, were deleted. Never delete
 `appinsights`, `worker-ai` or `appinsights-connection`: the running pods use them.
 
 **Never do these, because they delete the running app:**
@@ -125,15 +127,19 @@ kubectl -n gyazo get configmap -o name | grep -E '/(appinsights|worker-ai)-' | g
 Experiment 1 measured about 2.5 s of errors when the only api pod was deleted: it exited
 about 1 s after the delete, before its replacement was listening. The chart changes two things:
 - **preStop sleep, 15 s:** the old pod keeps serving while the new one starts.
-- **startup probe, every 1 s:** once it passes, the kubelet should run the readiness check at
-  once instead of at the next 10 s tick. This is **design-verified** only (read in the kubelet
-  v1.36 source); the time to Ready has not been measured.
+- **startup probe, every 1 s:** once it passes, the kubelet runs the readiness check at once
+  instead of at the next 10 s tick (design-verified in the kubelet v1.36 source; the measured
+  time to Ready below fits it).
+
+The 1a re-run on 2026-12-18 measured the result (**verified**,
+[`experiments/01-kill-pod/results.md`](../../experiments/01-kill-pod/results.md#re-run-after-d-049-2026-12-18)):
+the new api pod was Ready 4 s after it was created (before: 11–12 s), and the old pod served
+until then. 4 views still failed, in one 2.0 s window: all Envoy `503 UF` to the new pod
+before it listened. With no Ready pod, Envoy spreads requests over both pods.
 
 During an **upgrade** the new pod must be Ready before the old one stops (`maxUnavailable: 0`),
-so no gap is expected. After a **pod delete** a shorter, partial gap is still likely: with no
-Ready pod, Envoy spreads requests over both pods, including the new one before it listens.
-Closing that needs a retry policy in `deploy/edge` or a second replica. A re-run of
-experiment 1a measures the new gap and the time to Ready.
+so no gap is expected. Closing the pod-delete gap is the owner's decision: an Envoy retry on
+connect failure in `deploy/edge` (no cost), or 2 api replicas plus a PodDisruptionBudget (cost).
 
 ## Argo CD (M6)
 Argo CD renders this chart from git, where the connection string isn't.

@@ -290,7 +290,7 @@ jobs:
           # Suppress a check only inline (#checkov:skip=CKV_X:reason) with a reason, never here.
 
   # A merge is a deploy (Argo CD), so show what it would change, and fail if a new image wasn't
-  # built by build.yml on main (D-051). Not a required check (D-051 proposes it). Skips by step,
+  # built by build.yml on main (D-051). A required check since 2026-12-18. Skips by step,
   # not with a `paths` filter, which would leave a required check waiting forever.
   render-diff:
     name: render diff (Helm chart)
