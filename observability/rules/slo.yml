@@ -125,6 +125,42 @@ groups:
           summary: A worker job was poisoned or keeps being retried.
           description: Either a job was given up as poison in the last 10 minutes, or a queue message has been dequeued more than 3 times. Check the worker logs and the images table for status=failed.
 
+      # AI descriptions failing (D-054, experiment 5: every description failed for about
+      # 8 minutes and nothing alerted). worker_overview_requests_total{result} is exported
+      # at 0 for ok, cache_hit and failed from start. Only ok and failed are model calls;
+      # cache_hit is left out of the denominator so cached repeats can't hide an outage.
+      # Fires when, over the last 10 minutes, more than half of the model calls failed AND
+      # at least 3 failed:
+      #   - 10m, not 15m: in experiment 5 (replayed in slo_test.yml) the 24 failures came
+      #     right after 24 successes, so the ratio stays at or under 50% until the
+      #     successes age out of the window. With 10m the replay fires at 02:22:48, 9 min
+      #     after the fault began, and stays firing for 4 min; with 15m (or for: 5m) the
+      #     replay test fails.
+      #   - > 0.5: a real outage fails every call; scattered errors among successes don't
+      #     count.
+      #   - >= 3: one or two failures with no other traffic are 100% but not an outage
+      #     (a single upload of a broken image, one timeout). 3 is about one probe batch.
+      #   - for 2m: the 10m window already holds the condition between uploads, so `for`
+      #     only guards against a one-evaluation blip; a longer `for` delays the alert
+      #     past what an experiment-5-sized outage shows.
+      # No traffic: 0/0 = NaN, nothing fires. sum() covers any number of worker pods; a
+      # pod restart resets its counter, which increase() handles.
+      - alert: WorkerOverviewFailing
+        expr: |
+          (
+            sum(increase(worker_overview_requests_total{result="failed"}[10m]))
+            /
+            sum(increase(worker_overview_requests_total{result=~"ok|failed"}[10m]))
+          ) > 0.5
+          and
+          sum(increase(worker_overview_requests_total{result="failed"}[10m])) >= 3
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Most AI screenshot descriptions are failing.
+          description: More than half of the worker's AI description attempts (cache hits excluded) failed in the last 10 minutes, at least 3 of them. Uploads and thumbnails still work, but new images get overview_status=failed and are not retried. Check the worker log for "overview failed" and the Azure OpenAI deployment. Runbook in observability/slo.md.
+
   # Failed or stuck deploys (D-053, experiment 4: a hung sync ended after 420 s and nothing
   # alerted). Series from the Argo CD application controller (v3.6.6,
   # controller/metrics/metrics.go), scraped by deploy/argocd/monitoring.yaml, which keeps
