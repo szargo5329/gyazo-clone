@@ -93,6 +93,9 @@ keda:
   minReplicas: 1 # not 0: no cold start, and the stuck-job alert needs a worker reporting
   maxReplicas: 3 # abuse cap and node headroom (D-039)
   queueLength: 5 # target messages per replica
+  # visibleonly: count only visible messages, so delayed overview retries (D-043) don't
+  # hold replicas idle. KEDA peeks up to 32 and falls back to all at 32 or more (D-039).
+  queueLengthStrategy: visibleonly
 
 monitoring:
   enabled: true
