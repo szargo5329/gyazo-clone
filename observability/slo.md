@@ -35,6 +35,7 @@ clients actually experience.
 | `EdgeAvailabilityBurnRateHigh` | **ticket** (Sev2) | 5xx ratio > 3 % (6× burn) over **both** 6h and 30m | 5 % gone in 6 hours; all gone in about 5 days |
 | `EdgeErrorRatioExperiment` | experiment (Sev3) | 5xx ratio > 10 % over 2m, for 1m | Fast rule for failure experiments only. Terraform keeps it disabled (`experiment_alerts_enabled = false`) outside experiments |
 | `WorkerStuckJob` | **ticket** (Sev2) | a job was poisoned in the last 10m, **or** a queue message has been delivered more than 3 times | A job can't be processed |
+| `WorkerOverviewFailing` | **ticket** (Sev2) | over 10m, more than half of the AI description attempts failed (cache hits not counted) **and** at least 3 failed; for 2m | The model is unreachable or rejecting calls: new images get no description (D-054). A burst of undecodable or oversized images also counts as failed; the exception type in the log tells them apart |
 
 All alerts notify action group `ag-gyazo-dev` and resolve on their own. **The group has no
 receivers yet**, so alerts are visible only in the Azure portal (M4 known gap).
@@ -100,3 +101,23 @@ soon after recovery. Experiment 2 showed the trade-off: after 30 min of healthy 
 **There is no dead-letter queue.** A dropped job is counted and logged, not kept. A real
 system would move it to a DLQ for inspection (the AWS equivalent is SQS `maxReceiveCount`
 with a redrive policy).
+
+### WorkerOverviewFailing
+
+Uploads, thumbnails and views keep working; only the AI description is missing (experiment 5).
+
+1. **How bad?** `sum by (result) (increase(worker_overview_requests_total[10m]))`: failed against ok.
+   Cache hits don't call the model, so they aren't part of the ratio.
+2. Read the worker log: `kubectl -n gyazo logs deploy/worker | grep "overview failed"`. The line
+   gives only the exception type (no image ID or content). In experiment 5 (unreachable endpoint)
+   it was `RetryableError`: the model call failed after its retries.
+3. Check the Azure OpenAI account and deployment in the portal (deployment present, quota, region
+   status) and the worker's `AZURE_OPENAI_ENDPOINT` (ConfigMap from the Helm chart). A 401/403
+   points at the worker identity's *Cognitive Services OpenAI User* role on the account (Terraform
+   owns it; `apply.yml` restores it).
+4. Images processed during the outage keep `overview_status=failed`: nothing retries them
+   (M-AI known gap).
+5. It resolves on its own: the 10m window clears after the last failure (or once successes
+   outnumber failures), plus the 10 min `time_to_resolve`. In the experiment 5 replay
+   (`rules/slo_test.yml`) it fired 9 min after the fault began. Blind spot: a model that fails
+   now and then, under half of the attempts, doesn't trigger it.
