@@ -129,6 +129,18 @@ describe('image page states', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('labels the description as an AI Overview', async () => {
+    images[A] = image()
+    const { container } = open(`/v/${A}`)
+    await screen.findByText('A terminal with three pods.')
+    const heading = container.querySelector('aside h2')
+    expect(heading?.textContent).toBe("What's in this image (AI Overview)") // the tag's words, for screen readers
+    expect(heading?.closest('section')?.getAttribute('aria-labelledby')).toBe(heading?.id)
+    const tag = container.querySelector('aside .tag')
+    expect(tag?.textContent?.trim()).toBe('AI Overview')
+    expect(tag?.getAttribute('aria-hidden')).toBe('true') // read once, in the heading
+  })
+
   it('offers a retry after a network error', async () => {
     images[A] = 'offline'
     open(`/v/${A}`)

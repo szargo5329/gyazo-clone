@@ -71,8 +71,13 @@ export function ImagePage({ id, askForKey }: { id: string; askForKey: (reason: s
       <h1 className="sr-only">Shared image</h1>
       <div className="stage">{status ? <Picture id={id} described={described} /> : <p>Loading…</p>}</div>
       <aside>
-        <section>
-          <h2>What's in this image</h2>
+        <section aria-labelledby="overview-title">
+          <p className="tag" aria-hidden="true">
+            AI Overview
+          </p>
+          <h2 id="overview-title">
+            What's in this image<span className="sr-only"> (AI Overview)</span>
+          </h2>
           <div aria-live="polite" aria-busy={phase === 'working'}>
             <Description status={status} phase={phase} />
           </div>

@@ -341,6 +341,19 @@ aside {
   min-height: 8em;
   overflow-wrap: anywhere;
 }
+/* "AI Overview" tag above the description heading (screen readers get it in the heading). */
+.tag {
+  display: inline-block;
+  margin: 0 0 10px;
+  padding: 2px 10px;
+  border: 1px solid var(--mark);
+  border-radius: 999px;
+  color: var(--mark);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
 .by,
 .note {
   color: var(--muted);
