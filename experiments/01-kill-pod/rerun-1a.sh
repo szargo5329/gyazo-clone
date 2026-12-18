@@ -32,6 +32,7 @@ ENVOY=app.kubernetes.io/name=envoy,app.kubernetes.io/component=proxy,gateway.env
 VALUES=deploy/helm/gyazo/values.yaml
 GATE_T=185        # baseline gate: 180 s of load + the 5 s client timeout, so every request sent
 #                   before t=180 has a row (load.py writes a row when the request ends)
+MAX_SKEW_MS=1000  # |local - site clock|: the predictions have 1.5 s edges
 MIN_FREE_CPU=75   # m: 25m load Job + 50m replacement api pod (plan section 4)
 MIN_LEFT=3600     # s before the 06:17 UTC nightly stop (Logic App, D-052)
 OUTAGE_ABORT=120  # s of continuous client failures (plan section 6)
@@ -45,8 +46,8 @@ CSV=$EXP/data/$RUN.csv
 D=$EXP/data/$RUN
 LOG=/dev/null
 JOB='' JOB_CREATED=0 KILLED=0 OLD='' NEW='' LIVE='' STREAM_PID='' SCR='' START=$(date +%s)
-T_KILL_ISO='' T_KILL_MS=0 FAILS=0
-PIDS=()
+T_KILL_ISO='' T_KILL_MS=0 T_DONE_MS=0 SKEW_MS=0 JOB_T0=0 FAILS=0
+PIDS=() PIDFILES=()
 
 say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 die() { say "STOP: $*"; exit 1; }
@@ -153,29 +154,55 @@ ensure_stream() { # (re)attach `kubectl logs -f`: it replays the whole log, so L
   STREAM_PID=$!
   PIDS+=("$STREAM_PID")
 }
+watch_to() { # <outfile> <jq filter> <kubectl args...>: kubectl's PID goes to a file so finish can stop it
+  local out=$1 filter=$2 pidf
+  shift 2
+  pidf=$(mktemp "$SCR/watch.XXXXXX")
+  PIDFILES+=("$pidf")
+  { timeout "$WATCH_MAX" kubectl -n gyazo "$@" 2>/dev/null & echo "$!" >"$pidf"; wait; } |
+    jq -c --unbuffered "$filter" >"$out" &
+  PIDS+=("$!")
+}
 start_watches() { # receive time (ms) + API-server state; the 1 s condition times alone are too coarse
-  timeout "$WATCH_MAX" kubectl -n gyazo get pods -l "$API" -w --output-watch-events -o json 2>/dev/null |
-    jq -c --unbuffered '{rx: (now * 1000 | floor), ev: .type, name: .object.metadata.name,
+  watch_to "$D/pods-watch.jsonl" '{rx: (now * 1000 | floor), ev: .type, name: .object.metadata.name,
       ip: .object.status.podIP, created: .object.metadata.creationTimestamp,
       deleting: .object.metadata.deletionTimestamp, phase: .object.status.phase,
       cond: ([.object.status.conditions[]? | {(.type): (.status + "@" + (.lastTransitionTime // ""))}] | add),
       c: (.object.status.containerStatuses[0]? | {ready, started, restarts: .restartCount, state})}' \
-      >"$D/pods-watch.jsonl" &
-  PIDS+=("$!")
-  timeout "$WATCH_MAX" kubectl -n gyazo get endpointslices -l kubernetes.io/service-name=api \
-    -w --output-watch-events -o json 2>/dev/null |
-    jq -c --unbuffered '{rx: (now * 1000 | floor), ev: .type, slice: .object.metadata.name,
+    get pods -l "$API" -w --output-watch-events -o json
+  watch_to "$D/endpointslice-watch.jsonl" '{rx: (now * 1000 | floor), ev: .type, slice: .object.metadata.name,
       eps: [.object.endpoints[]? | {ip: .addresses[0], pod: .targetRef.name,
         ready: .conditions.ready, serving: .conditions.serving, terminating: .conditions.terminating}]}' \
-      >"$D/endpointslice-watch.jsonl" &
-  PIDS+=("$!")
+    get endpointslices -l kubernetes.io/service-name=api -w --output-watch-events -o json
+}
+
+# Local clock minus the site's clock in ms (the site's Date header comes from the Envoy
+# pod, on the node whose clock also stamps the CSV). The header has 1 s resolution, so poll
+# until its second ticks over: the tick lies between the midpoints of the two requests.
+# Prints "<skew_ms> <error_ms>".
+skew_ms() {
+  local b a d s prev='' prevmid=0 mid
+  for _ in $(seq 1 60); do
+    b=$(date +%s%3N)
+    d=$(curl -sSI -m 5 "$HOST/" | tr -d '\r' | awk 'tolower($1) == "date:" { sub(/^[^ ]* /, ""); print }') || return 1
+    a=$(date +%s%3N)
+    [ -n "$d" ] || return 1
+    s=$(date -d "$d" +%s)
+    mid=$(((a + b) / 2))
+    if [ -n "$prev" ] && [ "$s" -eq $((prev + 1)) ]; then
+      echo "$(((mid + prevmid) / 2 - s * 1000)) $(((mid - prevmid + 1) / 2))"
+      return 0
+    fi
+    prev=$s prevmid=$mid
+  done
+  return 1
 }
 
 # --- pre-flight, read-only (plan section 4) ---
 
 fail() { say "FAIL: $*"; FAILS=$((FAILS + 1)); }
 preflight() {
-  local tool ctx free skew edge left want img last0617 sched argo live
+  local tool ctx free skew left want img last0617 sched argo live
   for tool in kubectl jq curl az gh timeout awk; do
     command -v "$tool" >/dev/null || die "$tool not found"
   done
@@ -226,13 +253,12 @@ preflight() {
 
   say "restarts before: api $(restarts "$API"), worker $(restarts "$WORKER")"
 
-  edge=$(curl -sSI -m 10 "$HOST/" | tr -d '\r' | awk 'tolower($1) == "date:" { sub(/^[^ ]* /, ""); print }')
-  if [ -n "$edge" ]; then
-    skew=$(($(date +%s) - $(date -d "$edge" +%s)))
-    say "clock skew vs the site: ${skew}s"
-    [ "${skew#-}" -le 15 ] || fail "this machine's clock is ${skew}s off the cluster's"
+  if skew=$(skew_ms); then
+    SKEW_MS=${skew% *}
+    say "clock skew, local minus site (node clock): ${SKEW_MS} ms, measurement error +-${skew#* } ms"
+    [ "${SKEW_MS#-}" -le "$MAX_SKEW_MS" ] || fail "this machine's clock is ${SKEW_MS} ms off the node's (limit ${MAX_SKEW_MS} ms)"
   else
-    fail "the site does not answer"
+    fail "clock skew not measured (the site does not answer, or its Date header never ticked)"
   fi
 
   left=$(($(date -u -d 06:17 +%s) - $(date +%s)))
@@ -269,8 +295,25 @@ promq() { # <name> <PromQL>: range over the whole run, 30 s step (the scrape int
     --body "query=$q&start=$((START - 60))&end=$(date +%s)&step=30s" >"$D/promql-$1.json" ||
     say "PromQL capture failed: $1"
 }
+promi() { # <name> <PromQL>: one instant value at the end of the run (totals; range sums double-count)
+  local q
+  q=$(jq -rn --arg q "$2" '$q|@uri' | tr -d '\r')
+  MSYS_NO_PATHCONV=1 timeout 90 az rest --method post --url "$EP/api/v1/query" \
+    --resource https://prometheus.monitor.azure.com \
+    --headers Content-Type=application/x-www-form-urlencoded \
+    --body "query=$q&time=$(date +%s)" >"$D/promql-total-$1.json" ||
+    say "PromQL capture failed: total-$1"
+}
 capture_metrics() { # plan section 2, plus the edge counter that exists since M4
+  local w
   EP=$(prom_endpoint) || { say "no Prometheus endpoint, metrics not captured"; return 0; }
+  # Totals over the run: from the Job's creation (plus one scrape interval) to now.
+  w=$(($(date +%s) - JOB_T0 + 30))
+  say "PromQL totals over the last ${w}s"
+  promi edge-by-class "sum by (envoy_response_code_class) (increase(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix=\"https-10443\"}[${w}s]))"
+  promi api-by-class "sum by (status_class) (increase(http_requests_total{namespace=\"gyazo\"}[${w}s]))"
+  promi worker-jobs "sum by (result) (increase(worker_jobs_total[${w}s]))"
+  # Shapes over time (each point is a 1 min increase at a 30 s step: do not sum the points).
   promq edge-by-class 'sum by (envoy_response_code_class) (increase(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix="https-10443"}[1m]))'
   promq api-by-class 'sum by (status_class) (increase(http_requests_total{namespace="gyazo"}[1m]))'
   promq api-5xx-ratio 'sum(rate(http_requests_total{namespace="gyazo",status_class="5xx"}[2m])) / sum(rate(http_requests_total{namespace="gyazo"}[2m]))'
@@ -308,8 +351,8 @@ capture_envoy() { # access log around the kill, paths redacted (/i/<id> is a cap
   local from to since
   [ "$T_KILL_MS" -gt 0 ] || return 0
   since=$(date -u -d "@$START" +%Y-%m-%dT%H:%M:%SZ)
-  from=$(date -u -d "@$((T_KILL_MS / 1000 - 10))" +%Y-%m-%dT%H:%M:%S)
-  to=$(date -u -d "@$((T_KILL_MS / 1000 + 40))" +%Y-%m-%dT%H:%M:%S)
+  from=$(date -u -d "@$(((T_KILL_MS - SKEW_MS) / 1000 - 10))" +%Y-%m-%dT%H:%M:%S) # Envoy: node clock
+  to=$(date -u -d "@$(((T_KILL_MS - SKEW_MS) / 1000 + 40))" +%Y-%m-%dT%H:%M:%S)
   timeout 90 kubectl -n envoy-gateway-system --request-timeout=60s logs -l "$ENVOY" -c envoy \
     --tail=-1 --since-time="$since" 2>/dev/null |
     jq -c -R --arg from "$from" --arg to "$to" 'fromjson? | select(type == "object" and .start_time != null)
@@ -317,7 +360,7 @@ capture_envoy() { # access log around the kill, paths redacted (/i/<id> is a cap
       | {start_time, method,
          path: ((.["x-envoy-origin-path"] // .path // "") | sub("\\?.*$"; "") | gsub("[A-Za-z0-9_-]{16,}"; "<ID>")),
          response_code, response_flags, response_code_details, upstream_host,
-         upstream_transport_failure_reason, duration, downstream_remote_address}' \
+         upstream_transport_failure_reason, duration}' \
     | tr -d '\r' >"$D/envoy-access-window.jsonl" || say "Envoy access log not captured"
   jq -r '[.response_code, .response_flags, .upstream_host] | @tsv' "$D/envoy-access-window.jsonl" | tr -d '\r' |
     sort | uniq -c >"$D/envoy-access-window-counts.txt" || true
@@ -336,20 +379,30 @@ timeline() { # key moments relative to T_kill, from the archived files
   jqr -s --argjson t "$T_KILL_MS" '.[] | "T\(if .rx >= $t then "+" else "" end)\(((.rx - $t) / 1000 * 10 | round / 10)) s \(.ev) " +
       ([.eps[] | "\(.pod // .ip) r=\(.ready) s=\(.serving) t=\(.terminating)"] | join(" | "))' \
     "$D/endpointslice-watch.jsonl" 2>/dev/null | tee -a "$LOG" || true
-  say "--- failed rows (T+ is the send time, CSV node clock)"
+  say "--- cluster-side T: old pod deletionTimestamp minus 45 s grace (API server clock, 1 s) and Killing events"
+  jqr -s --arg old "$OLD" '[.[] | select(.name == $old and .deleting != null)][0].deleting // "n/a"' "$D/pods-watch.jsonl" 2>/dev/null |
+    while read -r dts; do [ "$dts" = n/a ] && echo "deletionTimestamp n/a" || echo "deletionTimestamp $dts -> delete at $(date -u -d "@$(($(date -d "$dts" +%s) - 45))" +%H:%M:%S) (local T $(at "$T_KILL_MS"), node-clock T $(at $((T_KILL_MS - SKEW_MS))))"; done | tee -a "$LOG"
+  awk -F'\t' '$5 == "Killing" { print $1, $2, $6, $7 }' "$D/events-gyazo.tsv" 2>/dev/null | tee -a "$LOG" || true
+  say "--- failed rows (T+ is the send time on the node clock, minus T on the node clock = local T - skew)"
   rows "$CSV" | awk -F, '$8 == "0" { print $1, $3, $4, ($5 == "" ? "-" : $5), ($6 == "" ? "-" : $6) }' |
     while read -r ts kind seq status err; do
-      awk -v ms="$(($(date -d "$ts" +%s%3N) - T_KILL_MS))" -v r="$kind $seq $status $err" \
+      awk -v ms="$(($(date -d "$ts" +%s%3N) - T_KILL_MS + SKEW_MS))" -v r="$kind $seq $status $err" \
         'BEGIN { printf "T%+.3f s %s\n", ms / 1000, r }'
     done | tee -a "$LOG"
 }
 hygiene() { # plan section 8: no key, no SAS, no image-ID-like tokens in data/
-  local f
+  local f n
   for f in "$CSV" "$D"/*; do
     [ -f "$f" ] || continue
     if grep -qE 'X-API-Key|sig=|/i/[A-Za-z0-9_-]{8,}' "$f"; then say "HYGIENE: check $f before committing"; fi
   done
-  if grep -qE '[A-Za-z0-9_-]{22}' "$CSV" 2>/dev/null; then say "HYGIENE: 22-character token in $CSV"; fi
+  # Image IDs are 22 base62 characters (app/api/gyazo_api/images.py). Count standalone runs
+  # of exactly 22 with an upper-case letter (digests and k8s words don't match); never print them.
+  for f in "$CSV" "$D"/*; do
+    [ -f "$f" ] || continue
+    n=$(grep -oE '[0-9A-Za-z]+' "$f" | awk 'length == 22 && /[A-Z]/' | wc -l)
+    [ "$n" = 0 ] || say "HYGIENE: $n image-ID-like token(s) in $f"
+  done
   say "hygiene check done; still run gitleaks on the staged diff before committing"
 }
 
@@ -359,6 +412,7 @@ finish() { # each step runs even if the one before it failed
   trap - EXIT
   trap '' INT TERM HUP
   set +e
+  for pid in "${PIDFILES[@]}"; do kill "$(cat "$pid" 2>/dev/null)" 2>/dev/null; done # the watch kubectls
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null; done
   if [ "$JOB_CREATED" = 1 ]; then
     # The CSV is the Job's full log, fetched before any delete (the stream may have been
@@ -391,6 +445,7 @@ finish() { # each step runs even if the one before it failed
     [ "$KILLED" = 0 ] || sleep "$SCRAPE_GAP"
     capture_metrics
     [ "$KILLED" = 0 ] || timeline
+    say "clock skew at the end: $(skew_ms || echo 'not measured') (ms, error ms; at the start: $SKEW_MS)"
     say "--- load.py summary ($CSV)"
     grep '^# ' "$CSV" | tee -a "$LOG"
     hygiene
@@ -404,11 +459,12 @@ run() {
   [ -n "${OWNER_APPROVAL:-}" ] || die "set OWNER_APPROVAL to the owner's approval of the re-run"
   [ -z "$(git status --porcelain -- "$EXP" ":!$EXP/data")" ] || die "$EXP has uncommitted changes"
   SCR=${SCRATCH:-$(mktemp -d)}
+  [ -d "$SCR" ] || die "SCRATCH=$SCR is not a directory"
   case "$(cd "$SCR" && pwd -P)/" in "$(pwd -P)"/*) die "SCRATCH must be outside the repo" ;; esac
+  mkdir -p "$D"
+  LOG=$D/run.log # the pre-flight output is evidence too (restarts before, skew, CPU)
   preflight
   OLD=$(api_pods)
-  mkdir -p "$D"
-  LOG=$D/run.log
   trap finish EXIT
   trap 'exit 130' INT TERM HUP
   say "run $RUN at commit $(git rev-parse HEAD); approval: $OWNER_APPROVAL"
@@ -417,6 +473,7 @@ run() {
   start_watches
 
   JOB=load-steady-$(date -u +%s)
+  JOB_T0=$(date +%s)
   JOB_CREATED=1 # before the create: the trap deletes it even if the answer is lost
   say "creating load Job $JOB"
   k create job "$JOB" --from=cronjob/load-steady
@@ -432,12 +489,14 @@ run() {
   baseline | tee -a "$LOG" || die "baseline not clean (plan section 6): nothing was broken"
   [ "$(api_pods)" = "$OLD" ] || die "api pod changed during the baseline ($(api_pods))"
 
-  T_KILL_ISO=$(iso_ms)
-  T_KILL_MS=$(date -u -d "$T_KILL_ISO" +%s%3N)
-  # README rule P3: write the time-dependent predictions down before reading the outcome.
-  say "T_kill $T_KILL_ISO. Predicted: failures (if any) sent $(at $((T_KILL_MS + 1500)))-$(at $((T_KILL_MS + 6000))) only; new pod Ready by $(at $((T_KILL_MS + 9000))); old pod SIGTERM ~$(at $((T_KILL_MS + 15000))), gone by $(at $((T_KILL_MS + 18000)))"
   KILLED=1
+  T_KILL_MS=$(date +%s%3N) # immediately before the DELETE; T_DONE_MS when kubectl returns
   k delete pod "$OLD" --wait=false
+  T_DONE_MS=$(date +%s%3N)
+  T_KILL_ISO=$(date -u -d "@$((T_KILL_MS / 1000))" +%Y-%m-%dT%H:%M:%S).$(printf '%03d' $((T_KILL_MS % 1000)))Z
+  # README rule P3: the time-dependent predictions, from T alone, before reading the outcome.
+  # Node clock = local - skew; the CSV and Envoy use the node clock.
+  say "T_kill $T_KILL_ISO local (delete returned after $((T_DONE_MS - T_KILL_MS)) ms; skew ${SKEW_MS} ms, so T on the node clock is $(at $((T_KILL_MS - SKEW_MS)))). Predicted, node clock: failures (if any) sent $(at $((T_KILL_MS - SKEW_MS + 1500)))-$(at $((T_KILL_MS - SKEW_MS + 6000))) only; new pod Ready by $(at $((T_KILL_MS - SKEW_MS + 9000))); old pod SIGTERM ~$(at $((T_KILL_MS - SKEW_MS + 15000))), gone by $(at $((T_KILL_MS - SKEW_MS + 20000)))"
   wait_for 300 "replacement api pod Ready" new_ready ||
     die "replacement not Ready 5 min after the delete (plan section 6: describe pod, events, logs; a rollout restart needs approval)"
   say "new api pod $NEW Ready"
