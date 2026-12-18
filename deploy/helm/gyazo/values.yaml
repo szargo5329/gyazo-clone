@@ -9,9 +9,9 @@
 # (D-026, D-027). CI or Argo CD can bump a single line here later.
 images:
   registry: acrgyazodevpx0x8.azurecr.io
-  # api: build.yml run 50370234893 (main commit 576ba98, #111; base images #38).
+  # api: build.yml run 50392542584 (main commit 9b42b4f, #118 AI Overview tag).
   api:
-    digest: sha256:55803342b68c95a1743eae2258a476a09c415dfc8ab88b5dc842479a5a6e10c0
+    digest: sha256:03fb3b5a96180c5fe85938620a4809dbe4a9c7d0f9c54d8708a38a743f9cd391
   # worker: build.yml run 50370234893 (main commit 576ba98, #111; base images #38).
   worker:
     digest: sha256:f910cc3bf40f07ec30f651a834e48849f5dd1e63e7317a64fbeeb723ea1adcff
