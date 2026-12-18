@@ -1,0 +1,82 @@
+# Failed-deploy alert, scrape side (D-053). Applied by hand like project.yaml (README,
+# "Alerts"); Argo CD doesn't manage it. Separate from namespace.yaml because PodMonitor is a
+# CRD the AKS metrics add-on installs (azmonitoring.coreos.com, not monitoring.coreos.com),
+# the same reason deploy/manifests/monitoring is separate.
+#
+# The rules that use these series: observability/rules/slo.yml, group "argocd".
+#
+# Scrape allow: only the managed Prometheus collector (kube-system pods labelled
+# rsName=ama-metrics, the ReplicaSet that scrapes PodMonitors) may reach the controller's
+# metrics port. Same list item, so both the namespace and the pod label must match: other
+# kube-system pods and the ama-metrics-node DaemonSet can't. Same pattern as the gyazo
+# metrics-scrape policy (deploy/helm/gyazo/templates/networkpolicy.yaml).
+# The chart's own controller policy used to allow this port from every namespace;
+# values.yaml now points its metrics rule at no namespace, so this is the only way in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: controller-metrics-scrape
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-application-controller
+    app.kubernetes.io/component: metrics
+    app.kubernetes.io/part-of: gyazo-clone
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-application-controller
+      app.kubernetes.io/instance: argocd
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              rsName: ama-metrics
+      ports:
+        - protocol: TCP
+          port: 8082
+---
+# Controller metrics (Argo CD v3.6.6, controller/metrics/metrics.go). The controller always
+# serves them on 8082 (container port "metrics"); the chart's controller.metrics.enabled only
+# adds a Service and a monitoring.coreos.com ServiceMonitor, which the add-on ignores, so a
+# PodMonitor is used instead and the chart setting stays off.
+#
+# Cost control: the controller exports a few hundred series. The keep-list drops all but the
+# two the alerts read:
+#   argocd_app_info        gauge, one series per Application (labels include sync_status,
+#                          health_status and phase, the last operation's phase)
+#   argocd_app_sync_total  counter per Application and finished phase (Succeeded, Failed,
+#                          Error), so at most 3 series for the one app
+# Every 60 s, not 30 s: an alert with a 15 to 20 minute window doesn't need more.
+apiVersion: azmonitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: argocd-application-controller
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-application-controller
+    app.kubernetes.io/component: metrics
+    app.kubernetes.io/part-of: gyazo-clone
+spec:
+  namespaceSelector:
+    matchNames:
+      - argocd
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-application-controller
+      app.kubernetes.io/instance: argocd
+  labelLimit: 63
+  labelNameLengthLimit: 511
+  labelValueLengthLimit: 1023
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      scheme: http
+      interval: 60s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: argocd_app_info|argocd_app_sync_total
