@@ -13,6 +13,7 @@ metadata:
   name: gyazo
   labels:
     app.kubernetes.io/part-of: gyazo-clone
+    app.kubernetes.io/managed-by: kustomize # historic; kept so the file equals the live object
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: v1.36
     pod-security.kubernetes.io/audit: restricted
