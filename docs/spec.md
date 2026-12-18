@@ -91,8 +91,8 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M3 | 2 d | 2026-11-23 | 2026-12-05 | ~12 |
 | M4 | 2 d | 2026-12-05 | 2026-12-12 | ~7 |
 | M-AI | 2–3 d | | | |
-| M5 Helm | 1 d | 2026-12-16 | | |
-| M6 ArgoCD + exp 4 | 1–2 d | | | |
+| M5 Helm | 1 d | 2026-12-16 | 2026-12-18 | ~2 |
+| M6 ArgoCD + exp 4 | 1–2 d | 2026-12-16 (alongside M5) | 2026-12-18 | ~2 |
 | M6b History + delete (D-048) | 1 d | | | |
 | M8 Ansible | 1 d | | | |
 | M9 README, demo, teardown | 1 d | | | |
@@ -398,7 +398,9 @@ Known gaps (from the open rows of the "Carried gaps" table in `docs/m-ai-plan.md
 | ~~`aks-power` stop runs hours late.~~ **Closed 2026-12-18 (D-052):** a Logic App stops the cluster; a manual run stopped it. The first scheduled run is still to be seen. | orchestrator | Closed |
 | ~~`evals` is not a required check.~~ **Closed 2026-12-17:** owner approved, 12th required check. | owner decided | Closed |
 
-### M5 — in progress (chart live 2026-12-17; not signed off)
+### M5 — done, signed off 2026-12-18
+
+Owner signed off in chat on 2026-12-18 ("Sign off on both with the recommended approaches"; orchestrator-reported). Open gaps below keep their owners and triggers.
 Acceptance: "`helm lint`/template diff; redeploy no downtime".
 
 Evidence (run by the orchestrator; details in D-049 and `deploy/helm/README.md`):
@@ -411,7 +413,7 @@ Known gaps:
 
 | Gap | Owner | Close by |
 |---|---|---|
-| `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). A deploy by merge and a rollback by `git revert` are now verified instead ([experiment 4](../experiments/04-bad-deploy/results.md)). Proposed: close this gap. | owner signs off M5 | M5 sign-off |
+| `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). A deploy by merge and a rollback by `git revert` are now verified instead ([experiment 4](../experiments/04-bad-deploy/results.md)). **Closed 2026-12-18:** owner accepted at M5 sign-off. | owner | Closed |
 | ~~The api restart fix is not measured: re-run experiment 1a (api pod delete).~~ **Closed 2026-12-18** (owner approved the run in chat, orchestrator-reported): window 2.0 s with 4 failed views (was 2.5 s, 5–6), Ready 4 s after creation (was 11–12 s), data check PASS ([results](../experiments/01-kill-pod/results.md), re-run section). | orchestrator | Closed |
 | ~~Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`).~~ **Closed 2026-12-18:** deleted with the owner's approval in chat (orchestrator-reported); nothing referenced them beforehand, and the app stayed Synced Healthy. | orchestrator | Closed |
 | ~~Undo to kustomize and an install on a new cluster are untested.~~ **Closed 2026-12-18:** the kustomize files were removed (last commit with them: `34c2e2c`); rollback is `git revert` (experiment 4). Still in `deploy/manifests`, applied by file: the namespace, both SecretProviderClasses, the Envoy PodMonitor and `experiments/`. An install on a new cluster stays untested. | orchestrator | Closed; new-cluster install re-targeted to M9 (teardown and rebuild) |
@@ -419,7 +421,9 @@ Known gaps:
 | ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
 | ~~The milestone explainer `docs/learning/m5.md` is not written.~~ **Closed 2026-12-17** (#90). | tutor | Closed |
 
-### M6 — in progress (Argo CD live 2026-12-17; not signed off)
+### M6 — done, signed off 2026-12-18
+
+Owner signed off in chat on 2026-12-18 ("Sign off on both with the recommended approaches"; orchestrator-reported). `render diff (Helm chart)` became the 13th required check on `main` the same day (owner-approved; `gh api` on required_status_checks lists 13 contexts). Open gaps below keep their owners and triggers.
 Acceptance: "Git commit → synced deploy; rollback documented".
 
 - **Verified (2026-12-17 03:04:53 to 03:05:14 UTC):** Argo CD adopted the running app and synced it to `main` 79f7daf. 96 of 96 public requests returned 200 meanwhile, at most 0.7 s apart, and the smoke hook passed all 15 checks (D-050).
@@ -432,13 +436,13 @@ Known gaps:
 |---|---|---|
 | ~~No deploy has been triggered by a merge yet; rollback is untested.~~ **Closed 2026-12-17** (experiment 4). | orchestrator | Closed |
 | ~~Self-heal is untested.~~ **Closed 2026-12-17:** a manual change was undone in 0.68 s, without a restart (experiment 4, section 9). | orchestrator | Closed |
-| A pinned image digest that doesn't exist passes every *required* check (experiment 4). **Live since 2026-12-17 (#102, D-051):** a CI job that looks for the digest in the build run's log or in `main`'s history. It doesn't ask the registry, and it isn't a required check yet. | orchestrator; owner decides on "required" | M6 close |
+| A pinned image digest that doesn't exist passes every *required* check (experiment 4). **Live since 2026-12-17 (#102, D-051):** a CI job that looks for the digest in the build run's log or in `main`'s history. It doesn't ask the registry. **Required since 2026-12-18** (owner-approved at M6 sign-off): a missing digest now fails a required check (`scripts/render_diff.py` exits 1 on any FAIL). It still doesn't ask the registry. | orchestrator | Closed |
 | CI doesn't open image-bump PRs yet. **Postponed by the owner (2026-12-17):** a GitHub App is the chosen way (approved, not created). Until then the orchestrator edits the digests by hand, so deploys are automatic only from the reviewed merge on. | owner creates the app; orchestrator | M9, before the README and demo |
 | ~~Nobody is alerted when a sync or its smoke test fails.~~ **Closed 2026-12-18 (D-053):** rule group `prg-gyazo-dev-argocd` applied (apply run 50349645171), and `argocd_app_info` arrives in the workspace. An alert firing has not been seen: that needs a failed sync, which needs its own approval. | orchestrator | Closed; firing test with the next experiment |
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
 | ~~Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password).~~ **Closed 2026-12-18:** `sh.helm.release.v1.gyazo.v1` and the three old ConfigMaps deleted with the owner's approval in chat (orchestrator-reported). Argo CD's own copy in its cache is not checked. | orchestrator | Closed |
-| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **Reduced 2026-12-17 (#102, D-051):** a CI job writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. **Seen on a real deploy PR 2026-12-18 (#112):** "render: digests; new images: 2", both digests "pushed by build run 50370234893" (job run 50370690704). Making it a required check is the owner's decision. | orchestrator; owner decides on "required" | M6 sign-off |
-| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). **Since 2026-12-17 (#102, D-051):** the render-diff job (`scripts/render_diff.py`) prints a class-4 verdict that says whether anything other than image digests changed. Proposed: accept with reason: the job scripts the comparison; it isn't a required check until the owner decides. | orchestrator | M6 sign-off |
+| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **Reduced 2026-12-17 (#102, D-051):** a CI job writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. **Seen on a real deploy PR 2026-12-18 (#112):** "render: digests; new images: 2", both digests "pushed by build run 50370234893" (job run 50370690704). **Required check since 2026-12-18** (owner-approved). Non-digest changes are reported, not blocked; the reviewer still decides (accepted at M6 sign-off). | orchestrator | Closed (residual accepted) |
+| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). **Since 2026-12-17 (#102, D-051):** the render-diff job (`scripts/render_diff.py`) prints a class-4 verdict that says whether anything other than image digests changed. **Accepted 2026-12-18 at M6 sign-off:** the job scripts the comparison and is now a required check; its class-4 verdict is shown on every chart PR. | owner | Closed (accepted) |
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
 | ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
 
