@@ -9,7 +9,8 @@ Demonstrate platform engineering on Azure, integrated with AI: reproducible infr
 - **Links:** the response has `url` (`https://<host>/i/<id>`, the image itself) and `page_url` (`https://<host>/v/<id>`, the page around it, D-047); `id` = 22 chars base62 (~128 bits random), unguessable.
 - **View:** `GET /i/<id>` is public; the API redirects (302) to a user-delegation SAS URL for that blob, valid ≤ 5 minutes. Image bytes never stream through the API.
 - **Image page:** `GET /v/<id>` is public and serves the web UI: the image (through `/i/<id>`), the AI description, a copy-link button, size and type. An invalid or unknown ID gets the same page with status 404. Not cached, not indexed (`Cache-Control: no-store`, `X-Robots-Tag: noindex`). After an upload the web UI goes here. Visual spec: `docs/design/ui-mockup.html`.
-- **Recent uploads:** the upload page shows the last 4 uploads made in this browser. The IDs are kept in `localStorage` only; there is no listing endpoint and no public gallery (D-047).
+- **Recent uploads:** the upload page shows the last 4 uploads made in this browser. The IDs are kept in `localStorage` only; there is no public listing endpoint and no public gallery (D-047).
+- **History and delete (M6b, D-048):** a History page lists every upload, newest first and in pages, and deletes one after a confirmation. Listing and deleting need the owner key (`X-API-Key`), checked by the API; without it they answer 401. Delete removes the image blob, the thumbnail and the table row; a lifecycle rule removes the old blob versions later (D-048 addendum).
 - **Processing:** async worker generates a thumbnail + reads metadata; row status `pending → ready | failed`. The page shows the image regardless; thumbnail/description are optional enrichments.
 - **AI overview (M-AI):** the worker asks a vision model for a short overview of the screenshot (app, visible text, any error message). It is a separate step with its own status, so a failed or slow model call never blocks the upload or the view. Design requirements: "AI overview" below.
 - **Owner key:** stored in Key Vault, mounted via the Secrets Store CSI driver. Web UI keeps it in `localStorage` → requires a strict CSP (no inline scripts, no third-party script origins).
@@ -92,7 +93,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M-AI | 2–3 d | | | |
 | M5 Helm | 1 d | 2026-12-16 | | |
 | M6 ArgoCD + exp 4 | 1–2 d | | | |
-| M6b History + delete | 1 d | | | |
+| M6b History + delete (D-048) | 1 d | | | |
 | M8 Ansible | 1 d | | | |
 | M9 README, demo, teardown | 1 d | | | |
 
