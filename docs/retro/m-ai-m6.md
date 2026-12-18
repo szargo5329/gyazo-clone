@@ -30,7 +30,7 @@ means the orchestrator saw it in the session but no repo artifact shows it.
   AI retry (#111) and its deploy (#112), and KEDA counting only visible messages (#113, D-039
   addendum; live with the ScaledObject Ready, HPA 0/5 and no operator errors, orchestrator-reported).
   The old ConfigMaps and the Helm release Secret were deleted with the owner's approval (`docs/spec.md`,
-  M5 and M6 gaps). The experiment 1a re-run (api restart fix, D-049) is in progress: result pending.
+  M5 and M6 gaps). The experiment 1a re-run (api restart fix, D-049) finished the same day: a 2.0 s window with 4 failed views (was 2.5 s, 5–6) and Ready 4 s after creation (was 11–12 s); see `experiments/01-kill-pod/results.md` (#115).
 - **Zero-downtime cutovers**, kustomize → Helm → Argo CD, with probes showing 141/141 and 96/96
   requests 200 (D-049, D-050). Verified at the sampling rate stated.
 - **M4 P1 held** (verified: experiment 5's fault ended by itself, and its script has timeouts and an
@@ -69,6 +69,8 @@ means the orchestrator saw it in the session but no repo artifact shows it.
 
 ## Planned vs actual
 
+**pm (orchestrator-reported, 2026-12-18 ~18:45 UTC, before #109–#115):** the M-AI to M6b block ran about 6 days against 4–6 estimated; earlier milestones ran about 3× their estimates, driven by approval gaps and scope growth. Forecast: M8 1–2 days, M9 1–2 days plus teardown; finish 2026-12-21 to 12-23 if owner answers come the same day. Nothing in progress was judged scope creep.
+
 | Milestone | Estimate | Started | Live | Signed off | Note |
 |---|---|---|---|---|---|
 | M-AI | 2–3 d | 2026-12-12 | 2026-12-13 | open | ~6 days so far; evals, exp 5 and retry added work |
@@ -106,3 +108,10 @@ M9 not started. No hard stop (owner, 2026-12-16); nothing is cut.
 | P14 | Fix stale text (D-049 addendum): the repo layout line "deploy/manifests/ … old manifests kept for undo", and class 3's kustomize and `kubectl apply -k` wording; register `aks_power_check.py`; decide `promtool` and `render diff` as required checks (M4 P7, D-051). | CLAUDE.md, `.claude/settings.json`, branch protection (owner) | Rules that point at files that no longer exist |
 
 All P1–P14: **proposed — owner approves.**
+
+## Review notes left open at merge (orchestrator-reported)
+
+LOW findings the last fresh reviewers raised and that were merged unfixed, listed here so they are not lost:
+- #114 (this file): planned-vs-actual dates not sourced; P5's claim that the evals skip logic uses a base ref is unchecked.
+- #115 (experiment 1a): "start-up time about 1.8 s" in the results summary is about 2 s in the data; the R.5 "partial" verdict rests on the Killing event, which no pre-registered band names; two section cross-references point to unclear sections; `run.log` contains a local scratchpad path.
+- #109 (D-054): the heading still says Proposed while the alert is applied; the owner decides at sign-off.
