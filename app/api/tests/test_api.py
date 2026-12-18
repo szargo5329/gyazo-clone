@@ -45,6 +45,7 @@ class FakeStore:
         self.blobs: dict[str, tuple[bytes, str]] = {}
         self.records: dict[str, ImageRecord] = {}
         self.queue: list[str] = []
+        self.index: list[str] = []
         self.healthy = True
         self.signing_works = True
 
@@ -53,6 +54,9 @@ class FakeStore:
 
     def create_record(self, record: ImageRecord) -> None:
         self.records[record.id] = record
+
+    def add_index(self, row_key: str) -> None:
+        self.index.append(row_key)
 
     def get_record(self, image_id: str) -> ImageRecord | None:
         return self.records.get(image_id)
@@ -148,7 +152,8 @@ def test_upload_stores_blob_record_and_job(client, store, data, ctype):
     body = r.json()
     image_id = body["id"]
     assert is_valid_id(image_id)
-    assert body["url"] == f"http://localhost:8000/i/{image_id}"
+    assert body["url"] == f"http://localhost:8000/i/{image_id}"  # scripts and ShareX rely on it
+    assert body["page_url"] == f"http://localhost:8000/v/{image_id}"
     assert store.blobs[f"img/{image_id}"] == (data, ctype)
     rec = store.records[image_id]
     assert (rec.status, rec.content_type, rec.size) == ("pending", ctype, len(data))
@@ -207,6 +212,87 @@ def test_view_needs_no_key(client):
 @pytest.mark.parametrize("image_id", ["A" * 22, "not-an-id", "a" * 40])
 def test_view_unknown_or_malformed_is_404(client, image_id):
     assert client.get(f"/i/{image_id}", follow_redirects=False).status_code == 404
+
+
+# --- image page /v/<id> (D-047) ----------------------------------------------------
+
+PAGE = "<!doctype html><title>ui</title>"
+
+
+@pytest.fixture
+def web_dir(tmp_path: Path) -> Path:
+    (tmp_path / "index.html").write_text(PAGE)
+    return tmp_path
+
+
+@pytest.fixture
+def web_client(store: FakeStore, web_dir: Path) -> TestClient:
+    return TestClient(create_app(make_settings(static_dir=web_dir), store))
+
+
+def assert_page_headers(r):
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["x-robots-tag"] == "noindex"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert "unsafe" not in csp
+
+
+def test_image_page_is_public_html(web_client):
+    image_id = upload(web_client, PNG).json()["id"]
+    r = web_client.get(f"/v/{image_id}")  # no key
+    assert (r.status_code, r.text) == (200, PAGE)
+    assert r.headers["content-type"].startswith("text/html")
+    assert_page_headers(r)
+    head = web_client.head(f"/v/{image_id}")
+    assert (head.status_code, head.content) == (200, b"")
+
+
+@pytest.mark.parametrize("image_id", ["A" * 22, "not-an-id", "a" * 40, "ovh-abc"])
+def test_image_page_unknown_or_malformed_is_404_with_the_same_page(web_client, image_id):
+    r = web_client.get(f"/v/{image_id}")
+    assert (r.status_code, r.text) == (404, PAGE)
+    assert_page_headers(r)
+
+
+def test_image_page_malformed_id_never_reaches_storage(web_client, store, monkeypatch):
+    def must_not_run(image_id):
+        raise AssertionError("looked up a malformed ID")
+
+    monkeypatch.setattr(store, "get_record", must_not_run)
+    assert web_client.get("/v/not-an-id").status_code == 404
+
+
+def test_image_page_storage_failure_is_503_and_logs_no_id(web_client, store, monkeypatch, caplog):
+    image_id = "A1b2C3d4E5f6G7h8I9j0Kl"
+
+    def down(image_id):
+        raise RuntimeError(f"Max retries exceeded with url: /images/{image_id}")
+
+    monkeypatch.setattr(store, "get_record", down)
+    with caplog.at_level("INFO", logger="gyazo_api"):
+        r = web_client.get(f"/v/{image_id}")
+    assert (r.status_code, r.json()) == (503, {"detail": "storage temporarily unavailable"})
+    assert_page_headers(r)
+    assert "image page lookup failed: RuntimeError" in caplog.text
+    assert image_id not in caplog.text
+
+
+def test_image_page_metrics_use_the_template(store, registry, web_dir):
+    settings = make_settings(static_dir=web_dir)
+    c = TestClient(create_app(settings, store, metrics=HttpMetrics(registry)))
+    c.get("/v/" + "A" * 22)
+    assert requests_count(registry, "GET", "/v/{image_id}", "4xx") == 1
+    assert route_labels(registry) == {"/v/{image_id}"}
+
+
+def test_status_has_both_links(client):
+    image_id = upload(client, PNG).json()["id"]
+    body = client.get(f"/api/images/{image_id}").json()
+    assert body["url"] == f"http://localhost:8000/i/{image_id}"
+    assert body["page_url"] == f"http://localhost:8000/v/{image_id}"
 
 
 def test_status_pending_then_ready_with_thumbnail(client, store):
@@ -768,6 +854,9 @@ def test_tracing_without_client_id_uses_default_credential(monkeypatch, distro_c
         ("/i/A1b2C3d4E5f6G7h8I9j0Kl", "/i/{id}"),
         ("http://h:8000/i/A1b2C3d4E5f6G7h8I9j0Kl?sig=x", "http://h:8000/i/{id}"),
         ("/i/not-quite-an-id", "/i/{id}"),
+        ("/v/A1b2C3d4E5f6G7h8I9j0Kl?x=1", "/v/{id}"),
+        ("http://h:8000/v/not-quite-an-id", "http://h:8000/v/{id}"),
+        ("GET /v/{image_id}", "GET /v/{image_id}"),
         ("/api/images/A1b2C3d4E5f6G7h8I9j0Kl", "/api/images/{id}"),
         ("/upload?x=1#frag", "/upload"),
         ("/img/A1b2C3d4E5f6G7h8I9j0Kl", "/img/{id}"),
@@ -779,7 +868,9 @@ def test_scrub_url(url, expected):
     assert tracing.scrub_url(url) == expected
 
 
-def test_server_spans_never_carry_ids_queries_keys_or_headers(monkeypatch, distro_calls, store):
+def test_server_spans_never_carry_ids_queries_keys_or_headers(
+    monkeypatch, distro_calls, store, web_dir
+):
     """End to end through the real FastAPI instrumentation, with header capture requested
     by env: configure_tracing must strip that, and the processor must redact URLs."""
     monkeypatch.setenv("OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST", ".*")
@@ -791,19 +882,27 @@ def test_server_spans_never_carry_ids_queries_keys_or_headers(monkeypatch, distr
     provider = TracerProvider()
     provider.add_span_processor(distro_calls[0]["span_processors"][0])
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    app = create_app(make_settings(), store, metrics=HttpMetrics(CollectorRegistry()))
+    settings = make_settings(static_dir=web_dir)
+    app = create_app(settings, store, metrics=HttpMetrics(CollectorRegistry()))
     tracing.instrument_app(app, tracer_provider=provider)
     client = TestClient(app, raise_server_exceptions=False)
 
     image_id = client.post("/upload", headers={"X-API-Key": KEY}, files={"file": PNG}).json()["id"]
     assert client.get(f"/i/{image_id}?sig=leak", follow_redirects=False).status_code == 302
+    assert client.get(f"/v/{image_id}?sig=leak").status_code == 200
+    assert client.get(f"/v/{image_id}x").status_code == 404  # mistyped, still close to an ID
     assert client.get(f"/api/images/{image_id}").status_code == 200
     client.get("/healthz")
     client.get("/readyz")
 
     finished = exporter.get_finished_spans()
     by_name = {s.name: s for s in finished}
-    assert set(by_name) == {"POST /upload", "GET /i/{image_id}", "GET /api/images/{image_id}"}
+    assert set(by_name) == {
+        "POST /upload",
+        "GET /i/{image_id}",
+        "GET /v/{image_id}",
+        "GET /api/images/{image_id}",
+    }
     view = by_name["GET /i/{image_id}"]
     assert view.kind == SpanKind.SERVER
     assert view.attributes["http.route"] == "/i/{image_id}"

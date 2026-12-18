@@ -7,7 +7,7 @@ import secrets
 import string
 
 _ALPHABET = string.digits + string.ascii_letters  # base62
-ID_LENGTH = 22  # 62**22 ≈ 2**131: unguessable, no listing endpoint (D-004)
+ID_LENGTH = 22  # 62**22 ≈ 2**131: unguessable; listing needs the owner key (D-004, D-048)
 ID_PATTERN = re.compile(rf"^[0-9A-Za-z]{{{ID_LENGTH}}}$")
 
 

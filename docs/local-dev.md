@@ -10,6 +10,9 @@ browser / ShareX ──► API :8000 ──► Azurite blob  img/<id>          (
                            worker ◄───────┘  → thumb/<id>.webp + entity merge (status=ready)
 
 GET /i/<id> ──► API 302 ──► http://localhost:10000/... ?<read-only SAS, ≤5 min>
+GET /v/<id> ──► the web UI's page for that image (it loads /i/<id> and /api/images/<id>)
+GET /history ──► the web UI's list of all uploads (GET /api/images, with the key)
+DELETE /api/images/<id> (with the key) ──► removes the blob, thumbnail and table rows
 ```
 
 ## Run the whole stack
@@ -24,7 +27,13 @@ docker compose up --build
 
 After pulling new code, rebuild (`docker compose up -d --build`): a running stack keeps the old images, so it won't have the latest fixes.
 
-Open http://localhost:8000, paste the key from `.env` into **API key** (it's kept in this browser's localStorage), then paste a screenshot (Ctrl+V), drop a file or click to choose one.
+Open http://localhost:8000, click **Upload key** and paste the key from `.env` (it's kept in this browser's localStorage), then paste a screenshot (Ctrl+V), drop a file or click to choose one. You land on the image's page, `/v/<id>`.
+
+**History** lists every upload that reached this API, ShareX included, and can delete them; it needs the same key. Uploads made before the history existed are missing until the backfill has run. It only counts by default; add `--apply` to write:
+
+```powershell
+docker compose exec api python -m gyazo_api.backfill_index
+```
 
 End-to-end check (the same one CI runs):
 
@@ -49,6 +58,12 @@ git update-index --skip-worktree app/sharex/gyazo-clone-local.sxcu
 
 While the flag is set, a `git pull` that changes this file fails, and `stash`/`checkout`/`reset --hard` can error or overwrite your key. To take an upstream change: copy your key somewhere safe, run `git update-index --no-skip-worktree app/sharex/gyazo-clone-local.sxcu`, discard your edit, pull, then paste the key back and set the flag again. This flag only guards against accidents; CI's gitleaks scan is the backstop.
 
+### Optional: copy the page link instead of the image link
+
+`POST /upload` returns two links: `url` (`/i/<id>`, the image itself) and `page_url` (`/v/<id>`, the page with the description). The template uses `url`. To get the page link, change one field in ShareX: Destinations → Custom uploader settings → your uploader → **URL**, from `{json:url}` to `{json:page_url}`. Changing it in ShareX leaves the repo's file, and the key in your copy of it, alone.
+
+Do this only once the server you upload to returns `page_url` (D-047); an older API has no such field, so ShareX would have no link to copy. Keep `url` if you paste links into places that need the image file itself.
+
 ## Tests and lint
 
 ```powershell
@@ -63,7 +78,7 @@ npm --prefix app/web run lint ; npm --prefix app/web test ; npm --prefix app/web
 
 ## UI dev with hot reload
 
-Run the stack (or just Azurite + API), then `npm --prefix app/web run dev`. Vite proxies `/upload`, `/i` and `/api` to `:8000`.
+Run the stack (or just Azurite + API), then `npm --prefix app/web run dev`. Vite proxies `/upload`, `/i` and `/api` to `:8000`, and serves `/v/<id>` and `/history` itself (`/v/<id>` always with status 200; the 404 status comes from the API).
 
 ## How local differs from Azure
 

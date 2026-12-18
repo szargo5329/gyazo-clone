@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -26,7 +27,9 @@ from gyazo_worker.overview import (
     cache_key,
     call_with_retries,
     clean_text,
+    parse_description,
     prepare_image,
+    redact,
 )
 from gyazo_worker.processor import ThumbnailProcessor
 from gyazo_worker.worker import Job, handle
@@ -44,6 +47,9 @@ class CachingBackend(FakeBackend):
 
     def put_cached_overview(self, digest, text):
         self.cache[digest] = text
+
+    def delete_cached_overview(self, digest):
+        self.cache.pop(digest, None)
 
 
 class FakeModel:
@@ -229,19 +235,76 @@ def test_sdk_errors_map_to_retryable_or_final(exc, retryable, retry_after):
         assert info.value.retry_after == retry_after
 
 
+def answer(description, secrets=(), finish_reason="stop", usage=None):
+    content = json.dumps({"secrets": list(secrets), "description": description})
+    choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish_reason)
+    return SimpleNamespace(choices=[choice], usage=usage)
+
+
 def test_describe_sends_capped_deterministic_request_and_reads_usage():
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="  A login page.  "))],
-        usage=SimpleNamespace(prompt_tokens=2790, completion_tokens=12),
-    )
+    usage = SimpleNamespace(prompt_tokens=2790, completion_tokens=12)
+    response = answer("  A login page.  ", usage=usage)
     client, completions = fake_client(response)
     out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
     assert out == Overview("A login page.", 2790, 12)
     kw = completions.kwargs
     assert kw["model"] == "gpt-4.1-mini"
-    assert kw["max_tokens"] == 150 and kw["temperature"] == 0
+    assert kw["max_tokens"] == 250 and kw["temperature"] == 0
+    schema = kw["response_format"]["json_schema"]
+    assert schema["strict"] and list(schema["schema"]["properties"]) == ["secrets", "description"]
     image_part = kw["messages"][1]["content"][1]
     assert image_part["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+KEY = "fake" * 5
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "expected"),
+    [
+        (f"API_KEY={KEY} is set.", [KEY], "API_KEY=[hidden] is set."),
+        ("Card 0000-1111-0000-1111.", ["0000 1111 0000 1111"], "Card [hidden]."),
+        ("Key FakeFake FAKEfakefake!", [KEY], "Key [hidden]!"),
+        ("CVV 123, order 91234.", ["123"], "CVV [hidden], order 91234."),
+        (f"A {KEY} and {KEY}b.", [KEY, KEY + "b"], "A [hidden] and [hidden]."),
+        ("A login page.", ["", "***"], "A login page."),
+        ("The key starts with fakefakefa...", [KEY], ""),  # shortened: no overview at all
+        ("The key ends in wxyz56789.", ["abcdefghijkwxyz56789"], ""),
+        (f"prefix{KEY}", [KEY], ""),  # glued to other text: not a whole value, so fail closed
+    ],
+)
+def test_redact(text, secrets, expected):
+    assert redact(text, secrets) == expected
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        "A login page.",
+        '{"secrets": ["fakefake"], "descr',  # cut off by max_tokens
+        '{"description": "A login page."}',
+        '{"secrets": null, "description": "A login page."}',
+        "[]",
+    ],
+)
+def test_unexpected_answer_gives_no_overview(content):
+    assert parse_description(content) == ""
+
+
+def test_describe_removes_listed_secrets():
+    client, _ = fake_client(answer(f"An editor with API_KEY={KEY}.", [KEY]))
+    out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
+    assert out.text == "An editor with API_KEY=[hidden]."
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "content_filter", None])
+def test_unfinished_answer_gives_no_overview_but_counts_tokens(finish_reason):
+    usage = SimpleNamespace(prompt_tokens=10, completion_tokens=2)
+    client, _ = fake_client(answer("A login page.", finish_reason=finish_reason, usage=usage))
+    out = AzureOpenAIModel("https://x.invalid", "gpt-4.1-mini", client=client).describe(b"png")
+    assert out == Overview("", 10, 2)
 
 
 # --- the step (B6) ---------------------------------------------------------------------
@@ -311,6 +374,7 @@ def test_handle_writes_thumbnail_then_overview(m):
     record = backend.records["abc"]
     assert record["status"] == "ready" and record["thumb_blob"] == "thumb/abc.webp"
     assert record["overview_status"] == "ready" and record["overview"] == OK.text
+    assert backend.cache == {record["overview_key"]: OK.text}  # a delete finds the row
     assert backend.deleted == [job]
 
 

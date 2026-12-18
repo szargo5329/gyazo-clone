@@ -1,0 +1,86 @@
+# Queue worker: thumbnail, metadata and AI overview (D-003, D-043). Outbound calls only, so
+# no Service.
+#
+# No spec.replicas: KEDA's HPA owns the count (keda.yaml), and a value here would reset it
+# on every upgrade.
+# No probes: there is no HTTP server to ask. A crash exits and the kubelet restarts it; a
+# hang is not detected (known gap).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-worker
+    app.kubernetes.io/component: worker
+    {{- include "gyazo.labels" . | nindent 4 }}
+  annotations:
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image, and a restart doesn't depend on ACR being reachable
+    checkov.io/skip3: CKV_K8S_8=No HTTP server or heartbeat to probe; a crash exits and restarts; a worker that hangs without exiting is not detected (known gap)
+    checkov.io/skip4: CKV_K8S_9=No HTTP server; the worker is not behind a Service, so readiness gates nothing
+spec:
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-worker # immutable: never template this
+  template:
+    metadata:
+      annotations:
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "true" # /tmp is scratch only (D-034)
+        # One hash per ConfigMap: a change to either rolls the worker (see api.yaml).
+        checksum/appinsights: {{ include (print $.Template.BasePath "/configmap-appinsights.yaml") . | sha256sum }}
+        checksum/worker-ai: {{ include (print $.Template.BasePath "/configmap-worker-ai.yaml") . | sha256sum }}
+      labels:
+        app.kubernetes.io/name: gyazo-worker
+        app.kubernetes.io/component: worker
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: worker
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # On SIGTERM the worker finishes its current job; an interrupted job reappears on the
+      # queue after its 60 s visibility timeout.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "gyazo.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ .Values.images.registry }}/gyazo-worker@{{ .Values.images.worker.digest }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: appinsights
+            {{- with .Values.appInsights.connectionStringConfigMap }}
+            # Holds only the connection string. Last, so it wins over an old copy above.
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+          env:
+            {{- include "gyazo.storageEnv" . | nindent 12 }}
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1" # read-only root filesystem
+            - name: AZURE_OPENAI_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: worker-ai
+                  key: AZURE_OPENAI_ENDPOINT
+            - name: AZURE_OPENAI_DEPLOYMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: worker-ai
+                  key: AZURE_OPENAI_DEPLOYMENT
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext:
+            {{- include "gyazo.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

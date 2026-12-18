@@ -6,6 +6,10 @@ Failures:
 - transient error        → leave the job; it reappears after the visibility timeout
 - dequeued MAX_ATTEMPTS+ → poison: mark ``failed`` and delete, so one bad job can't loop forever
 
+The owner can delete an image at any moment (D-048). Every record write therefore refuses a
+record that is gone or "deleting" (ImageDeletedError), and the job then removes what it may
+have written after the delete passed by: the thumbnail and the cached overview.
+
 Tracing (D-039): each job runs in a "queue.process" span parented on the api's
 "queue.publish" span via the W3C context in the message body (see tracing.py).
 """
@@ -21,11 +25,12 @@ import re
 import signal
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core import MatchConditions
+from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
 from opentelemetry import propagate, trace
 from opentelemetry.context import Context
 from opentelemetry.trace import Link, Span, SpanKind, Status, StatusCode
@@ -42,6 +47,8 @@ log = logging.getLogger("gyazo_worker")
 MAX_ATTEMPTS = 5
 QUEUE_DEPTH_TIMEOUT = 5  # seconds, per Get Queue Metadata call (it runs on the job loop)
 PARTITION_ROW = "meta"
+DELETING = "deleting"  # must match the API (gyazo_api.storage)
+CONFLICT_ATTEMPTS = 5  # re-reads when another writer changed the record in between
 
 # Spans carry fixed names and attributes only: never image IDs, blob names or URLs.
 _tracer = trace.get_tracer("gyazo_worker")
@@ -68,6 +75,10 @@ def thumb_blob_name(image_id: str) -> str:
     return f"thumb/{image_id}.webp"
 
 
+class ImageDeletedError(Exception):
+    """The image's record is gone or being deleted. Carries no ID."""
+
+
 @dataclass
 class Job:
     image_id: str
@@ -82,7 +93,10 @@ class Backend(Protocol):
     def delete(self, job: Job) -> None: ...
     def download(self, name: str) -> bytes: ...
     def upload_thumbnail(self, name: str, data: bytes) -> None: ...
-    def update_record(self, image_id: str, fields: dict[str, Any]) -> None: ...
+    def check_live(self, image_id: str) -> None: ...  # raises ImageDeletedError
+    def update_record(self, image_id: str, fields: dict[str, Any]) -> None: ...  # same
+    def delete_thumbnail(self, name: str) -> None: ...
+    def delete_cached_overview(self, digest: str) -> None: ...
     def queue_depth(self) -> int: ...
 
 
@@ -92,6 +106,20 @@ def _give_up(job: Job, backend: Backend, error: str) -> str:
     return "failed"
 
 
+def _drop_deleted(job: Job, backend: Backend, overview_key: str | None) -> tuple[str, str]:
+    """The image was deleted: remove what this job may have written since, then the job."""
+    try:
+        backend.delete_thumbnail(thumb_blob_name(job.image_id))
+        if overview_key:
+            backend.delete_cached_overview(overview_key)
+        backend.delete(job)
+    except Exception as e:
+        log.warning("cleanup after a delete failed, will retry: %s", type(e).__name__)
+        return "retry", "error"
+    log.info("image was deleted; dropped its job")
+    return "dropped", "deleted"
+
+
 def handle(
     job: Job,
     backend: Backend,
@@ -99,7 +127,7 @@ def handle(
     metrics: WorkerMetrics | None = None,
     overview: OverviewStep | None = None,
 ) -> str:
-    """Process one job. Returns the outcome for logs/tests: done | failed | retry.
+    """Process one job. Returns the outcome for logs/tests: done | failed | dropped | retry.
 
     Never raises: any error either retries (job reappears after the visibility timeout)
     or, past MAX_ATTEMPTS, marks the image failed. A crash here would kill the worker.
@@ -108,8 +136,8 @@ def handle(
     start = time.perf_counter()
     with _process_span(job) as span:
         outcome, result = _handle(job, backend, processor, overview)
-        span.set_attribute("gyazo.job.result", result)  # fixed set: ok, error, invalid, poison
-        if result != "ok":
+        span.set_attribute("gyazo.job.result", result)  # fixed set (metrics.RESULTS)
+        if result not in ("ok", "deleted"):
             span.set_status(Status(StatusCode.ERROR, result))
     m.jobs.labels(result).inc()
     m.duration.observe(time.perf_counter() - start)
@@ -121,12 +149,16 @@ def _handle(
 ) -> tuple[str, str]:
     """handle() without metrics: returns (outcome, metrics result label)."""
     image_id = job.image_id
+    overview_key: str | None = None
     try:
         # Checked before any work: a job that keeps killing the process (e.g. OOM)
         # never reaches an except block, but its dequeue count still climbs.
         if job.dequeue_count > MAX_ATTEMPTS:
             log.error("poison job id=%s dequeued %d times", image_id, job.dequeue_count)
             return _give_up(job, backend, "too many attempts"), "poison"
+        # A redelivered job may have left a thumbnail behind, and a deleted image must not
+        # be sent to the model.
+        backend.check_live(image_id)
         try:
             data = backend.download(blob_name(image_id))
             result = processor.process(data)
@@ -134,6 +166,8 @@ def _handle(
             trace.get_current_span().record_exception(e)
             log.warning("invalid image id=%s: %s", image_id, e)
             return _give_up(job, backend, "invalid image"), "invalid"
+        if overview is not None:
+            overview_key = overview.key(data)
         backend.upload_thumbnail(thumb_blob_name(image_id), result.thumbnail)
         backend.update_record(
             image_id,
@@ -143,7 +177,12 @@ def _handle(
                 "height": result.height,
                 "format": result.format,
                 "thumb_blob": thumb_blob_name(image_id),
-                **({"overview_status": "pending"} if overview else {}),
+                # The key is stored before the cache row can exist, so a delete finds it.
+                **(
+                    {"overview_status": "pending", "overview_key": overview_key}
+                    if overview_key
+                    else {}
+                ),
             },
         )
         if overview is not None:
@@ -156,18 +195,16 @@ def _handle(
                 {"overview_status": overview_status, **({"overview": text} if text else {})},
             )
         backend.delete(job)
+    except ImageDeletedError:
+        return _drop_deleted(job, backend, overview_key)
     except Exception as e:
         trace.get_current_span().record_exception(e)
         if job.dequeue_count >= MAX_ATTEMPTS:
             log.exception("giving up id=%s after %d attempts", image_id, job.dequeue_count)
             try:
                 return _give_up(job, backend, "processing error"), "poison"
-            except ResourceNotFoundError:
-                # The record is gone (deleted image): nothing to mark, just drop the job,
-                # or it would retry forever.
-                log.warning("record id=%s no longer exists; dropping job", image_id)
-                backend.delete(job)
-                return "failed", "poison"
+            except ImageDeletedError:
+                return _drop_deleted(job, backend, overview_key)
             except Exception:
                 log.exception("could not mark id=%s failed; it will be retried", image_id)
                 return "retry", "error"
@@ -340,9 +377,49 @@ class AzureBackend:
             )
 
     def update_record(self, image_id: str, fields: dict[str, Any]) -> None:
-        entity = {"PartitionKey": image_id, "RowKey": PARTITION_ROW, **fields}
-        with _tracer.start_as_current_span("table.update", kind=SpanKind.CLIENT):
-            self._table.update_entity(entity, mode=self._merge)
+        """Merge fields into the record, unless the image is being deleted.
+
+        The write is conditional on the ETag of the record just checked: a delete that
+        starts in between makes it fail, and the next round sees the tombstone.
+        """
+        for _ in range(CONFLICT_ATTEMPTS):
+            etag = self._live_etag(image_id)
+            entity = {"PartitionKey": image_id, "RowKey": PARTITION_ROW, **fields}
+            with _tracer.start_as_current_span("table.update", kind=SpanKind.CLIENT):
+                try:
+                    self._table.update_entity(
+                        entity,
+                        mode=self._merge,
+                        etag=etag,
+                        match_condition=MatchConditions.IfNotModified,
+                    )
+                    return
+                except (ResourceModifiedError, ResourceNotFoundError):
+                    continue  # changed or deleted since the read: look again
+        raise RuntimeError("record kept changing")
+
+    def check_live(self, image_id: str) -> None:
+        self._live_etag(image_id)
+
+    def _live_etag(self, image_id: str) -> str:
+        """The record's ETag. Raises ImageDeletedError if it is gone or being deleted."""
+        try:
+            entity = self._table.get_entity(image_id, PARTITION_ROW)
+        except ResourceNotFoundError as e:
+            # A missing table is an outage or a misconfiguration, not a deleted image.
+            if getattr(e, "error_code", None) == "TableNotFound":
+                raise
+            raise ImageDeletedError from None
+        if entity.get("status") == DELETING:
+            raise ImageDeletedError
+        return entity.metadata["etag"]
+
+    def delete_thumbnail(self, name: str) -> None:
+        with (
+            _tracer.start_as_current_span("blob.delete", kind=SpanKind.CLIENT),
+            suppress(ResourceNotFoundError),
+        ):
+            self._container.delete_blob(name)
 
     def get_cached_overview(self, digest: str) -> str | None:
         # Cache rows share the images table under "ovh-<sha256>": image IDs are 22
@@ -360,6 +437,10 @@ class AzureBackend:
         entity = {"PartitionKey": f"ovh-{digest}", "RowKey": "overview", "text": text}
         with _tracer.start_as_current_span("table.upsert", kind=SpanKind.CLIENT):
             self._table.upsert_entity(entity, mode=UpdateMode.REPLACE)
+
+    def delete_cached_overview(self, digest: str) -> None:
+        with _tracer.start_as_current_span("table.delete", kind=SpanKind.CLIENT):
+            self._table.delete_entity(f"ovh-{digest}", "overview")  # ignores "not found"
 
     def queue_depth(self) -> int:
         # Get Queue Metadata: the service's approximate count, not exact (by design).

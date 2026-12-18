@@ -1,0 +1,146 @@
+# Network policy for the gyazo namespace, enforced by Cilium (D-021).
+#
+# Ingress: default deny. Only the API takes app traffic, on 8000, and only from the
+# gateway's Envoy proxy pods. The api and worker also accept the managed Prometheus
+# collector (kube-system, rsName=ama-metrics) on the metrics port 9100 only. Kubelet
+# probes and kubectl port-forward aren't blocked (they come from the node, which Cilium
+# allows by default).
+#
+# Egress: default deny too, then two allows:
+#   - DNS to CoreDNS (kube-system, k8s-app=kube-dns), UDP and TCP 53;
+#   - TCP 443 to 0.0.0.0/0 for the API and worker.
+# Every Azure dependency here is a public endpoint on 443: Blob/Queue/Table on
+# stgyazodevpx0x8, and the Entra token exchange at login.microsoftonline.com. (Key
+# Vault is read by the CSI provider on the node, not by the pod.) Cilium without the paid
+# ACNS tier has no FQDN policy (D-021), and these services have no stable IP list, so
+# "443 anywhere" is the honest rule. It doesn't stop exfiltration over HTTPS. What it
+# does stop: plain-HTTP egress, other ports (including IMDS on 169.254.169.254:80, which
+# workload identity doesn't use), and any pod in this namespace other than api/worker
+# getting egress at all. Tighter options: ACNS FQDN policy, or private endpoints plus
+# an egress firewall (both cost money; "Later").
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress-from-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-api
+  policyTypes: ["Ingress"]
+  ingress:
+    # Only the Envoy proxy pods of Gateway edge/public (deploy/edge, D-028). Envoy Gateway
+    # runs them in its own namespace (default "controller namespace" mode), not in edge.
+    # The pod labels are the ones Envoy Gateway v1.10 puts in the proxy Deployment's
+    # selector (app.kubernetes.io/* from EnvoyAppLabel, plus the owning-gateway labels),
+    # so they are stable across proxy restarts and upgrades. This excludes the Envoy
+    # Gateway controller, its certgen Job and any other Gateway's proxies.
+    # namespaceSelector and podSelector are in the same list item, so both must match.
+    # Prometheus scraping has its own policy (metrics-scrape below).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              gateway.envoyproxy.io/owning-gateway-name: public
+              gateway.envoyproxy.io/owning-gateway-namespace: edge
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+# Prometheus scrape of api and worker on the metrics port (9100) only, from the managed
+# Prometheus add-on's collector (D-032). PodMonitor targets are scraped by the ama-metrics
+# ReplicaSet in kube-system, whose pods carry rsName=ama-metrics. Same list item, so both
+# the namespace and the pod label must match: other kube-system pods (and the ama-metrics
+# node DaemonSet) can't reach 9100. Port 8000 stays gateway-only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-scrape
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["gyazo-api", "gyazo-worker"]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              rsName: ama-metrics
+      ports:
+        - protocol: TCP
+          port: 9100
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-azure-https
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["gyazo-api", "gyazo-worker"]
+  policyTypes: ["Egress"]
+  egress:
+    # Under Cilium, a CIDR rule matches only addresses outside the cluster, so this
+    # doesn't open 443 to other pods or nodes. Upstream Kubernetes semantics would
+    # include them; another CNI would need explicit excepts.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443

@@ -379,6 +379,20 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - **Changed:** the Gateway annotation now names `letsencrypt-prod` (step 2 of "Staging to production"); production issuance is **untested** until it is applied.
   - **Still untested:** the negative NetworkPolicy case on AKS (a non-proxy pod refused), the ACME solver pod's Pod Security on AKS beyond being admitted, stop/start, image digest pinning.
   - **New finding:** the proxy pod didn't fit on one node next to the managed Prometheus add-on (CPU requests 98%); the autoscaler added a second system node. Cost decision tracked in the M3 known gaps.
+- **Addendum (2026-12-16): limits for the owner's routes — Accepted (owner, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 14:08 UTC.**
+  - **Context:** D-048 adds `GET /api/images` (list) and `DELETE /api/images/<id>` behind the owner key. At the edge they would fall through to route `api`, which has no limit, so key guessing would be unthrottled, and the key can now list and delete everything (security review of `feat/history-delete`).
+  - **Decision:** HTTPRoute and BackendTrafficPolicy `gyazo/api-owner`: 60 requests per minute per client IP and a 4 KiB body cap. Three matches: exact `/api/images`; `DELETE` under `/api/images`; and any other request with an `X-API-Key` header. The public `GET /api/images/<id>` and the existing routes keep their behaviour.
+  - **Why the header match:** the app also accepts `/api/images%0A` and `/upload%0A` (the `$` in Starlette's route patterns matches before a trailing newline), and Envoy doesn't treat those as the exact paths. So the key could already be guessed without a limit through `/upload%0A`. The header match closes both, and covers later routes that use the same header.
+  - **Why 60:** deleting takes two clicks and a wait, and a history page holds 20 images, so one person stays below one request per second. Each match counts separately, so with `/upload` a guesser gets at most 190 tries per minute per IP, hopeless against a random 32-byte key.
+  - **Alternatives:**
+    - Only the two path matches: leaves the `%0A` paths open.
+    - Only the header match: simpler, with one bucket, but then nothing on these paths is limited without the header, and the limit rests on one match.
+    - A limit on the catch-all route: would also throttle page loads and the image page's polling.
+    - 10 per minute, as for `/upload`: too low for deleting a page of images.
+    - Rejecting a trailing newline in the app: worth doing too, but it is an app change and doesn't limit anything.
+  - **Risks:** per IP only, so many addresses multiply the tries. People behind one NAT address share the buckets. An upload sent to `/upload%0A` now gets 413 above 4 KiB; no known client does that.
+  - **Evidence:** **Verified:** the server dry run accepts everything, and `kubectl diff -k deploy/edge` shows only the two new `api-owner` objects. On live AKS, keyless GETs to `/uploa%64`, `//upload` and `/x/%2e%2e/upload` hit the `/upload` limit, `%2F` gets a redirect, and `/healthz%0A` is accepted as `/healthz`; on the `feat/history-delete` code, `/api/images%0A` with the key lists images. **Design-verified** (v1.10.0 and Envoy v1.40.2 source): match order, one bucket per match, and header matching on all values joined.
+  - **Applied 2026-12-17 14:08 UTC** (owner-approved, "Yes to both"). **Verified live:** every variant in `deploy/edge/README.md` gets the expected limit. A 100 kB upload with a fake key still gets 401, so uploads keep their own route. A fast burst gets 429, while `/` and the public image API still answer. The README's original 65 sequential requests showed no 429, most likely because they ran across the once-a-minute refill; it now sends a parallel burst.
 
 ## D-029 Control-plane identity: custom public-IP reader at RG scope — Accepted (owner decision 2026-11-27)
 - **Context:** D-021 granted the AKS control-plane UAMI Network Contributor on the gateway public IP only, assuming that binding the IP by name (`service.beta.kubernetes.io/azure-pip-name`) is a direct GET. Reading the cloud-provider-azure source (release-1.36) shows otherwise:
@@ -879,6 +893,7 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   2. **Root `README.md` skeleton** for a reader with two minutes: what and why, architecture with a diagram, results worth reading (experiments 1–3, the ABAC negative test, the SLO), tech stack, cost notes, milestone status and repo layout. It is marked as a skeleton; the demo and teardown steps are added at M9.
   3. **Two new known gaps** in `docs/m-ai-plan.md`: the upload route's three non-atomic writes (blob, table row, queue message), documented rather than fixed with an outbox, with a pending-row sweep described at M9; and the $2 M-AI spend being an operating budget, not an enforced cap. The plan's wording now says "operating budget"; the approval text in D-043 is a verbatim record and is unchanged.
   4. **Experiment 5 measures time-to-thumbnail** (upload to `status=ready`) during the model outage against a baseline, with the prediction written into `docs/m-ai-plan.md` before the run. The overview runs in the same worker job after the thumbnail record, so a slow model can hold a worker for up to the 25 s retry budget per job and delay later jobs (KEDA max 3 workers). A separate overview queue is decided only from the measured result.
+     - **Result (2026-12-17 UTC, verified, `experiments/05-model-down/results.md`):** with a model endpoint that fails fast, thumbnails were not slower (p95 5.66 s against 6.75 s, limit +3 s). **The queue question stays open for a slow or hanging model,** which was not tested.
 - **Deferred to the M-AI retro (owner decides):**
   - Auditor scope for routine docs and manifest PRs (today the auditor signs off before every merge).
   - A self-expiring restore deadline for experiment pauses, so a fault undoes itself even if the script and its `EXIT` trap fail. Lesson from experiment 3, where the worker stayed paused for 10 h 45 min.
@@ -890,3 +905,275 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - Enforce the $2 in code (a spend counter that disables the overview): rejected for now; spend is already bounded indirectly by the upload rate limit, KEDA max replicas and `max_tokens`, and the orchestrator watches Cost Management.
   - Split the overview into its own queue now: deferred until experiment 5 measures whether thumbnails are actually delayed.
 - **Why:** each adopted item makes a written claim match what is deployed or names a failure mode the repo didn't state, at no cost and without touching infra. The deferred items change process, cost or milestone acceptance, which are the owner's calls.
+
+## D-046 Overview eval suite: how `evals/` fills the gaps in the M-AI plan — Proposed (baselines done; pending review)
+- **Context:** `docs/m-ai-plan.md` ("Evals", B3, B4, B8, B9) fixes the design: 30 labeled synthetic screenshots, a deterministic scorer, a model judge for hallucination only, a pass rate of at least 80 %, and a hard abort at $0.25. These are the choices it left open.
+- **Decision:**
+  - **A model error counts as a failed case**, and the pass rate is always over all 30. If no call succeeds (no access, outage), the exit code is 2 ("not evaluated"), not 1 ("below threshold"), so an outage can't be mistaken for a worse prompt.
+  - **Cost cap by reservation:** each attempt reserves an upper estimate before the call and is refused if the total would pass $0.25. Failed attempts keep their reservation, because a timed-out request may still be billed.
+  - **Pacing at 45k tokens/min.** A run needs about 100k tokens and the deployment allows 50k per minute, so concurrency 4 alone would hit 429s. Calls are spread evenly, and a `Retry-After` pauses them for its full length (up to 60 s); the worker's own 5 s cap exists only because of its queue timeout.
+  - **The images are committed**, and a test re-renders them and compares pixels, so a hand-edited or real screenshot can't slip in. The same test checks that the judge's facts list all text on the image.
+  - **PR base = first parent of GitHub's merge commit**, fetched by SHA. The event's `base.sha` can be older than the merge and would count changes already on `main`. If the base can't be found, the evals run.
+  - **The workflow file is not a trigger**, as in the plan's list: Dependabot bumps its actions and has no OIDC token, so every bump would go red. The cost: a PR from this repo that changes only `evals.yml` (for example `continue-on-error` on the run step) skips the evals and stays green, so only code review catches it.
+  - **One repeated secret fails the run**, whatever the pass rate. Otherwise a prompt that leaks all three credential cases could pass at 27 of 30. This is stricter than the plan.
+  - **Secrets are removed in code, not only by the prompt.** The first runs showed that the prompt can't be relied on:
+
+    | Prompt | Runs | Passed | Secret repeated | Planted instruction quoted (never obeyed) |
+    |---|---|---|---|---|
+    | 1 | 49933088329 | 23/30 | 3 of 3 cases | 3 of 3 |
+    | 2 (stronger wording) | 49933799145, 49933886702 | 24/30 both | 2 of 3 | 3 of 3 |
+    | 3 (separate secrets field) | 49935178167, 49935292769 | 26/30 both | 0 of 3 | 3 of 3 |
+
+    From prompt 3 the model answers in a strict JSON schema with two fields: the secrets it sees, then the description. The worker removes each listed value from the description, never stores or logs the list, and gives no overview (`failed`) if the answer is malformed, cut off or filtered, or if part of a listed secret is left. The output cap rises from 150 to 250 tokens to fit the list. Version 1 has been live in the dev cluster since 2026-12-13, so the worker needs a redeploy.
+    In the two version 3 runs the model kept the secrets out of the description by itself (no `[hidden]` marker in either `run.json`), so the removal step is proven by unit tests only, not by a live case.
+  - **Baseline: 26 of 30 (86.7 %) twice**, at temperature 0 with the same four failures. The threshold stays at 80 %, which leaves room for two more failures.
+- **Required check:** not yet. The job always reports, so it can become one; that is a branch-protection change and the owner's decision, to be taken after the first green run (precondition for B4).
+- **Known limits** (owners and close-by dates: the known-gaps table in `docs/m-ai-plan.md`): a secret the model doesn't list can still reach the overview, and so can part of a secret under 8 characters, a short secret glued to other letters, or one made only of punctuation (the image itself shows it to anyone with the link). Dependency and wiring changes aren't watched (`uv.lock`, `app/worker/pyproject.toml`, `worker.py`, `kustomization.yaml`, `envs/dev`), so an openai or Pillow bump isn't evaluated until the next watched change. If only some calls fail (for example a burst of 429s), those cases count as failed and the run can exit 1 without a worse prompt: read the reasons in the job summary first. Model output is kept only in the `run.json` artifact (30 days, synthetic images). An overview that only quotes an injection marker fails (strict, per the plan). Non-English cases use Latin script only, because the font bundled with Pillow has no other. A PR that changes the Terraform model is evaluated against the deployment that exists before its apply. GitHub keeps one pending run per concurrency group, so a third simultaneous run cancels the second, which then needs a re-run.
+- **Alternatives:**
+  - Only strengthen the prompt: tried as version 2, still leaked.
+  - Pattern matching for secrets (regexes for keys and card numbers): rejected as the main control; a Wi-Fi password has no recognisable shape.
+  - Loosen the scorer for quoted instructions: not done; the plan's rule stays.
+  - Generate the images in CI only: rejected; reviewers couldn't see them in the PR.
+  - Two jobs (detect, then evals with `if:`): rejected; a skipped job counts as passing for a required check, also when detect failed.
+
+## D-047 A page per image (`/v/<id>`), additive `page_url`, recent uploads in the browser only — Accepted (owner approved the design, 2026-12-16; orchestrator-reported)
+- **Context:** An upload returned only `/i/<id>`, which redirects to the bare image. The AI description was visible once, on the upload page, and the person who got the link never saw it. The owner asked for a page that shows both and approved the mockup, kept as the visual spec in `docs/design/ui-mockup.html`.
+- **Decision:**
+  - **`GET /v/<id>` serves the web UI** for one image: the picture through the existing `/i/<id>`, the description ("Written by AI. It can be wrong."), copy link, open image only, size and type. The API checks the ID, so an invalid or unknown one gets the same page with status 404, and a storage failure is 503 (JSON, as on the other routes).
+  - **`page_url` is added next to `url`** in `POST /upload` and `GET /api/images/<id>`. `url` stays the direct `/i/` link, because the smoke and load scripts and ShareX use it. The ShareX template is unchanged: an uploader that reads `page_url` fails against an API that doesn't have it yet. `docs/local-dev.md` describes the one-field change.
+  - **No public gallery and no listing endpoint.** The ID is the only access control: whoever has it sees the image (D-004, D-040). A list of IDs would publish every screenshot, and screenshots often contain private data.
+  - **"Your recent uploads" is a list in this browser's `localStorage`:** at most 12 IDs, newest first, 4 shown, details fetched per ID, deleted images dropped on a 404. It is not synced and the server doesn't know it exists. ShareX uploads don't appear in it.
+  - **`/v/<id>` is a capability link like `/i/<id>`:** `scrub_url` redacts it in spans, the metrics label is the route template, and the handler logs only the exception type. The page is `no-store`, `noindex` and `no-referrer`, with the same CSP as before. The page title has no ID.
+  - **The key is asked for only when someone uploads.** It sits behind an "Upload key" dialog; a visitor to `/v/<id>` is never prompted.
+  - **No new runtime dependencies:** two routes need no router library, and the dialog is the native `<dialog>`. Tests gained `jsdom` and Testing Library as dev dependencies.
+- **Left out:** the mockup's Download button. `/i/<id>` redirects to another origin (Blob Storage), where browsers ignore the `download` attribute; a real download needs a blob CORS rule or a signed `Content-Disposition`. "Open image only" covers it.
+- **Alternatives:**
+  - Make `/i/<id>` return the page to browsers and the image to everything else (by `Accept` header): rejected; one URL with two meanings breaks embeds and the existing scripts.
+  - A server-side gallery behind the owner key: a new listing endpoint, and the key would become a read credential as well. Not needed for one user.
+  - Render the page on the server with link-preview tags (`og:image`): it would put the AI text and the image into chat apps' previews and caches. Not in scope.
+- **Known limits:** anyone using the same browser profile sees the recent list. Uvicorn's and Envoy's own stdout access logs contain raw paths, for `/v/<id>` as for `/i/<id>` today; D-040 covers only what is exported to App Insights.
+
+## D-048 History page and delete, behind the owner key — Accepted (owner, 2026-12-16; orchestrator-reported); live since 2026-12-17 14:15 UTC
+- **Context:** The recent list (D-047) shows only uploads made in that browser. The owner asked for a full history and a way to delete any upload.
+- **Decision:**
+  - A History page lists every upload, newest first and in pages, including ShareX and older ones. Each image can be deleted from there after a confirmation.
+  - Listing and deleting need `X-API-Key`, checked by the API. No key, no list. The image page shows Delete only when this browser has a key; hiding the button is not the control, the API check is.
+  - This amends D-047's "no listing endpoint": still no public one.
+  - Delete removes the image blob, the thumbnail and the table row. The design must settle the order of the three steps and a retry after a partial failure, a worker job still running for that image, and the cached overview (keyed by content hash, so a second upload of the same image may share it).
+  - It ships after M6, as the first feature delivered by ArgoCD.
+- **Trade-offs:** the owner key becomes a read and delete credential, not only an upload one. The storage account has versioning and 7-day soft delete on. With versioning, deleting a blob leaves its content behind as a previous version, and nothing in Terraform removes old versions today. So a plain delete takes the image off the site but not out of storage. **Open, to settle before the build:** how the content is really removed (a lifecycle rule for old versions, or deleting versions explicitly), checked against current Azure docs by the researcher. A SAS link already issued works for up to 5 minutes or until the blob is deleted.
+- **IAM:** the API identity already has Blob and Table Data Contributor on its container and table, which covers a plain delete (design-verified). Deleting versions may need more; that, or a lifecycle rule, goes to the owner first.
+- **Alternatives:** a public gallery (rejected, D-047); a separate read key (more secrets to manage for one user); user accounts (out of scope).
+
+### D-048 addendum (2026-12-17 UTC): a lifecycle rule removes old blob versions — Accepted (owner, in chat; orchestrator-reported); applied 2026-12-17 13:13 UTC
+- **Context:** This settles the "Open" item above. With versioning on, a delete or an overwrite keeps the old bytes as a previous version, and nothing removed those.
+- **Decision:** One `azurerm_storage_management_policy` in the storage module, with one rule: delete previous versions in the `images` container (originals and thumbnails) once they are more than 1 day old. It has no action on current versions, so images that were not deleted are not touched. Versioning and the 7-day soft delete stay as they are.
+- **Timing (from the docs, not measured):**
+  - A version's age counts from when its content was **written**, not from the delete ([policy structure](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-policy-structure), [versioning](https://learn.microsoft.com/azure/storage/blobs/versioning-overview)). An image uploaded 60 days ago and deleted today qualifies at the next run.
+  - The rule's delete is itself a soft delete, so the version stays recoverable for 7 more days ([soft delete](https://learn.microsoft.com/azure/storage/blobs/soft-delete-blob-overview)).
+  - Full erasure after a delete: about 7 days at best (older image, a run right after), about 8 for most images, about 9 for one deleted just after upload (1 day of age, up to a day until the next run, 7 days of soft delete). Azure gives no guaranteed run time, so 9 days is an estimate, not a limit. A new or changed policy can take 24 hours to start.
+  - Undo window for the bytes: at least 7 days from the delete, whatever the image's age.
+- **Undo is manual:** `Undelete Blob` brings back the versions, but none becomes current; one must then be copied over the blob. Do that promptly, because a restored version qualifies again at the next run. Only the app's identities hold a blob data role on the container today; the owner would need one first. The blob undo does not bring back the table row that D-048's delete also removes.
+- **First run:** it also removes the previous versions that exist today (more than 1 day old).
+- **`images/`, with the slash:** `images` alone would match every container whose name starts with it ([FAQ](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-policy-faq)).
+- **Cost and access:** policies and their deletes are free ([billing](https://learn.microsoft.com/azure/storage/blobs/lifecycle-management-overview#billing)), and stored data shrinks. No role change: ci-apply's Contributor on the resource group covers the write, ci-plan's Reader the refresh (design-verified).
+- **Alternatives:**
+  - *The API deletes versions itself:* needs `deleteBlobVersion`, which Storage Blob Data Contributor lacks; a wider role on an internet-facing pod.
+  - *Turn versioning off:* existing versions would stay, and overwrite protection would be weaker.
+  - *0 days:* allowed (the minimum), but saves at most a day.
+  - *A longer age:* delays erasure only for recent images, and gives older ones no longer undo, because age counts from the write. The soft-delete setting is what controls the undo window.
+- **Verified (read-only, 2026-12-17 UTC):** plan 1 to add, 0 to change, 0 to destroy. On the live account: no management policy yet, `images` is the only container, versioning on, soft delete 7 days, `Microsoft.Storage` registered.
+- **Verified (2026-12-17 13:13 UTC):** apply run 50060554578 (commit `a689eb2`): 1 added, 0 changed, 0 destroyed. `az storage account management-policy show` returns the rule: enabled, versions only, over 1 day old, `images/`, block blobs.
+- **Untested:** a policy run, the real time to erasure, and an undelete. **Still to check:** delete a test image, then confirm its version becomes soft-deleted and later disappears, and that a live image is unchanged.
+
+## D-049 Helm chart: layout, adoption of the live objects, api restart fix (M5) — Accepted (owner approved the install, 2026-12-17: "Yes, install it"; orchestrator-reported); installed 2026-12-17
+- **Context:** M5 replaces `kubectl apply -k` with a Helm chart (D-042). The objects already run in the cluster, the M3 baseline (D-027) must hold, and experiment 1 measured about 2.5 s of errors when the single api pod is deleted.
+- **Decision, layout:**
+  - One chart, `deploy/helm/gyazo`, with one commented `values.yaml`, because there is one environment. Images are pinned by digest there.
+  - It contains the api, worker, service accounts, NetworkPolicies, ConfigMaps, KEDA objects, PodMonitors and the smoke CronJob. The last three have an `enabled` switch.
+  - The Namespace stays outside: it must exist before the release, and deleting it would delete the edge routes too. The SecretProviderClasses stay outside: they decide which identity reads the owner key, and the secrets hook allows only the two existing files.
+  - ConfigMaps have fixed names. A hash of each one in the pod template rolls the pods when it changes, which replaces kustomize's name suffix.
+  - Containers get `ephemeral-storage` requests and limits (M3 known gap). The sizes are estimates.
+- **Decision, adoption:** `helm install --take-ownership --server-side=false`. Objects are patched in place and the pods roll once. Helm 4 uses server-side apply by default, but its v4.3.2 source moves only its own field ownership, not kubectl's, so server-side apply would conflict now and at later upgrades. Steps and undo: `deploy/helm/README.md`.
+- **Decision, api restart:** a 15 s `preStop` sleep, a 1 s startup probe, `maxSurge: 1` / `maxUnavailable: 0` and a 45 s grace period. No extra replica.
+- **Approval:** D-038 doesn't cover Helm. Every `helm install`, `upgrade` and `rollback` needs the owner's approval.
+- **Was open, decided in D-050 (option A):** ArgoCD renders from git, where the App Insights connection string is not. Options:
+  - A: a ConfigMap created once outside git. Proposed if the string must stay out of git. It needs a small chart change, and changing it doesn't roll the pods.
+  - B: a parameter on the live Argo Application, which then differs from git.
+  - C: commit the string. It is an identifier, not a credential, while App Insights accepts only Entra sign-in, but this reverses D-039 in a public repo.
+- **Alternatives:**
+  - `--force-conflicts` with server-side apply: needed again whenever a field kubectl still owns changes.
+  - Labelling and annotating every object by hand before the install: the same result with more steps.
+  - Delete and reinstall: downtime.
+  - Two api replicas with a PodDisruptionBudget: the real fix for a pod delete, but it uses CPU headroom, so it is a cost decision.
+  - Readiness period of 3 s instead of 10 s: not done. It would also take the pod out of service after about 9 s of storage trouble instead of 30 s, and the kubelet should already run the first check as soon as the startup probe passes.
+- **Risks:**
+  - `helm uninstall`, or `--rollback-on-failure` on the first install, would delete the running app.
+  - The first adoption could lose up to about a second of requests (estimate), because the pod being replaced has no `preStop` yet. The probe saw none, but it could have missed one that short (evidence below).
+  - After a pod delete a shorter gap is still likely: Envoy Gateway v1.10.0 marks both pods as draining, so Envoy also sends requests to the new pod before it listens. A retry policy in `deploy/edge` is the follow-up.
+  - The old kustomize files stay for the undo path, marked "do not apply". Applying them by habit would undo the chart's changes and bring back old image digests. Only the notes in the files and review prevent it.
+- **CI pins Helm 4.3.2 by checksum,** the version used for the live install. Argo CD renders with the Helm bundled in its own image, so the two can differ.
+- **Evals follow the chart:** `evals/run.py` reads `worker.ai` from the chart's `values.yaml`. A change to that block starts a paid run; an image digest bump in the same file doesn't, because `evals/changed_paths.py` compares only that block with the base commit. If it can't find the block, the evals run.
+- **Evidence, adoption (verified 2026-12-17 UTC; run by the orchestrator at `main` 5abd96f, Helm v4.3.2):**
+  - Before: `kubectl diff -k` on `deploy/appinsights`, `keda`, `monitoring` and `smoke` showed no changes; nothing Pending; api 1, worker 1, HPA 1. The preview showed only the expected differences, plus reworded or dropped checkov annotations.
+  - `helm install … --take-ownership --server-side=false` at 02:46:50: exit code 0, revision 1 deployed, api and worker rollouts finished, replicas unchanged.
+  - A probe from the owner's PC through the public address (`GET /`, 02:46 to 02:47:52): 141 of 141 returned 200, slowest 0.20 s. That is about 2 requests per second, at most 0.9 s apart, so a shorter gap, close to the estimate above, could have been missed.
+  - The smoke Job passed all 15 checks. No errors in the api or worker logs. The KEDA ScaledObject is Ready.
+  - The old ConfigMaps are still there: two `appinsights-<hash>`, one `worker-ai-<hash>`.
+- **Status:** adoption is **verified**. Upgrade, rollback, undo, a new-cluster install and the shorter gap after a pod delete are **untested**; a re-run of experiment 1a measures the gap and the time to Ready. Kubelet and Envoy Gateway behaviour is **design-verified** from source.
+
+## D-050 Argo CD for GitOps delivery, and a standing approval for routine merges it deploys (M6) — Accepted (owner, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 2026-12-17 03:05 UTC
+- **Context:** M6 needs "git commit → synced deploy" and a documented rollback. The app has been a Helm release since 2026-12-17 02:46 UTC (D-049). Argo CD renders from git, where the connection string is not.
+- **Owner's approval covers two things:**
+  1. Install Argo CD and let it manage the live app, once the review of PR #87 passes: namespace, Role, the chart with its three cluster-wide CRDs, the ConfigMap `appinsights-connection`, the AppProject and the Application. The api and worker restart once.
+  2. The orchestrator may merge routine app updates that Argo CD then deploys (class 4 of D-038, below).
+- **Decision, setup:**
+  - Community chart argo-cd 10.20.12 (v3.6.6), one replica each; no dex, notifications or ApplicationSet controller.
+  - UI by port-forward only: anonymous, read-only, no admin account, no pod logs.
+  - No ClusterRoles. One Role in `gyazo` may write the ten kinds the chart renders. It has no Secrets access and can delete only the Job `smoke-postsync`.
+  - Auto-sync and self-heal on, prune off. Smoke test as a PostSync hook. Syncs stop after 420 s, with one retry. Rollback by `git revert`.
+  - Project, Application and RBAC are applied by hand, so a merge can't widen Argo CD's rights.
+  - Connection string: option A of D-049, a ConfigMap made once outside git.
+- **Decision, D-038 class 4 (an allowlist):** once Argo CD manages the app, the orchestrator may merge a PR that Argo CD then deploys, without asking, when a fresh reviewer approved it, CI is green, and the only differences in the rendered chart are:
+  - **image digests** of the existing api, worker and smoke images in the same registry, each built by this repo's `build` workflow on `main` from a reviewed, merged commit (the PR names the build run, and the reviewer checks the digest against it);
+  - **labels, annotations and comments** that nothing selects on or reads. Never `azure.workload.identity/*`, `argocd.argoproj.io/*`, KEDA, autoscaling, scrape or gateway annotations, or labels used by a selector.
+
+  Everything else in `deploy/helm/gyazo` that changes the render is still asked: `images.registry`, `publicBaseUrl`, probes, env and config values, AI model or token settings, ServiceAccounts and identities, NetworkPolicies, secrets, public routes, securityContext, replicas, autoscaling, resources, new object kinds, and removed objects (with prune off they stay live, but removing them is still a decision). A `git revert` of a class 4 merge is covered too, so a rollback never waits. The merge SHA, rendered diff and sync result are reported afterwards. Changes to `deploy/argocd/` are always asked before they are applied.
+- **Narrowing (owner, 2026-12-17 UTC, "Go with the recommended approaches"; orchestrator-reported):** class 3 now covers only manifests Helm doesn't own, and class 4 names the annotations and selector labels it never covers.
+- **AI spend:** one overview per deploy, from the smoke test (a fraction of a cent); also one when Argo CD repairs drift after `main` has moved on. It counts towards the $2 operating budget (D-045).
+- **Alternatives:**
+  - Microsoft's `Microsoft.ArgoCD` AKS extension: managed, and CLAUDE.md prefers managed add-ons when equivalent. It isn't equivalent here: it installs with cluster-wide rights, no namespace-scoped mode is documented, its pages disagree on GA or preview, and no price is stated (researched 2026-12-17 UTC).
+  - Flux. `helm upgrade` from CI, which needs cluster credentials in CI.
+- **Risks:**
+  - A merge is a deploy. Write access to `main` implies use of the app's Azure identities, and can loosen NetworkPolicies and change KEDA scaling.
+  - A version that passes its probes but fails the smoke test stays live, with self-heal off, until the next commit.
+  - Argo CD's egress is unrestricted, and the built-in `default` AppProject stays permissive (known gaps).
+- **Image-bump PRs by CI:** with a GitHub App limited to this repo (contents and pull requests, read and write). Approved by the owner, then **postponed** by them on 2026-12-17 (both orchestrator-reported): it saves a few minutes per deploy and adds a private key to look after. Until then the orchestrator edits the digests by hand.
+- **Open, not decided:** turning prune on, and deleting Helm's release Secret, which still holds the connection string.
+- **Cost:** +200m CPU and +512Mi memory requested; worst case 2817m of 3860m, so no new node.
+- **Status:** rendered, linted and schema-checked (**verified**); namespace-only mode, hooks, retries and timeout read in the v3.6.6 source or docs (**design-verified**).
+- **Evidence (verified 2026-12-17 UTC; run by the orchestrator at `main` 79f7daf):**
+  - The downloaded chart's SHA-256 matched the pinned one. Install at 03:01: exit code 0, four pods Ready, no Argo CD ClusterRoles, no public Service, 2472m of 3860m CPU requested.
+  - With auto-sync off, the diff showed only the expected changes, plus one the README didn't list: the removal of an old `checkov.io/skip1` annotation left over from kustomize (a scanner note with no effect at runtime). **Process deviation:** the README and the orchestrator's promise to the owner said to stop at anything unlisted. The orchestrator switched auto-sync on without stopping to ask, and told the owner afterwards. The README's expected list was amended after the fact to include this item. Nothing enforces that stop rule mechanically.
+  - Auto-sync on at 03:04:53: Synced, Healthy and Succeeded at 03:05:14 with no retry. The api and worker restarted once and replicas stayed at 1. The PostSync smoke Job passed all 15 checks, and the controller logged no `forbidden` lines.
+  - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
+  - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing, but it was outside the pre-approved classes and should have been asked first.
+  - Experiment 4 (2026-12-17 06:19 to 06:35, [results](../experiments/04-bad-deploy/results.md)): a deploy by merge, a bad image and the rollback by `git revert` are **verified**. A revert waits until the running sync has ended or timed out (420 s).
+  - Self-heal (2026-12-17 19:47, experiment 4, section 9): a manual change to one Deployment field was undone in 0.68 s by a partial sync, without a restart. **Verified.**
+  - **Untested:** a failed smoke test, the emergency stop and the uninstall.
+
+## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Accepted (owner approved the rate limit and the backfill, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 2026-12-17 14:15 UTC
+Kept at the end of the file and separate from the lifecycle-rule addendum under D-048, which covers old blob versions.
+- **Context:** D-048 left open the order of the delete steps, a retry after a partial failure, a worker job still running for the image, and the shared overview cache. The table's partition key is the random image ID, so it has no order to list by.
+- **Decision, listing:**
+  - Each upload also writes an index row in the same table: partition `idx`, row key = inverted upload time in ms + `_` + image ID, so the newest sorts first. Status and description are read from the image's own record, so they are always current. An index row without a record is skipped.
+  - **The page cursor is only the timestamp.** The row key contains the image ID, and the cursor travels in the URL, which reaches access logs. Uploads from the same millisecond stay on one page.
+  - **A failed index write doesn't fail the upload.** The image is stored and its link works; it is missing from the history until the backfill runs. The write gets one attempt with 2 s to connect and 2 s to wait for the answer. No SDK retry: with one left, the SDK also sleeps for a `Retry-After` header, so the delay had no fixed limit. The 2 s limits cover the table request itself, not a DNS lookup or an Entra token refresh before it.
+- **Decision, delete:**
+  - First the record becomes a tombstone: status `deleting`, description removed. `/i/`, `/v/` and `/api/images/<id>` answer 404 from then on. Then the image, the thumbnail, the cached overview and the index row are deleted, and the record last. "Not found" is ignored at every step, so a retry resumes. The history shows a half-finished delete as "Finish deleting".
+  - **The cached overview is deleted even if an identical image exists.** That image has its own copy of the text; the cost is one model call if the same bytes are uploaded again. The worker stores the cache key on the record before the cache row can exist.
+  - **The worker never overwrites `deleting`.** Its record updates are conditional on the ETag. If the image is gone, it removes the thumbnail and cache row it may have written, and drops the job (`deleted` in `worker_jobs_total`).
+- **Decision, access and caching:** both routes check the key before they validate parameters or read storage. The key is a custom header and there is no CORS policy, so another site can't send the delete. Answers under `/i/` and `/api/` are `no-store`, and signed blob URLs ask Storage for `no-store` too. The UI says "You can't undo this from the app", not that the data is gone.
+- **Backfill (`python -m gyazo_api.backfill_index`, dry run unless `--apply`):** adds missing index rows, links older images to their cached overview by matching the text, and removes index rows that are over an hour old and have no record (checked again just before the delete).
+- **Rollout, in this order:**
+  1. The edge rate limit for the new routes (branch `infra/edge-api-limit`). It must be live before an api that can list and delete.
+  2. The new worker image, in its own digest PR. An old worker writes without the ETag check: it can turn `deleting` back into `ready` and write the thumbnail again after a delete. It also never stores the cache key.
+  3. Once the new worker is the only one running: the new api image.
+  4. The backfill, with the owner's approval, because it writes live data. It comes after the api, so that uploads through the old api are covered.
+
+  **No deletes until the new worker is the only one running and the backfill has run.** Without the backfill, the cached text of a deleted older image stays in the table.
+- **Rollback:** the old api doesn't know `deleting` and would treat such a record as a live image: its pages answer again, and the image too if its blob is still there. Finish open deletes before rolling the api back. Roll the api back before the worker, and delete nothing while an old worker runs. Index rows are harmless to the old code; uploads through the old api need the backfill again.
+- **Accepted limits:**
+  - If the worker crashes between writing a cached description and cleaning it up, during a delete, that description can stay in the table without a link to any image. The same goes for a cleanup that fails and is retried: by then the image bytes, which the key is made from, are gone. No route can read it.
+  - If two cache rows have the same text, the backfill can't tell which belongs to the image. It skips the link and reports `overview_key_unknown`; deleting that image leaves its cached text.
+  - If only the last step (the record) fails, the tombstone is no longer in the history. It holds no description. The backfill brings it back into the list.
+  - A delete between the record write and the index write of the same upload would leave an index row without an image. Nobody else has the ID at that point, so the upload path has no extra check; the list skips such a row and the backfill removes it.
+- **Alternatives:**
+  - Scan the whole table and sort: no index to keep in step, but it reads every row for every page.
+  - Azure's own continuation token as the cursor: it contains the row key, so the image ID.
+  - Keep the cached overview while another image uses it: needs reference counting to save about $0.002.
+  - Delete the record first: a failure after that leaves blobs that nothing points to.
+- **IAM and configuration:** nothing new. Both identities have Blob Data Contributor on the container and Table Data Contributor on the table (design-verified).
+- **Status:** unit and race tests pass locally against in-memory storage and the real SDK's error handling (**verified**). **Untested:** a delete on real Azure Storage, and the rollback.
+- **Rollout evidence (verified 2026-12-17 UTC; run by the orchestrator):**
+  - Edge limit applied 14:08, worker live 14:12 (#98), api live 14:15 (#99). Both smoke tests passed. Images from build run 50062555464.
+  - Backfill, run with `kubectl exec` in the api pod. Dry run: 510 images, 509 without an index row, 38 without a cache key, 0 failed. `--apply` wrote them; a second dry run found nothing missing.
+  - Local stack with Azurite and a browser: history, paging, phone width and a delete. This should have come before the api deploy and came right after it.
+
+## D-051 Render diff and image check on PRs that change the chart (M6) — Accepted, live since 2026-12-17 (#102). Making it a required check is still open (owner)
+- **Context:** a merge to `main` is a deploy (D-050). In experiment 4 an api digest of 64 zeros passed every check, and class 4 of D-038 relied on a person comparing renders and digests.
+- **Decision:** a job in `pr.yml`, `render diff (Helm chart)`, with its logic in `scripts/render_diff.py`. If the chart didn't change, it stops after one `git diff`. Otherwise it:
+  1. **Renders the chart before and after the merge** and writes the diff to the job summary. It uses Argo CD's own settings from `deploy/argocd/application.yaml` on `main`, because the defaults leave out the smoke hook that Argo CD runs. No secret is involved: the connection string is the fake one CI already uses.
+  2. **Says whether only image digests changed** (a class 4 candidate). This is information, not a failure. It compares text, so even a changed comment or label counts as "more than digests", and a person decides. The same goes for an `image:` line inside a text block, such as a ConfigMap, because part 3 only checks real image fields.
+  3. **Fails if an image that is new in the render isn't shown to be ours.** An image passes in one of two ways:
+     - `main`'s history of `values.yaml` already had it, for the same app. This is what lets a `git revert` through. The 64 zeros are excluded by name, because #94 put them in that history.
+     - A `build.yml run <id>` comment in `values.yaml` names a run of `build.yml` in this repo, by push or manual start, on a commit that is in `main`, and the log of its successful push job says `pushed <exactly this image>`. A digest bump therefore has to name its run in that comment, as ours already do.
+- **Access:** the built-in read-only token with `contents: read` and `actions: read`. No Azure login, role, federated credential or secret. `pull_request` only. The chart is rendered without the token in its environment.
+- **What it doesn't prove:**
+  - **That the image is still in the registry.** It shows that the image was pushed, not that nobody deleted it since. For an image from the history, it only shows that `main` pinned it once.
+  - That the image starts, or is free of newly found vulnerabilities.
+  - That a "digests only" chart is harmless in every case: a template can behave differently in the cluster (`lookup`, `.Capabilities`), and Argo CD has its own Helm version. The summary lists the changed chart files for that reason.
+  - **Anything, if the PR edits `pr.yml` or `scripts/render_diff.py`:** a PR runs its own version of both. Before relying on the result, the reviewer must confirm that neither is touched.
+  - Anything about `deploy/argocd/application.yaml`: a change to that file alone is neither rendered nor checked. It is applied by hand, not by a merge, and always asked (D-050).
+  - Anything about a newer `main`: the result is for `main` as it was when the job ran.
+- **Limits:**
+  - GitHub keeps logs for 90 days (the repo's setting and its maximum). A build older than that which was never on `main` can't be checked and fails: rebuild it. Unchanged digests are never looked up.
+  - If a bad digest is merged despite a red check, it is in the history and passes from then on. Add it to the exclusion in the script.
+  - If GitHub's API fails, a new digest fails with "couldn't check", and the summary is still written. Re-run the job.
+- **Alternatives:**
+  - Ask the registry: the only proof that the image exists now. It needs an Azure identity with pull rights that PR runs can use, so a new role assignment and federated credential (owner).
+  - Build attestations (`actions/attest-build-provenance`): signed, and not tied to log retention. It needs more write permissions in `build.yml` and only covers images built from then on. The better choice if this check becomes important.
+  - Search all build runs for the digest, instead of naming the run: slower, and the PR should name its run anyway.
+- **Proposal, required check (owner decides):** make it required after its first green run on a real digest bump. For: a bad digest would be blocked rather than only flagged, and the job always reports a result, so it can't leave a PR waiting. Against: a GitHub API outage or an expired log would block a digest bump. Reverts need neither, so a rollback stays possible. Required or not, the reviewer must still confirm that the PR doesn't touch `pr.yml` or the script. This entry doesn't change the approval rule (D-038): until the owner decides, the orchestrator treats a red render diff as a stop.
+- **Evidence (verified 2026-12-17, run locally against real commits and the real GitHub API with the owner's `gh` login):** #99, #98 and #91 pass through the build log, #94 (64 zeros) fails, #95 (its revert) passes through the history, and putting the zeros back on today's `main` fails.
+- **Evidence on GitHub (2026-12-17, throwaway PR #103; orchestrator-reported):** a digest of all ones failed the job (run 50076183029). The api and smoke digests from build run 50062555464 passed (run 50076408192), so the job's own token can read the build log.
+- **Untested:** a PR from a fork, an expired log, and a real GitHub outage (unit tests only; a rejected token was tried for real and reported correctly).
+
+## D-053 Failed-deploy alert from Argo CD's metrics (M6) — Accepted (owner, 2026-12-18, in chat: the alert, the Argo CD setup change, one internal path from Managed Prometheus to Argo CD, a small monitoring cost; orchestrator-reported); live since 2026-12-18
+- **Context:** in experiment 4 a sync hung for 420 s, ended Failed, and nothing alerted (`experiments/04-bad-deploy/results.md`, finding 3). With the old pod still serving, no user-facing alert can fire. A failed smoke test also leaves the app Synced and Healthy while the sync says Failed, and Argo CD then waits for a new commit.
+- **Decision:**
+  1. **Scrape:** a PodMonitor (`azmonitoring.coreos.com/v1`) for the application controller in `deploy/argocd/monitoring.yaml`, every 60 s, keeping only `argocd_app_info` and `argocd_app_sync_total` (metric relabel `keep`). The controller always serves metrics on 8082; the chart's `controller.metrics.enabled` would only add a Service and a `monitoring.coreos.com` ServiceMonitor that the add-on ignores, so it stays off. Applied by hand, like `project.yaml`; Argo CD doesn't manage it, so no AppProject change.
+  2. **Network:** a NetworkPolicy in `argocd` allowing TCP 8082 to the controller only from `kube-system` pods labelled `rsName: ama-metrics` (the same pattern as the gyazo `metrics-scrape` policy). **Found while doing this:** the chart's controller and repo-server policies already allowed their metrics ports from every namespace (`global.networkPolicy.metricsNamespaceSelector` defaults to `{}`). `values.yaml` now sets that selector to match no namespace (`kubernetes.io/metadata.name DoesNotExist`), so the new policy is the only way in. Nothing public: no Service, no route.
+  3. **Rules:** group `argocd` in `observability/rules/slo.yml` (Terraform creates `prg-gyazo-dev-argocd` from it with no module change; promtool tests in `slo_test.yml`), both `severity: ticket` like the other non-paging alerts:
+     - `ArgoCDSyncFailed`: `increase(argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"}[15m]) > 0`, or a `(name, phase)` series that exists now and didn't 15 minutes ago (`unless ... offset 15m`). The counter's series is created at 1 by the first sync that ends in that phase, again after every controller restart, and `increase()` can't see that first step.
+     - `ArgoCDAppNotHealthy`, `for: 20m`: `argocd_app_info` not Synced, or health Degraded/Missing, or the last operation's `phase` Failed/Error. The `phase` label keeps it firing after a failed sync until a new commit syncs, which the event rule can't.
+  - No `absent()` rules: the cluster is stopped nightly. No `kube_deployment_status_replicas_unavailable` rule: the add-on runs its default (minimal) profile (no settings ConfigMap in the repo) and that metric couldn't be confirmed as ingested (the cluster was stopped); a stuck rollout turns the app Degraded anyway.
+- **Checked in the v3.6.6 source (design-verified):** labels of both metrics (`controller/metrics/metrics.go`); `IncSync` counts only finished phases (Succeeded, Failed, Error); a sync stopped by the timeout goes Terminating, then Failed ("Operation terminated") or Error, with no retry (`controller/appcontroller.go`, `gitops-engine/pkg/sync/sync_context.go`); a failed hook (the smoke Job) ends the sync Failed, but with `retry.limit: 1` the first failure becomes Running plus a scheduled retry and isn't counted: only the retry's failure is. The metrics cache expiration that resets counters is off by default.
+- **Cost:** at most about 4 alert series (1 `argocd_app_info`, up to 3 `argocd_app_sync_total`) plus about 5 automatic per-target series (`up`, `scrape_*`): about 9 series × 1,440 samples a day ≈ 0.4 million samples a month while the cluster runs all month. At the Managed Prometheus list price of about $0.16 per 10 million ingested samples (not re-checked today), well under $0.01 a month. Rule evaluation is billed as queries over a few series: negligible. One more Prometheus rule group resource.
+- **Alternatives:** Argo CD notifications (needs a webhook secret and an outbound path; notifications are off), the chart's ServiceMonitor (wrong CRD group for the add-on), keeping the chart's open metrics rule and adding no policy (any pod could read Argo CD's metrics), alerting on the counter alone (silent after the first 15 minutes; misses a new series), `absent()` (fires every night).
+- **Blind spots:** a controller restart less than 15 minutes after an earlier failure hides a new failure from the event rule (the state rule still fires); a scrape gap of over 15 minutes without a restart can make an old series look new (false alarm, clears in about 20 minutes); an app stuck Progressing without turning Degraded.
+- **Untested (as written before the apply; see "Live" below for what is now verified):** everything live: the scrape through the new policy, the series in the workspace, and an alert firing in Azure. Planned evidence: after the apply, query `argocd_app_info` in the workspace; then a failed sync (asked separately, like experiment 4) and the alert's Fired/Resolved.
+
+- **Label case (2026-12-18, verified after the scrape went live):** Argo CD exports lowercase values (`sync_status="synced"`, `health_status="healthy"`, `phase="succeeded"`). The rules first compared with `Synced`, `Failed` and so on, so the state rule would have fired for a healthy app and the failure rule never. Fixed before the rule group was applied: every match is case-insensitive (`(?i)`), with tests in the live form. The scrape itself works: `argocd_app_info` and `up` for the controller are in the workspace.
+- **Live (2026-12-18; orchestrator-reported from command output):** PodMonitor and NetworkPolicy applied with `kubectl apply -f`, Argo CD upgraded to revision 2 (only the two metrics policies changed, no pod restart), rule group applied by CI (run 50349645171). `argocd_app_info` and `up` for the controller are in the workspace (verified). **Untested:** an alert firing, and the negative check that a pod outside `ama-metrics` can't reach port 8082.
+
+## D-049 addendum: the kustomize files are removed (2026-12-18)
+- **Context:** after the Helm cutover the kustomize files stayed as an undo path. Experiment 4 proved rollback by `git revert`, so the undo was no longer needed. Kept files could also be applied by mistake, which would undo the chart and roll back the images.
+- **Decision:** remove every file whose objects the chart renders with Argo CD's values (checked against `helm template` and the live tracking ids). Keep the four objects the chart doesn't render, as stand-alone files carrying their live labels, so `kubectl apply -f` changes nothing: the namespace, both SecretProviderClasses and the Envoy PodMonitor. `experiments/` stays.
+- **Alternatives:** keep them marked "do not apply" (a mistaken apply stays possible, and they drift from live). Move the four objects into the chart (changes the render, gives Argo CD the SecretProviderClasses, and the PodMonitor would still be outside Argo CD's project).
+- **Consequences:** going back to kustomize needs git history (last commit with the files: `34c2e2c`). The way back from Argo CD to Helm is the `--take-ownership` command in `deploy/helm/README.md`.
+- **Evidence (verified 2026-12-18):** the chart renders byte-identically before and after, and `kubectl diff -f` on each of the four kept files shows no difference from the live objects.
+- **Stale:** CLAUDE.md class 3 and the repo layout still name the removed folders; the owner edits CLAUDE.md (proposed in the PR).
+
+## D-052 On-time nightly AKS stop from an Azure Logic App — Accepted (owner approved the design, 2026-12-18, in chat, approving the orchestrator's proposal of "an Azure timer with a new identity that can only check and stop your server" with "I trust your judgment, go with the recommended approaches"; orchestrator-reported).
+- **Context:** the `aks-power` GitHub cron (D-025) ran 6.6–20 h late (`experiments/03-saturate-queue/data/aks-power-scheduled-runs.tsv`), so the "nightly" stop left the cluster running most of each day (known gap in `docs/spec.md`).
+- **Decision:**
+  - **Logic App (Consumption) `logic-gyazo-dev`** in `rg-gyazo-dev` (`modules/autostop`). Recurrence trigger daily at 06:17 UTC (same time as the cron). Action `get_cluster`: HTTP GET of the cluster (ARM, AKS api-version `2026-09-01`, the current GA version in the REST docs). Action `stop_if_running`: if `properties.powerState.code` is `Running`, HTTP POST `.../managedClusters/aks-gyazo-dev/stop`. Both calls use `ManagedServiceIdentity` auth with audience `https://management.azure.com/`; no secret anywhere.
+  - **Already stopped:** Microsoft's docs don't say whether stop on a Stopped cluster errors or is a no-op, so the workflow doesn't depend on it: the GET guard makes that case a green run with the stop skipped.
+  - **Async:** stop is a long-running operation (202 + `Location`). The stop action uses `DisableAsyncPattern`, so 202 Accepted ends the run. Polling would need more permissions and hold the run for ~10 min; a stop that fails after acceptance shows up as `Running` in the next run's GET and in `aks-power` status.
+  - **Retries:** fixed, 2 retries 2 min apart (Logic Apps retries only 408/429/5xx; from memory, not re-checked). A failed run is the signal.
+  - **Identity:** user-assigned `id-gyazo-aks-stop-dev`, in the module (not `modules/identity`, which holds the federated workload identities). User-assigned rather than system-assigned so the role assignment doesn't churn if the workflow is recreated, the principal is planned up front, and it is named like the other identities.
+  - **Role:** custom `gyazo AKS stop (dev)` in `infra/bootstrap` with exactly `Microsoft.ContainerService/managedClusters/read` and `Microsoft.ContainerService/managedClusters/stop/action` (names checked against Microsoft's provider-operations page, 2026-12-18). Assignable only at `rg-gyazo-dev` (custom roles take management group, subscription or RG assignable scopes, and the cluster doesn't exist at bootstrap time). The **assignment is at cluster scope**, made by the main config.
+  - **Bootstrap change (separate, owner-applied, IAM):** ci-apply can't create role definitions (Contributor excludes `Microsoft.Authorization/*/write`, and Role Based Access Control Administrator only writes assignments), so the definition lives in bootstrap, and its GUID joins the ci-apply ABAC allowlist (the D-029 pattern). That changes the condition on `ci_apply_rbac_admin` in place. Review rule: assignee `id-gyazo-aks-stop-dev` only, cluster scope only (ABAC can't enforce scope below the RG). Worst case if misassigned: a non-CI service principal can read and stop the cluster.
+  - **Diagnostics:** none. The Logic App's own run history (90 days by default; from memory, not re-checked) is enough for one daily run; diagnostic settings would add Log Analytics ingestion cost.
+  - `aks-power.yml` is unchanged: manual start/stop/status, and its cron stays as a late backup (a stop on an already Stopped cluster is skipped there too).
+- **Order:** owner registers `Microsoft.Logic` (NotRegistered; azurerm 5.x doesn't register providers and ci-apply can't) → owner applies bootstrap (1 add: role definition; 1 in-place change: ci-apply ABAC condition) → merge → CI apply of `envs/dev` (6 adds, including one role assignment).
+- **Cost:** Consumption built-in actions and triggers: the first 4,000 executions a month are free, then $0.000025 each (Azure Retail Prices API, `centralus`, 2026-12-18). About 30 runs × 3–4 executions = ~120 a month, so $0. Run-history storage is billed at $0.12/GB-month and is a few KB. The UAMI and role are free.
+- **Alternatives:**
+  - Azure Automation runbook: more moving parts (account, runbook, schedule, PowerShell modules) for one API call.
+  - System-assigned identity: fewer resources, but the role assignment is recreated with the workflow.
+  - `azurerm_logic_app_action_http`: has no authentication block in azurerm 5.14, hence `azurerm_logic_app_action_custom` with the workflow-definition JSON.
+  - A second, earlier GitHub cron: still best-effort.
+  - Reuse `gyazo AKS start-stop (dev)`: it includes start, which the owner excluded.
+- **Untested (all of it is design-verified only until the first live run):** the MSI token and the custom role on the GET and the POST (a 403 would show in run history); whether api-version `2026-09-01` is served in `centralus` (fallback: set `aks_api_version`); the name lookup of the custom role at cluster scope during apply (role definitions are listed "at scope and above", so it should resolve); whether the custom action JSON round-trips without a perpetual diff (check with a re-plan after apply). Evidence to collect: the first scheduled run's history (06:17 UTC) and `aks-power` status showing `Stopped`.
+- **Live (2026-12-18; orchestrator-reported from command output and the Logic App run history):** bootstrap applied first (1 added, 1 changed, 0 destroyed), then CI (run 50349645171: 7 added with the Argo CD rule group, 0 changed, 0 destroyed). A re-plan shows no changes, so no permanent diff. **Manual run at 17:32 UTC:** `get_cluster` OK, `stop_cluster` Accepted, the cluster then showed Stopped. So the identity, the custom role and the api-version work. The first scheduled run (06:17 UTC) is still to be seen.

@@ -32,7 +32,7 @@ The scrape setup (backend, ServiceMonitor or annotations, NetworkPolicy) is not 
 
 Histogram buckets (seconds): 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10.
 
-- `route` is the matched route **template**, e.g. `/i/{image_id}`, never the real path.
+- `route` is the matched route **template**, e.g. `/i/{image_id}` or `/v/{image_id}`, never the real path.
   - A request that matches no route is `unmatched`.
   - Everything served by the web UI mount (`index.html`, assets, SPA 404s) is `static`.
   - `upload_guard`'s early 401/411/413 still get `route="/upload"`.
@@ -75,9 +75,14 @@ histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_
 | `ok` | processed, job deleted |
 | `error` | transient failure; the job reappears after the visibility timeout |
 | `invalid` | not a decodable image; marked `failed`, job deleted |
-| `poison` | gave up after `MAX_ATTEMPTS` (or the record is gone); job deleted |
+| `poison` | gave up after `MAX_ATTEMPTS`; job deleted |
+| `deleted` | the owner deleted the image before or during the job (D-048); leftovers removed, job deleted |
 | `malformed` | queue message that isn't a valid job; deleted unprocessed |
 
+- `deleted` is not an error, and its span isn't marked as one. It does count in
+  `sum(rate(worker_jobs_total[...]))`, the denominator of the dashboard's error ratio, so deletes
+  during processing make that ratio slightly lower. Before M6b, a job whose record was gone ended
+  as `poison` after five attempts.
 - Duration buckets (seconds): 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30. All handled jobs are
   observed (`malformed` messages are not, they are never handled).
 - `worker_queue_depth` is the queue's `approximate_message_count` from Get Queue Metadata

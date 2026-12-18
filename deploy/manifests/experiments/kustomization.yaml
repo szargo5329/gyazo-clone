@@ -1,7 +1,7 @@
 # Failure-experiment load generator (D-035): kubectl apply -k deploy/manifests/experiments
-# Separate from ../kustomization.yaml and ../smoke so a routine apply never creates these
-# objects. Needs ../ (namespace, default-deny, allow-dns) and ../smoke (service account
-# `smoke`, SecretProviderClass `smoke-owner-api-key`) applied first. Delete it after the
+# Separate from the app's Helm chart, so a deploy never creates these objects. Needs the
+# chart (default-deny, allow-dns, service account `smoke`) and ../smoke/secretproviderclass.yaml
+# (SecretProviderClass `smoke-owner-api-key`), all live already. Delete it after the
 # experiments (kubectl delete -k deploy/manifests/experiments): nothing else uses it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -17,9 +17,9 @@ resources:
   - networkpolicy.yaml
 
 # Digest from build.yml push run 46212944836 (main commit b5698f3, the first gyazo-smoke image
-# with load.py), the image index the tag points to (same convention as ../kustomization.yaml).
-# Keep it equal to ../smoke/kustomization.yaml so both run the same image. To update, from
-# this directory:
+# with load.py), the image index the tag points to.
+# Keep it equal to images.smoke in deploy/helm/gyazo/values.yaml so both run the same image.
+# To update, from this directory:
 #   kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>
 images:
   - name: gyazo-smoke

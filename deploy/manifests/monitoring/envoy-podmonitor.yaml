@@ -1,10 +1,14 @@
 # Edge SLI scrape (D-039): the public Gateway's Envoy proxy metrics, for the availability
-# SLO rules in observability/rules/slo.yml. Same add-on CRD group and limits as
-# podmonitors.yaml.
+# SLO rules in observability/rules/slo.yml. Same add-on CRD group and limits as the
+# chart's PodMonitors (deploy/helm/gyazo/templates/monitoring.yaml).
+#
+# Applied by hand: kubectl apply -f deploy/manifests/monitoring/envoy-podmonitor.yaml
+# The chart has the same object behind monitoring.edgePodMonitor, but the Argo CD Application
+# sets that to false, because Argo CD may only write to gyazo. Change both copies together.
 #
 # Target: the Envoy proxy pods of Gateway edge/public, which Envoy Gateway runs in
 # envoy-gateway-system (controller-namespace mode, deploy/edge). Same pod labels as the api
-# NetworkPolicy (../networkpolicy.yaml), so the controller and any other Gateway's proxies
+# NetworkPolicy (the chart's networkpolicy.yaml), so the controller and any other Gateway's proxies
 # are not scraped. Verified 2026-12-05 on the live proxy pod (kubectl get pod, read-only):
 # these labels, container port 19001 named "metrics", and /stats/prometheus serving
 # envoy_http_downstream_rq_xx (a counter). The scrape itself is verified once deployed.
@@ -29,6 +33,8 @@ metadata:
   labels:
     app.kubernetes.io/name: envoy
     app.kubernetes.io/component: proxy
+    app.kubernetes.io/part-of: gyazo-clone
+    app.kubernetes.io/managed-by: Helm # from the chart install; kept so the file equals the live object
 spec:
   namespaceSelector:
     matchNames:

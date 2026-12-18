@@ -13,6 +13,12 @@ concurrency:
 
 # Actions are pinned to commit SHAs (public repo: tags can be moved). Dependabot bumps them.
 
+env:
+  # For iac-scan and render-diff. The version the chart is deployed with (deploy/helm/README.md)
+  # + SHA-256 of the linux-amd64 tarball, from the project's checksum file. Bump both together.
+  HELM_VERSION: 4.3.2
+  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+
 jobs:
   # hashFiles() isn't allowed in job-level `if`, so detect which stacks exist here.
   detect:
@@ -239,16 +245,94 @@ jobs:
     name: checkov (IaC security)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Pinned release + SHA-256 of the linux-amd64 tarball, from the project's checksum file.
+      KUBECONFORM_VERSION: 0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The Helm chart (deploy/helm) can't be scanned as files: templates aren't YAML, and
+      # rendering needs a connection string. So lint it, render it with a fake string and
+      # leave the result in the workspace, where checkov below scans it like any manifest.
+      - name: helm lint and render
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 linux-amd64/helm
+          export PATH="$RUNNER_TEMP:$PATH" # ahead of the runner's own Helm 3
+          helm version
+          fake='appInsights.connectionString=InstrumentationKey=00000000-0000-0000-0000-000000000000'
+          helm lint --strict deploy/helm/gyazo --set-literal "$fake"
+          mkdir -p helm-rendered
+          helm template gyazo deploy/helm/gyazo --namespace gyazo --set-literal "$fake" > helm-rendered/gyazo.yaml
+      # 1.36 = the cluster's minor version (D-021). CRD kinds (KEDA, PodMonitor) are skipped.
+      # The jq line fails the step if nothing was validated (an empty render, or every kind
+      # skipped), which kubeconform itself treats as success.
+      - name: validate the render against the Kubernetes schemas
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kubeconform.tar.gz" \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP" kubeconform
+          "$RUNNER_TEMP/kubeconform" -strict -summary -output json -kubernetes-version 1.36.0 \
+            -ignore-missing-schemas helm-rendered/gyazo.yaml | tee "$RUNNER_TEMP/kubeconform.json"
+          jq -e '.summary.valid > 0' "$RUNNER_TEMP/kubeconform.json"
       - uses: bridgecrewio/checkov-action@3f0caf0c3aa9f56ade6b49f6e60b63aaeafb75a3 # v12.3141.0
         with:
           directory: .
           framework: terraform,kubernetes,helm,github_actions,dockerfile
           quiet: true # only show failed checks
           # Suppress a check only inline (#checkov:skip=CKV_X:reason) with a reason, never here.
+
+  # A merge is a deploy (Argo CD), so show what it would change, and fail if a new image wasn't
+  # built by build.yml on main (D-051). Not a required check (D-051 proposes it). Skips by step,
+  # not with a `paths` filter, which would leave a required check waiting forever.
+  render-diff:
+    name: render diff (Helm chart)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # read the build run's log
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # HEAD is GitHub's test merge of the PR, HEAD^1 is main. Full history: a digest that was
+      # on main before is allowed, so that a revert passes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: did the chart change?
+        id: chart
+        run: |
+          # An error (exit code above 1) counts as "changed", so it can't skip the check.
+          if git diff --quiet HEAD^1 HEAD -- deploy/helm/gyazo; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The chart didn't change: nothing to compare."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.chart.outputs.changed == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: install Helm (pinned, checksum-verified)
+        if: steps.chart.outputs.changed == 'true'
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH" # ahead of the runner's own Helm 3
+      - name: compare the renders and check new images
+        if: steps.chart.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: uv run --locked --only-group dev python scripts/render_diff.py
 
   secrets-scan:
     name: gitleaks

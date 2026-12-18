@@ -1,0 +1,154 @@
+# API: FastAPI + built React UI (D-002), behind a ClusterIP Service. The public Gateway
+# (deploy/edge) routes to the Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-api
+    app.kubernetes.io/component: api
+    {{- include "gyazo.labels" . | nindent 4 }}
+  annotations:
+    checkov.io/skip2: CKV_K8S_15=IfNotPresent on purpose; images are pinned by digest, so a cached image is the exact image, and a restart doesn't depend on ACR being reachable
+spec:
+  replicas: {{ .Values.api.replicas }}
+  revisionHistoryLimit: 3
+  # Rollouts start the new pod first and stop the old one only when the new one is Ready.
+  # These equal the Kubernetes defaults at 1 replica; written out because redeploys
+  # without downtime depend on them.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gyazo-api # immutable: never template this
+  template:
+    metadata:
+      annotations:
+        # Lets the cluster autoscaler drain the node despite the /tmp emptyDir, which only
+        # holds uploads in flight (D-034).
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "true"
+        # Pods read a ConfigMap into env only at start. Hashing it into the pod template
+        # makes any change to it roll the pods.
+        checksum/appinsights: {{ include (print $.Template.BasePath "/configmap-appinsights.yaml") . | sha256sum }}
+      labels:
+        app.kubernetes.io/name: gyazo-api
+        app.kubernetes.io/component: api
+        azure.workload.identity/use: "true" # the webhook injects the Entra token volume and AZURE_* env
+    spec:
+      serviceAccountName: api
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The preStop sleep counts against this. Adding it to the default 30 s leaves
+      # in-flight requests the same time to finish as before.
+      terminationGracePeriodSeconds: {{ add 30 .Values.api.preStopSleepSeconds }}
+      securityContext:
+        {{- include "gyazo.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ .Values.images.registry }}/gyazo-api@{{ .Values.images.api.digest }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+            # Prometheus /metrics (D-031). Not on the Service: only the collector reaches it.
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: appinsights
+            {{- with .Values.appInsights.connectionStringConfigMap }}
+            # Holds only the connection string. Last, so it wins over an old copy above.
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+          env:
+            {{- include "gyazo.storageEnv" . | nindent 12 }}
+            - name: PUBLIC_BASE_URL
+              value: {{ .Values.publicBaseUrl | quote }}
+            - name: OWNER_API_KEY_FILE
+              value: /mnt/secrets-store/owner-api-key
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1" # read-only root filesystem
+          # Restart gap (experiment 1: about 2.5 s of 503s when the pod was deleted). The
+          # old pod used to exit about 1 s after the delete, before its replacement
+          # listened. Now it keeps serving for a few seconds first, while the replacement
+          # starts and Envoy learns about it. "sleep" is built into the kubelet, so the
+          # image needs no shell.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.api.preStopSleepSeconds }}
+          # Startup: checked every second. Once it passes, the kubelet runs the readiness
+          # probe right away instead of at the next 10 s tick (from its source; to be
+          # measured in a re-run of experiment 1a). The other probes wait for it.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 1
+            timeoutSeconds: 2
+            failureThreshold: 60
+          # Liveness: /healthz doesn't touch Azure, so a storage outage never restarts the
+          # pod. Readiness: /readyz pings storage, so an outage marks the pod not Ready.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5 # includes the first Entra token fetch
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            {{- include "gyazo.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            # Starlette spools multipart uploads over 1 MiB to a temp file.
+            - name: tmp
+              mountPath: /tmp
+            - name: owner-api-key
+              mountPath: /mnt/secrets-store
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        # The owner key as a file from Key Vault, never a Kubernetes Secret. The
+        # SecretProviderClass is applied separately: see deploy/helm/README.md.
+        - name: owner-api-key
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: owner-api-key
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gyazo-api
+    app.kubernetes.io/component: api
+    {{- include "gyazo.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gyazo-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

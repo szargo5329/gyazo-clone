@@ -42,6 +42,13 @@ locals {
   # the worker UAMI (granted by the main config via ci-apply) and id-gyazo-ci-eval (granted
   # by bootstrap, since ci-apply can't grant to CI identities) only; scope is the Azure
   # OpenAI account only, never rg scope (ABAC can't enforce scope below the RG).
+  #
+  # The custom role "gyazo AKS stop (<env>)" (defined below, D-052) is allowlisted: the main
+  # config assigns it to the nightly-stop Logic App's identity. Two actions only:
+  # managedClusters/read and managedClusters/stop/action (no start, update, delete or
+  # credentials). Worst case if misassigned: a non-CI service principal can stop the cluster.
+  # Review rule: assignee is id-gyazo-aks-stop-<env> only, scope is the AKS cluster only,
+  # never rg scope (ABAC can't enforce scope below the RG).
   delegable_role_names = toset([
     "Network Contributor",
     "Storage Blob Data Contributor",
@@ -60,7 +67,10 @@ locals {
   # the main config assigns.
   delegable_role_guids = join(", ", sort(concat(
     [for name in local.delegable_role_names : data.azurerm_role_definition.delegable[name].role_definition_id],
-    [azurerm_role_definition.aks_pip_reader.role_definition_id],
+    [
+      azurerm_role_definition.aks_pip_reader.role_definition_id,
+      azurerm_role_definition.aks_stop.role_definition_id, # D-052, nightly-stop Logic App
+    ],
   )))
 
   # Constrained-delegation condition (condition_version 2.0), in the documented format:
@@ -245,6 +255,11 @@ resource "azurerm_role_assignment" "ci_apply_rbac_admin" {
       condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", azurerm_role_definition.aks_pip_reader.role_definition_id))
       error_message = "The custom public IP reader role must resolve to a bare role definition GUID for the ABAC condition."
     }
+
+    precondition {
+      condition     = can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", azurerm_role_definition.aks_stop.role_definition_id))
+      error_message = "The custom AKS stop role must resolve to a bare role definition GUID for the ABAC condition."
+    }
   }
 }
 
@@ -323,6 +338,31 @@ resource "azurerm_role_definition" "aks_pip_reader" {
   permissions {
     actions = [
       "Microsoft.Network/publicIPAddresses/read",
+    ]
+    not_actions = []
+  }
+
+  assignable_scopes = [azurerm_resource_group.env.id]
+}
+
+# ---------------------------------------------------------------------------
+# Nightly-stop Logic App identity: read and stop the AKS cluster (D-052). Assigned by the
+# main config (modules/autostop) at cluster scope, so it is on the ci-apply allowlist above.
+# ---------------------------------------------------------------------------
+
+# Narrower than aks_start_stop (no start): the timer only ever stops. Read lets the
+# workflow skip the stop when the cluster is already Stopped. Assignable only at
+# rg-<env> (custom roles can't list a resource as an assignable scope, and the cluster
+# doesn't exist yet at bootstrap time); the assignment itself is at cluster scope.
+resource "azurerm_role_definition" "aks_stop" {
+  name        = "gyazo AKS stop (${var.env})"
+  scope       = azurerm_resource_group.env.id
+  description = "Read and stop AKS clusters in rg-gyazo-${var.env}. No start, update, delete or credential access."
+
+  permissions {
+    actions = [
+      "Microsoft.ContainerService/managedClusters/read",
+      "Microsoft.ContainerService/managedClusters/stop/action",
     ]
     not_actions = []
   }

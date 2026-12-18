@@ -1,5 +1,10 @@
 # deploy/manifests/smoke: in-cluster post-deploy smoke test (D-030)
 
+> The Helm chart owns the smoke CronJob, service account and NetworkPolicy
+> (`deploy/helm/gyazo/templates/smoke.yaml`), and the image digest is in its `values.yaml`. Only
+> `secretproviderclass.yaml` is applied from this folder, by hand, with the owner's approval.
+> Argo CD also runs this test after every sync (Job `smoke-postsync`).
+
 Runs `scripts/smoke.py` as a Kubernetes Job inside the cluster, against the public URL.
 The owner API key is read from Key Vault by the Secrets Store CSI driver and mounted as a
 file (`OWNER_API_KEY_FILE`), so in the normal workflow it never leaves Azure and no human or
@@ -7,23 +12,19 @@ agent handles it. (A cluster admin can still mount it by running a pod as servic
 `smoke` or `api`; see D-030.) The only output is the PASS/FAIL lines in the pod log;
 `smoke.py` never prints the key.
 
-A separate kustomization, **not** part of `deploy/manifests/kustomization.yaml`, so a
-routine app apply never creates these objects.
-
-| File | What it is |
+| Object | What it is |
 |---|---|
-| `serviceaccount.yaml` | Service account `smoke`, federated to `id-gyazo-smoke-<env>` (only role: Key Vault Secrets User on the env vault) |
-| `cronjob.yaml` | Suspended CronJob `smoke`, used only as a Job template (never scheduled). Job: `backoffLimit: 0`, `activeDeadlineSeconds: 300`, `ttlSecondsAfterFinished: 3600`, PSA restricted, read-only root, no workload-identity webhook label (the CSI driver doesn't need it) |
-| `networkpolicy.yaml` | Smoke pods: no ingress; egress DNS, the gateway's Envoy proxy pods on 10443, TCP 443 to outside the cluster |
-| `kustomization.yaml` | The files above, common labels, `images:` digest pin |
-| `secretproviderclass.yaml` | SecretProviderClass `smoke-owner-api-key`: Key Vault object `owner-api-key`, file mount only (no `secretObjects`, so no Kubernetes Secret), read as the smoke identity |
+| Service account `smoke` | Federated to `id-gyazo-smoke-<env>` (only role: Key Vault Secrets User on the env vault) |
+| CronJob `smoke` | Suspended, used only as a Job template (never scheduled) |
+| NetworkPolicy `smoke` | No ingress; egress DNS, the gateway's Envoy proxy pods on 10443, TCP 443 to outside the cluster |
+| SecretProviderClass `smoke-owner-api-key` (`secretproviderclass.yaml` here) | Key Vault object `owner-api-key`, file mount only (no `secretObjects`, so no Kubernetes Secret), read as the smoke identity |
 
 ## First run (2026-11-28)
-Job `smoke-20261128194033`, after a server dry run and apply of this kustomization:
+Job `smoke-20261128194033`, after the first apply (then still plain manifests):
 - **Verified:** the CSI driver mounted `owner-api-key` as `id-gyazo-smoke-dev` and
   `load_key()` read it, with no workload-identity webhook label (the fallback below was not
   needed).
-- **Verified:** the pod reached the gateway's Envoy proxy through `networkpolicy.yaml`
+- **Verified:** the pod reached the gateway's Envoy proxy through NetworkPolicy `smoke`
   (reached Envoy and received its staging certificate; verification failed as expected).
 - **Expected failure:** `httpx.ConnectError` with `CERTIFICATE_VERIFY_FAILED`: the
   certificate was still from Let's Encrypt staging, whose CA isn't trusted.
@@ -36,33 +37,24 @@ The CronJob mounts SecretProviderClass `smoke-owner-api-key`: the same Key Vault
 `owner-api-key` in `../secretproviderclass.yaml`, but with `clientID` = the smoke identity.
 It names the secret and never holds a value; the owner allowlisted this exact path in the
 `block_secrets` hook (no rename to slip past it, see D-027). Its `clientID` is the smoke
-identity's client ID, the same value as the `serviceaccount.yaml` annotation
+identity's client ID, the same value as `identity.smoke.clientId` in the chart's `values.yaml`
 (prerequisite 2).
 
 ## Prerequisites (in order)
 1. **Terraform** (CI apply, owner approves the gate): creates `id-gyazo-smoke-<env>`, its
    federated credential and the Key Vault Secrets User assignment. **Done:** CI apply run
    46189147028 ("Apply complete! Resources: 3 added").
-2. **Client ID:** `azure.workload.identity/client-id` in `serviceaccount.yaml` and the
+2. **Client ID:** `identity.smoke.clientId` in the chart's `values.yaml` and the
    SecretProviderClass `clientID` =
    `terraform -chdir=infra/terraform/envs/dev output -raw smoke_identity_client_id`.
    **Done:** `d8b07c69-354e-4bb1-ba5e-a6d8fafd2176` (`az identity show` on
    `id-gyazo-smoke-dev`).
-3. **Image:** the `gyazo-smoke` digest from the push job summary, pinned with
-   `kustomize edit set image gyazo-smoke=acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:<digest>`
-   (from this directory). **Done:** build run 46189147068 (main e499ddd) pushed
-   `sha256:f2d093c8...` (the image index the tag points to). Re-pin after image changes.
-4. `deploy/manifests` and `deploy/edge` applied, and the **production** Let's Encrypt
-   certificate in place: `smoke.py` verifies TLS, so a staging certificate fails every request
-   (observed on the first run). `deploy/edge` applied 2026-11-28; production certificate pending.
+3. **Image:** the `gyazo-smoke` digest from the push job summary, set as `images.smoke.digest` in
+   the chart's `values.yaml`. Keep `../experiments/kustomization.yaml` equal to it.
+4. `secretproviderclass.yaml` here, the chart and `deploy/edge` applied, and the **production**
+   Let's Encrypt certificate in place: `smoke.py` verifies TLS, so a staging certificate fails
+   every request (observed on the first run).
 5. Your IP is in the API server's authorized ranges (D-021).
-
-## Install (once, owner-approved: it creates cluster objects)
-```sh
-kubectl kustomize deploy/manifests/smoke                  # render and review
-kubectl apply -k deploy/manifests/smoke --dry-run=server
-kubectl apply -k deploy/manifests/smoke
-```
 
 ## Run and read the result
 ```sh
@@ -127,14 +119,11 @@ The pod has no `azure.workload.identity/use` label, on the basis that the CSI dr
 kubelet-issued service account token (CSIDriver `tokenRequests`). If the pod stays in
 `ContainerCreating` and `kubectl -n gyazo describe pod` shows an auth error from the Azure
 provider (e.g. a token or federated-credential error, not "SecretProviderClass not found"):
-add `azure.workload.identity/use: "true"` to the pod template labels in `cronjob.yaml` (PR,
-review), and record in D-030 that it was needed. Trade-off: the webhook then also injects a
+add `azure.workload.identity/use: "true"` to the pod template labels in the chart's `smoke.yaml`
+(PR, review), and record in D-030 that it was needed. Trade-off: the webhook then also injects a
 federated token into the smoke container, so a compromised smoke process could act as
 `id-gyazo-smoke-<env>` (read Key Vault secrets) for the life of the pod.
 
 ## Remove
-```sh
-kubectl delete -k deploy/manifests/smoke
-```
-This deletes the service account, CronJob, network policy and any finished Jobs owned by
-the CronJob. The identity stays in Terraform.
+Set `smoke.enabled=false` in the chart's values. Argo CD doesn't delete objects (`prune: false`), so
+the live ones then need deleting by hand, with the owner's approval. The identity stays in Terraform.

@@ -6,8 +6,10 @@ Demonstrate platform engineering on Azure, integrated with AI: reproducible infr
 ## Product scope (single-user demo)
 - **Upload:** `POST /upload` (multipart) with the owner API key (`X-API-Key`). Clients: web UI (paste / drag-drop / file picker) and ShareX custom uploader. Same endpoint.
 - **Types:** PNG, JPEG, GIF, WebP. Size cap (default 10 MB). Validated by magic bytes, not just extension.
-- **Link:** returns `https://<host>/i/<id>`; `id` = 22 chars base62 (~128 bits random), unguessable.
+- **Links:** the response has `url` (`https://<host>/i/<id>`, the image itself) and `page_url` (`https://<host>/v/<id>`, the page around it, D-047); `id` = 22 chars base62 (~128 bits random), unguessable.
 - **View:** `GET /i/<id>` is public; the API redirects (302) to a user-delegation SAS URL for that blob, valid ≤ 5 minutes. Image bytes never stream through the API.
+- **Image page:** `GET /v/<id>` is public and serves the web UI: the image (through `/i/<id>`), the AI description, a copy-link button, size and type. An invalid or unknown ID gets the same page with status 404. Not cached, not indexed (`Cache-Control: no-store`, `X-Robots-Tag: noindex`). After an upload the web UI goes here. Visual spec: `docs/design/ui-mockup.html`.
+- **Recent uploads:** the upload page shows the last 4 uploads made in this browser. The IDs are kept in `localStorage` only; there is no listing endpoint and no public gallery (D-047).
 - **Processing:** async worker generates a thumbnail + reads metadata; row status `pending → ready | failed`. The page shows the image regardless; thumbnail/description are optional enrichments.
 - **AI overview (M-AI):** the worker asks a vision model for a short overview of the screenshot (app, visible text, any error message). It is a separate step with its own status, so a failed or slow model call never blocks the upload or the view. Design requirements: "AI overview" below.
 - **Owner key:** stored in Key Vault, mounted via the Secrets Store CSI driver. Web UI keeps it in `localStorage` → requires a strict CSP (no inline scripts, no third-party script origins).
@@ -71,13 +73,14 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
 | M5 | Helm chart replaces manifests | 1 d | `helm lint`/template diff; redeploy no downtime |
 | M6 | ArgoCD GitOps; CI bumps image tag; experiment 4 (bad deploy + rollback) | 1–2 d | Git commit → synced deploy; rollback documented |
 | ~~M7~~ | ~~Logs (Loki) correlated with traces~~ Dropped 2026-12-13 (D-042); moved to "Later" | — | — |
+| M6b | History page and delete button, behind the owner key (D-048); first feature shipped through ArgoCD | 1 d | Without the key: 401, nothing listed or deleted. With it: all uploads listed, including ShareX; a deleted image's `/i/`, `/v/` and thumbnail are gone |
 | M8 | Ansible-configured self-hosted runner VM in VNet | 1 d | Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044) |
 | M9 | README, write-ups, cost notes, teardown | 1 d | Fresh-read review; `az resource list` empty after destroy |
 
 Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`az aks stop`) when not working, budget alert, teardown at the end.
 
 ## Schedule
-**Target: all required milestones done, including the M9 demo and verified teardown, by Monday 2026-12-21** (owner, 2026-12-13; moved from Thursday 2026-12-17 after the first `pm` forecast). Kept by the `pm` agent.
+**Target: all required milestones done, including the M9 demo and verified teardown, by Monday 2026-12-21** (owner, 2026-12-13; moved from Thursday 2026-12-17 after the first `pm` forecast). Kept by the `pm` agent. **2026-12-16 (owner): no hard stop.** The date is a goal; nothing is cut to meet it.
 
 | Milestone | Estimate | Started | Done | Actual (calendar days) |
 |---|---|---|---|---|
@@ -87,8 +90,9 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M3 | 2 d | 2026-11-23 | 2026-12-05 | ~12 |
 | M4 | 2 d | 2026-12-05 | 2026-12-12 | ~7 |
 | M-AI | 2–3 d | | | |
-| M5 Helm | 1 d | | | |
+| M5 Helm | 1 d | 2026-12-16 | | |
 | M6 ArgoCD + exp 4 | 1–2 d | | | |
+| M6b History + delete | 1 d | | | |
 | M8 Ansible | 1 d | | | |
 | M9 README, demo, teardown | 1 d | | | |
 
@@ -138,13 +142,13 @@ Known gaps:
 | Upload isn't atomic: if the table insert or enqueue fails after the blob write, an orphan blob (or a `pending` record with no job) is left. | orchestrator | M4 (janitor/expiry with the queue work) |
 | ~~The early body-size check trusts `Content-Length`; a lying client is still cut off at cap+1 bytes in the route, but Starlette may spool up to the real body.~~ Fixed in code (D-028): Envoy buffers `/upload` bodies and refuses anything over 10304Ki with 413 before the API sees it. **Verified locally** (k3s: limit exact to the byte, chunked and PUT included). Closed 2026-11-28. **Verified (live AKS):** a chunked `POST /upload` of 10,551,297 bytes (one byte over the cap, no `Content-Length`) from the owner's machine → 413. The exact-to-the-byte boundary and PUT were checked locally only. | orchestrator | Closed in M3 (live verification on AKS) |
 | No alerting on stuck jobs: a poison job retried about 2,300 times unnoticed (see lesson). Need an alert on queue message age / dequeue count. | orchestrator | M4 (SLO + alerts) |
-| No image retention policy: images are kept until teardown (storage soft-delete only). Screenshots often hold secrets, so decide how long images (and later overviews) live and enforce it (lifecycle rule or janitor). | orchestrator proposes, owner decides | M4 (janitor), and before M-AI stores any overview |
+| No image retention policy: images are kept until teardown (storage soft-delete only). Screenshots often hold secrets, so decide how long images (and later overviews) live and enforce it (lifecycle rule or janitor). **Partly covered (D-048 addendum, applied 2026-12-17; no policy run seen yet):** a lifecycle rule removes old versions of deleted or replaced images, estimated at about 9 days after the delete. Images nobody deletes are still kept until teardown. | orchestrator proposes, owner decides | M4 (janitor), and before M-AI stores any overview |
 | Egress allows TCP 443 to any host (D-027); no FQDN-level restriction. Exfiltration path if a pod is compromised. | orchestrator proposes, owner decides (cost) | M4 threat review (Cilium FQDN policy or firewall) |
 | ~~Cilium CIDR semantics untested: confirm the 443 rule does not allow in-cluster traffic (curl from the api pod to another pod/node IP on 443 must fail). Not run at the first deploy.~~ Closed 2026-11-27. **Verified:** Python socket connects from the api pod (`kubectl exec`): worker pod :443 and :8000, CoreDNS pod :443, node IP :443 and example.com:80 all TIMEOUT (dropped); blob storage :443 CONNECTED (control). | orchestrator | Closed in M3 |
 | Residual: the AKS API server endpoint is reachable from pods on 443 (Cilium treats it as outside the cluster, so the 443-anywhere rule admits it). Pods hold no Kubernetes token (automount off; the workload identity token's audience is Entra only), so they can reach it but not authenticate. | orchestrator | M4 threat review |
-| Image digests in `kustomization.yaml` are hand-pinned; pinning is not automated. (Digests exist in ACR. **Verified:** both pods pulled them at the first apply on 2026-11-27.) | orchestrator | M6 (ArgoCD) |
-| No `ephemeral-storage` requests/limits on containers (emptyDirs have `sizeLimit` only). | orchestrator | M5 (Helm chart) |
-| Label `app.kubernetes.io/managed-by: kustomize` becomes wrong when Helm takes over. | orchestrator | M5 |
+| Image digests are hand-pinned (in the chart's `values.yaml` since 2026-12-17, before that in `kustomization.yaml`); pinning is not automated. (Digests exist in ACR. **Verified:** both pods pulled them at the first apply on 2026-11-27.) | orchestrator | M6 (ArgoCD) |
+| ~~No `ephemeral-storage` requests/limits on containers (emptyDirs have `sizeLimit` only).~~ Closed 2026-12-17: set in the Helm chart, installed as revision 1 (D-049). The sizes are estimates. | orchestrator | Closed in M5 |
+| ~~Label `app.kubernetes.io/managed-by: kustomize` becomes wrong when Helm takes over.~~ Closed 2026-12-17: the chart sets `Helm` on every object it owns (D-049). The Namespace and SecretProviderClasses are not in the chart. | orchestrator | Closed in M5 |
 | ~~Ingress to api admits every pod in `envoy-gateway-system`, not only the proxy pods.~~ Fixed in code (D-028): the rule also needs the proxy pod labels of Gateway `edge/public`. **Verified locally** (k3s: proxy reaches the api, another pod in the namespace is refused). **Positive path verified on AKS (2026-11-28):** the Envoy proxy reaches the api through the policy (public `/healthz` → 200, uploads reach the api). **Untested on AKS:** the negative case (a non-proxy pod in `envoy-gateway-system` refused by Cilium); the positive path alone doesn't show the label selector is enforced. Closes with that negative test. | orchestrator | ~~M3 close~~ carried into the M3 known-gaps table (re-targeted to M4 threat review) |
 | No NetworkPolicy (default deny) in `envoy-gateway-system`, `cert-manager` or `edge` (D-028). | orchestrator | M4 threat review |
 | uvicorn trusts `X-Forwarded-For`/`-Proto` from the whole pod CIDR `10.244.0.0/16`, not only the Envoy proxy pods (D-028). A compromised pod that can reach the api could forge its client IP, but NetworkPolicy already limits api ingress to the proxy pods. | orchestrator | M4 threat review |
@@ -221,7 +225,7 @@ Known gaps (all open M3 gaps, consolidated 2026-11-29; includes the M2-table row
 | Cloud owner key equals the local one: the owner found on 2026-12-05 that `owner-api-key` in Key Vault has the same value as `OWNER_API_KEY` in the local `.env` and the local ShareX `.sxcu` file, so the cloud key also sits in plain-text files on the laptop. Rotate the Key Vault secret to a new value used only by the cloud ShareX entry (the api and smoke Job read it from Key Vault through CSI; check whether pods need a restart to pick it up). | owner (secret change); orchestrator prepares the steps | Before M-AI (screenshots then reach a model) |
 | ~~AKS API server allowlist out of date: `authorizedIpRanges` is the owner's previous public IP (/32); from the current IP (2026-12-03) `kubectl` fails with a TLS handshake timeout. The public site is unaffected. The allowlist is managed out of band by the owner (`ignore_changes` in `modules/aks/main.tf`), so the fix is an owner-run `az aks update --api-server-authorized-ip-ranges`, or another admin path.~~ **Closed 2026-12-06 UTC:** the owner's public IP is back on the allowlist; `kubectl` works (evidence README, `kubectl describe node`). No allowlist change; if the IP changes again, updating it is a security-posture ask (D-038). Evidence: `docs/evidence/2026-12-05-node-resize/README.md`, section "kubectl describe node". | owner (network change) |  Next session that needs `kubectl` |
 | ~~Node size and requests before M-AI: about 110m CPU unrequested on the single D2s_v6 node (D-033), likely too little for the M-AI processor. Options: D4s_v6 (about double), 2 nodes while running, further trims.~~ **Closed 2026-12-06 UTC:** resized to D4s_v6 (D-037, run 47578409196); about 2.07 CPU unreserved (`docs/evidence/2026-12-05-node-resize/`). | owner decides (cost); orchestrator proposes | Start of M-AI |
-| Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
+| Each api pod restart is a client-visible outage of about 2.5 s (verified, experiment 1); readiness doesn't gate traffic with one replica. Options: `preStop` sleep + probe tuning; 2 replicas + PDB. Closes when an option is applied and a 1a re-run shows the new window (results section 8, follow-ups 1–2). **2026-12-17:** `preStop` sleep and startup probe are live with the Helm chart (D-049); the 1a re-run is still to do. | owner decides (cost); orchestrator proposes | M5 (Helm); replicas + PDB with M5/M6 |
 | Availability SLO blind spot: the api's `http_requests_total` recorded no 5xx while clients got Envoy 503s (verified, H1a.6). Measure the SLI at the edge (Envoy metrics or a synthetic probe). | orchestrator | M4 SLO work |
 | Experiment method follow-ups (results section 8, items 4–8): Envoy panic threshold / outlier detection research, explicit `JOB_VISIBILITY_TIMEOUT`, scripted per-run PromQL capture and screenshots, `load.py` status polling, worker-kill staging and a mid-job kill for idempotency. | orchestrator (researcher for item 4); owner approves runs | ~~M4 / experiment 3 (per item)~~ Re-targeted at M4 close: see the M4 known-gaps table |
 
@@ -346,3 +350,71 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | Drain-free node scale-down (D-034, `safe-to-evict`): still untested. Experiment 3's scale-in removed a **pod** (HPA), not a **node** (cluster autoscaler), so it doesn't test D-034. Re-targeted from "Experiment 3, else M9". | orchestrator | M9 known gaps, or the next real node scale-in (check that no manual drain was needed) |
 | Experiment 1 follow-ups (results section 8). **Done in M4:** item 3 (edge SLI, A3) and item 6 (`load.py` and templates reused; PromQL capture scripted per run; no screenshots, recorded in each results file). **Not done, re-targeted to M9 known gaps (reason: pace, and none blocks M-AI):** item 4 (Envoy panic threshold and outlier-detection research), item 5 (explicit `JOB_VISIBILITY_TIMEOUT` in the worker manifest), item 7 (`load.py` per-upload status polling, so `ready_after_s` still measures time to the end-of-run check) and item 8 (worker-kill staging and mid-job kill for idempotency). Items 1–2 keep their M5/M6 triggers. | orchestrator | M9 known gaps (items 4, 5, 7, 8) |
 | ~~Bootstrap drift (M4 step 0: no clean re-plan since 2026-11-25).~~ Closed 2026-12-09: the bootstrap plan before the M4 ABAC change showed only the one intended in-place change (`ci_apply_rbac_admin`, Monitoring Metrics Publisher added to its GUID lists) and 0 destroys, so there was no other drift. Evidence README, sequence step 1 (verified). | orchestrator | Closed 2026-12-09 |
+
+### M5 — in progress (chart live 2026-12-17; not signed off)
+Acceptance: "`helm lint`/template diff; redeploy no downtime".
+
+Evidence (run by the orchestrator; details in D-049 and `deploy/helm/README.md`):
+- **Verified (lint and template diff):** `helm lint --strict` passes, also in CI. The render matches the old manifests except for the intended differences listed in `deploy/helm/README.md`, and `kubectl diff` against the cluster showed the same list.
+- **Verified (2026-12-17 02:46:50 UTC):** the chart adopted the running objects in place (`helm install --take-ownership`, revision 1, owner-approved). Both rollouts finished and the replica counts didn't change.
+- **Verified, at a limited sampling rate (redeploy without downtime):** that install replaced the api and worker pods. Meanwhile 141 of 141 public requests returned 200, about 2 per second, at most 0.9 s apart. A gap of up to about a second could have been missed.
+- **Verified:** the smoke Job passed all 15 checks, no errors in the api or worker logs, the KEDA ScaledObject is Ready.
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). A deploy by merge and a rollback by `git revert` are now verified instead ([experiment 4](../experiments/04-bad-deploy/results.md)). Proposed: close this gap. | owner signs off M5 | M5 sign-off |
+| The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
+| Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | M6 close, after the first deploy by merge |
+| ~~Undo to kustomize and an install on a new cluster are untested.~~ **Closed 2026-12-18:** the kustomize files were removed (last commit with them: `34c2e2c`); rollback is `git revert` (experiment 4). Still in `deploy/manifests`, applied by file: the namespace, both SecretProviderClasses, the Envoy PodMonitor and `experiments/`. An install on a new cluster stays untested. | orchestrator | Closed; new-cluster install re-targeted to M9 (teardown and rebuild) |
+| ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
+| ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
+| The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
+
+### M6 — in progress (Argo CD live 2026-12-17; not signed off)
+Acceptance: "Git commit → synced deploy; rollback documented".
+
+- **Verified (2026-12-17 03:04:53 to 03:05:14 UTC):** Argo CD adopted the running app and synced it to `main` 79f7daf. 96 of 96 public requests returned 200 meanwhile, at most 0.7 s apart, and the smoke hook passed all 15 checks (D-050).
+- **Verified (2026-12-17 06:20 to 06:34 UTC, [experiment 4](../experiments/04-bad-deploy/results.md)):** Argo CD acted on three merges by itself. A good version was live 117 s after its merge. A version with an image that doesn't exist never got traffic. Its `git revert` was live 323 s after the merge. 927 of 927 page requests returned 200.
+- **Documented:** rollback by `git revert` (`deploy/argocd/README.md`).
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| ~~No deploy has been triggered by a merge yet; rollback is untested.~~ **Closed 2026-12-17** (experiment 4). | orchestrator | Closed |
+| ~~Self-heal is untested.~~ **Closed 2026-12-17:** a manual change was undone in 0.68 s, without a restart (experiment 4, section 9). | orchestrator | Closed |
+| A pinned image digest that doesn't exist passes every *required* check (experiment 4). **Live since 2026-12-17 (#102, D-051):** a CI job that looks for the digest in the build run's log or in `main`'s history. It doesn't ask the registry, and it isn't a required check yet. | orchestrator; owner decides on "required" | M6 close |
+| CI doesn't open image-bump PRs yet. **Postponed by the owner (2026-12-17):** a GitHub App is the chosen way (approved, not created). Until then the orchestrator edits the digests by hand, so deploys are automatic only from the reviewed merge on. | owner creates the app; orchestrator | M9, before the README and demo |
+| ~~Nobody is alerted when a sync or its smoke test fails.~~ **Closed 2026-12-18 (D-053):** rule group `prg-gyazo-dev-argocd` applied (apply run 50349645171), and `argocd_app_info` arrives in the workspace. An alert firing has not been seen: that needs a failed sync, which needs its own approval. | orchestrator | Closed; firing test with the next experiment |
+| Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
+| Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
+| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **Reduced 2026-12-17 (#102, D-051):** a CI job writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. Not yet seen on a real deploy PR. | orchestrator | Next digest PR |
+| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
+| The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
+| ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
+
+### M6b — live since 2026-12-17 14:15 UTC (not signed off)
+Acceptance: "Without the key: 401, nothing listed or deleted. With it: all uploads listed, including ShareX; a deleted image's `/i/`, `/v/` and thumbnail are gone".
+
+Evidence (details in the D-048 build addendum):
+- **Verified (2026-12-17, live, public address):** listing and deleting without a key or with a wrong one answer 401. The backfill added the 509 older images; its check afterwards found none missing from the index.
+- **Verified (2026-12-17, local stack with Azurite, real browser):** history, paging, the phone layout and a delete through the page. Afterwards `/i/`, `/v/` and `/api/images/<id>` answered 404 and no row was left behind.
+- **Verified (tests, local):** without the key or with a wrong one, listing and deleting answer 401 without touching storage. With it, uploads are listed newest first and in pages. After a delete, `/i/`, `/v/` and `/api/images/<id>` answer 404, and the blobs and table rows are gone.
+- **Verified (tests, local):** a delete that fails at any of its five steps hides the image at once and finishes on a retry. A delete before any of a worker job's nine storage calls leaves nothing behind (real worker and API code, in-memory storage).
+- **Verified (tests, local):** web UI states and the delete confirmation, in jsdom, not in a browser.
+- **Design-verified:** no new IAM or configuration.
+- **Not yet tested end to end:** listing and deleting with the key on the live site, with a real ShareX upload. The orchestrator doesn't handle the owner's key, so the owner does this.
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| Listing and deleting with the key haven't run against real Azure Storage. The local browser check was meant to happen before the api was deployed; the orchestrator missed that and did it right after (it passed, and nothing had been deleted). | owner tries it once; orchestrator | M6b close |
+| ~~The new routes have no edge rate limit.~~ **Closed 2026-12-17:** live and verified, including the 429 (D-028 addendum). | orchestrator | Closed |
+| ~~Uploads from before M6b are missing from the history.~~ **Closed 2026-12-17:** backfill run, owner-approved. | orchestrator | Closed |
+| Finishing open deletes before an api rollback is a written rule only. The rollout itself is done, in the planned order. | orchestrator | Before any api rollback |
+| The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. | orchestrator | Before M6b close: delete a test image and check its version |
+| A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). | owner decides whether to accept | M6b close |
+| ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |

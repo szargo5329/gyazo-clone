@@ -1,0 +1,4 @@
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:22:05.572846074Z exp5: fault expired, starting normally
+[pod/worker-5c48f55668-86d62/worker] 2026-12-17T02:22:06.452453763Z 2026-12-17 02:22:06,452 INFO gyazo_worker.metrics metrics server listening on :9100
+# processed jobs: 8
+# transient failures: 0

@@ -1,0 +1,26 @@
+states 170, 06:19:09 to 06:34:40 UTC
+longest gap between two states: 9 s
+good (PR 91, bed3cfb), seconds after the merge:
+  PR opened: -8353
+  sync started: 94
+  sync ended: 117 (Succeeded after 23 s, retries 0)
+  message: successfully synced (no more tasks)
+bad (PR 94, d48e160), seconds after the merge:
+  PR opened: -111
+  sync started: 25
+  message: waiting for healthy state of apps/Deployment/api
+revert (PR 95, c734631), seconds after the merge:
+  PR opened: -90
+  sync started: 309
+  sync ended: 323 (Succeeded after 14 s, retries 0)
+  message: successfully synced (no more tasks)
+good pod Ready, seconds after the merge: 102
+H4.1 good merge deployed: confirmed: picked up 94 s, sync 23 s
+H4.2 nobody notices the good deploy: confirmed: GET / {'200': 78}, unknown image {'404': 15}
+H4.3 bad deploy does no harm: confirmed: new pod waited in ['ErrImagePull', 'ImagePullBackOff'], never Ready: True, old pod always Ready: True, GET / {'200': 459}, unknown image {'404': 87}
+H4.4 sync stopped by the timeout: confirmed: stopped after 420 s, retries 0 (log: 0), smoke Jobs 0
+H4.5 revert timing: confirmed: sync started 309 s after the merge, predicted 309 to 324
+H4.6 the revert needs no new pod: confirmed: pods on the good digest: 1, restarts [0]
+H4.7 nobody is alerted: confirmed: alerts during the run, read once at its end: []
+H4.8 self-heal: INCONCLUSIVE: no data
+H4.9 model spend: confirmed: smoke Jobs 2, cost $0.00000

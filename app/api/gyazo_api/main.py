@@ -1,4 +1,5 @@
-"""FastAPI app: upload (owner key), public short links, image status, static web UI."""
+"""FastAPI app: upload, history and delete (owner key), public short links, image status,
+static web UI."""
 
 # No `from __future__ import annotations` here: FastAPI resolves Depends() in
 # Annotated hints at runtime, and closures (get_store) are not resolvable from strings.
@@ -9,14 +10,15 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import history
 from .config import Settings
 from .images import blob_name, is_valid_id, new_image_id, sniff_image_type
 from .metrics import HttpMetrics, MetricsMiddleware, start_metrics_server
-from .storage import AzureStore, ImageRecord, Store
+from .storage import DELETING, AzureStore, ImageRecord, Store, index_row_key
 from .tracing import configure_tracing, instrument_app
 
 log = logging.getLogger("gyazo_api")
@@ -85,6 +87,9 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
         response.headers["Content-Security-Policy"] = csp
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        # Errors too: a cached answer could outlive the image, or hold the owner's list.
+        if request.url.path.startswith(("/i/", "/api/")):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     def get_store() -> Store:
@@ -94,6 +99,17 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
         # Defence in depth: upload_guard already checked; this keeps the route safe on its own.
         if not is_owner(x_api_key):
             raise HTTPException(status_code=401, detail="invalid or missing API key")
+
+    def links(image_id: str) -> dict[str, str]:
+        return {
+            "url": f"{settings.public_base_url}/i/{image_id}",  # the image itself
+            "page_url": f"{settings.public_base_url}/v/{image_id}",  # the page around it (D-047)
+        }
+
+    def find(s: Store, image_id: str) -> ImageRecord | None:
+        """The record for a public route: None if malformed, unknown or being deleted."""
+        record = s.get_record(image_id) if is_valid_id(image_id) else None
+        return None if record is None or record.status == DELETING else record
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -119,44 +135,44 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
             raise HTTPException(status_code=415, detail="only PNG, JPEG, GIF or WebP")
         image_id = new_image_id()
         s.put_image(blob_name(image_id), data, content_type)
-        s.create_record(
-            ImageRecord(
-                id=image_id,
-                status="pending",
-                content_type=content_type,
-                size=len(data),
-                created_at=datetime.now(UTC).isoformat(),
-            )
+        record = ImageRecord(
+            id=image_id,
+            status="pending",
+            content_type=content_type,
+            size=len(data),
+            created_at=datetime.now(UTC).isoformat(),
         )
+        s.create_record(record)
+        try:
+            s.add_index(index_row_key(image_id, record.created_at))
+        except Exception as e:
+            # The image is stored and its link works, so the upload succeeds. It is missing
+            # from the history until gyazo_api.backfill_index runs. Type only: storage
+            # errors quote the row key, i.e. the image ID.
+            log.warning("history index write failed: %s", type(e).__name__)
         s.enqueue(image_id)
         log.info("uploaded id=%s type=%s size=%d", image_id, content_type, len(data))
-        return {"id": image_id, "url": f"{settings.public_base_url}/i/{image_id}"}
+        return {"id": image_id, **links(image_id)}
 
     def signed(s: Store, name: str) -> str:
         # In Azure, signing needs a user-delegation key from Entra; if that call fails the
         # image isn't gone, the dependency is: 503 (retryable), not a bare 500.
         try:
             return s.sign_read_url(name)
-        except Exception:
-            log.exception("could not sign SAS for %s", name)
+        except Exception as e:
+            log.error("could not sign SAS: %s", type(e).__name__)  # the name is the image ID
             raise HTTPException(status_code=503, detail="storage temporarily unavailable") from None
 
     @app.get("/i/{image_id}")
     def view(image_id: str, s: Annotated[Store, Depends(get_store)]) -> RedirectResponse:
-        if not is_valid_id(image_id) or s.get_record(image_id) is None:
+        if find(s, image_id) is None:
             raise HTTPException(status_code=404, detail="not found")
         # Bytes never stream through the API: 302 to a short-lived read-only SAS (D-004).
         return RedirectResponse(
-            signed(s, blob_name(image_id)),
-            status_code=302,
-            headers={"Cache-Control": "no-store"},
-        )
+            signed(s, blob_name(image_id)), status_code=302
+        )  # no-store: security_headers
 
-    @app.get("/api/images/{image_id}")
-    def status(image_id: str, s: Annotated[Store, Depends(get_store)]) -> dict:
-        record = s.get_record(image_id) if is_valid_id(image_id) else None
-        if record is None:
-            raise HTTPException(status_code=404, detail="not found")
+    def describe(s: Store, record: ImageRecord) -> dict:
         return {
             "id": record.id,
             "status": record.status,
@@ -164,12 +180,77 @@ def create_app(settings: Settings, store: Store, metrics: HttpMetrics | None = N
             "size": record.size,
             "width": record.width,
             "height": record.height,
-            "url": f"{settings.public_base_url}/i/{record.id}",
+            **links(record.id),
             "thumbnail_url": signed(s, record.thumb_blob) if record.thumb_blob else None,
             # Model output: untrusted plain text. The web UI renders it as text, never HTML.
             "overview": record.overview,
             "overview_status": record.overview_status,
         }
+
+    @app.get("/api/images/{image_id}")
+    def status(image_id: str, s: Annotated[Store, Depends(get_store)]) -> dict:
+        record = find(s, image_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return describe(s, record)
+
+    # The owner's routes (D-048). The key check is a route dependency, so it answers 401
+    # before the parameters are validated or storage is read. The key travels in a custom
+    # header and there is no CORS policy, so another site can't send these requests (CSRF).
+
+    def unavailable(what: str, e: Exception) -> HTTPException:
+        log.error("%s failed: %s", what, type(e).__name__)  # the message may quote an ID
+        return HTTPException(status_code=503, detail="storage temporarily unavailable")
+
+    @app.get("/api/images", dependencies=[Depends(require_owner)])
+    def list_images(
+        s: Annotated[Store, Depends(get_store)],
+        limit: Annotated[int, Query(ge=1, le=history.MAX_PAGE)] = history.DEFAULT_PAGE,
+        cursor: Annotated[str | None, Query(pattern=history.CURSOR_PATTERN)] = None,
+    ) -> dict:
+        try:
+            page = history.list_page(s, limit, cursor)
+        except Exception as e:
+            raise unavailable("history listing", e) from None
+        items = [{**describe(s, r), "created_at": r.created_at} for r in page.records]
+        return {"items": items, "next_cursor": page.next_cursor}
+
+    @app.delete("/api/images/{image_id}", status_code=204, dependencies=[Depends(require_owner)])
+    def delete_image(image_id: str, s: Annotated[Store, Depends(get_store)]) -> Response:
+        try:
+            found = is_valid_id(image_id) and history.delete_image(s, image_id)
+        except Exception as e:
+            raise unavailable("delete", e) from None  # safe to repeat: it resumes
+        if not found:
+            raise HTTPException(status_code=404, detail="not found")
+        return Response(status_code=204)
+
+    index = settings.static_dir / "index.html" if settings.static_dir else None
+    if index is not None and index.is_file():
+        # Read once: the built UI never changes while the process runs.
+        page = index.read_bytes()
+        # The link is a capability (D-040): keep it out of caches and search indexes.
+        page_headers = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
+
+        @app.api_route("/v/{image_id}", methods=["GET", "HEAD"])
+        def image_page(image_id: str, s: Annotated[Store, Depends(get_store)]) -> HTMLResponse:
+            try:
+                found = find(s, image_id) is not None
+            except Exception as e:
+                # Type only: storage errors quote the request URL, i.e. the image ID.
+                log.error("image page lookup failed: %s", type(e).__name__)
+                raise HTTPException(
+                    status_code=503,
+                    detail="storage temporarily unavailable",
+                    headers=page_headers,
+                ) from None
+            # Same page either way; the UI asks /api/images/<id> and shows "not found" itself.
+            return HTMLResponse(page, status_code=200 if found else 404, headers=page_headers)
+
+        @app.api_route("/history", methods=["GET", "HEAD"])
+        def history_page() -> HTMLResponse:
+            # The same static page for everyone; the list itself comes from /api/images.
+            return HTMLResponse(page, headers=page_headers)
 
     if settings.static_dir and settings.static_dir.is_dir():
         # Mounted last so API routes win; html=True serves index.html at "/".

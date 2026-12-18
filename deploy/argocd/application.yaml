@@ -1,0 +1,57 @@
+# Application: "keep namespace gyazo equal to deploy/helm/gyazo on main" (D-050).
+# Argo CD reads the chart from main, not from your branch (README, "Before you start").
+#
+# No finalizer on purpose: deleting this Application leaves the running app alone.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gyazo
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: gyazo
+    app.kubernetes.io/part-of: gyazo-clone
+spec:
+  project: gyazo
+  source:
+    repoURL: https://github.com/szargo5329/gyazo-clone.git
+    targetRevision: main
+    path: deploy/helm/gyazo
+    helm:
+      releaseName: gyazo
+      # Only what differs under Argo CD. Everything else, image digests included, is in the
+      # chart's values.yaml.
+      valuesObject:
+        appInsights:
+          connectionStringConfigMap: appinsights-connection # made by hand, not in git
+        monitoring:
+          edgePodMonitor: false # lives in envoy-gateway-system, which Argo CD can't touch
+        smoke:
+          postSyncHook: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gyazo
+  syncPolicy:
+    automated:
+      enabled: true
+      selfHeal: true # undo manual changes to fields that git sets
+      prune: false # objects removed from git stay until someone deletes them
+    syncOptions:
+      - CreateNamespace=false # the namespace carries the Pod Security labels; not Argo CD's
+      - RespectIgnoreDifferences=true # leave the ignored fields below alone when syncing too
+    # Argo CD's default is 5 retries. Each retry re-runs the smoke test, which uploads an
+    # image and pays for an AI overview.
+    retry:
+      limit: 1
+      refresh: true # retry with the newest commit, which may be the fix
+      backoff:
+        duration: 30s
+  # KEDA's autoscaler owns the worker's replica count. The chart doesn't set it, so this is
+  # a second safety net in case someone adds it.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: worker
+      namespace: gyazo
+      jsonPointers:
+        - /spec/replicas
+  revisionHistoryLimit: 5
