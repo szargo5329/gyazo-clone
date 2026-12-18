@@ -21,6 +21,14 @@ global:
     # Off here and on per component below, because the chart's policy for the server allows
     # traffic from every pod in the cluster. namespace.yaml denies by default.
     create: false
+    # The chart's controller and repo-server policies also allow their metrics ports from
+    # this selector, and the chart's default {} means every namespace. Match no namespace
+    # instead (every namespace has this label, set by the API server). The one scrape that
+    # is needed has its own, narrower policy in monitoring.yaml (D-053).
+    metricsNamespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: DoesNotExist
 
 configs:
   cm:
