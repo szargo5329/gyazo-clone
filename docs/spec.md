@@ -416,7 +416,7 @@ Known gaps:
 | ~~Undo to kustomize and an install on a new cluster are untested.~~ **Closed 2026-12-18:** the kustomize files were removed (last commit with them: `34c2e2c`); rollback is `git revert` (experiment 4). Still in `deploy/manifests`, applied by file: the namespace, both SecretProviderClasses, the Envoy PodMonitor and `experiments/`. An install on a new cluster stays untested. | orchestrator | Closed; new-cluster install re-targeted to M9 (teardown and rebuild) |
 | ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
 | ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
-| The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
+| ~~The milestone explainer `docs/learning/m5.md` is not written.~~ **Closed 2026-12-17** (#90). | tutor | Closed |
 
 ### M6 — in progress (Argo CD live 2026-12-17; not signed off)
 Acceptance: "Git commit → synced deploy; rollback documented".
@@ -437,7 +437,7 @@ Known gaps:
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
 | Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
 | Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **Reduced 2026-12-17 (#102, D-051):** a CI job writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. Not yet seen on a real deploy PR. | orchestrator | Next digest PR |
-| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
+| The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). **Since 2026-12-17 (#102, D-051):** the render-diff job (`scripts/render_diff.py`) prints a class-4 verdict that says whether anything other than image digests changed. Proposed: accept with reason: the job scripts the comparison; it isn't a required check until the owner decides. | orchestrator | M6 sign-off |
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
 | ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
 
