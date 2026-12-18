@@ -184,7 +184,8 @@ skew_ms() {
   local b a d s prev='' prevmid=0 mid
   for _ in $(seq 1 60); do
     b=$(date +%s%3N)
-    d=$(curl -sSI -m 5 "$HOST/" | tr -d '\r' | awk 'tolower($1) == "date:" { sub(/^[^ ]* /, ""); print }') || return 1
+    d=$(curl -sSI -m 5 "${HOST/https:/http:}/" |  # Envoy's own port-80 redirect: uvicorn's Date lags by up to 1 s
+     tr -d '\r' | awk 'tolower($1) == "date:" { sub(/^[^ ]* /, ""); print }') || return 1
     a=$(date +%s%3N)
     [ -n "$d" ] || return 1
     s=$(date -d "$d" +%s)

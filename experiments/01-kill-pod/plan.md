@@ -444,7 +444,7 @@ measured skew (see "Clocks and T" below; residual error about ±0.5 s).
 
 | ID | Prediction | Refuted if |
 |---|---|---|
-| H1a-R.1 | **Fewer failures than before: at most 4 failed requests** (expected 1–3, 0 possible), each `load.py` failure window ≤ 1.0 s, all failed requests sent between T+1.5 s and T+6 s. About a 10 % chance one of them is an upload. | 5 or more failed requests, or any window ≥ 2.5 s (no better than 2026-11-29), or consecutive failures for > 1.0 s (that would mean no pod was serving, so the preStop did not keep the old one up) |
+| H1a-R.1 | **Fewer failures than before: at most 4 failed requests** (expected 1–3, 0 possible), each `load.py` failure window ≤ 1.0 s, all failed requests sent between T+1.5 s and T+6 s. About a 10 % chance one of them is an upload. | 5 or more failed requests, or any window ≥ 2.5 s (no better than 2026-11-29; a window that long would also mean no pod was serving, so the preStop did not keep the old one up) |
 | H1a-R.2 | **The old pod's stop costs nothing:** no request sent between T+12 s and T+20 s fails, provided the new pod was Ready by T+10 s. | Any failure in that range with Ready ≤ T+10 s (Envoy still sent to the old pod after the new one was healthy, or the keep-alive close raced) |
 | H1a-R.3 | **Every failure is an Envoy 503** for a request sent to the replacement before it listened: Envoy access log `response_code` 503 with flag `UF` (connection failure) and `upstream_host` = the new pod's IP. No client `ReadTimeout` or connection error. | Any non-503 failure; a 503 whose `upstream_host` is the old pod before its SIGTERM; a 503 with flag `UH` (no healthy upstream) or with no `upstream_host` (see below) |
 | H1a-R.4 | **Ready sooner: delete → Ready 4–9 s** (expected about 6 s; before: 12.2–12.7 s). The new pod's first `/readyz` request comes ≤ 2 s after its first startup `/healthz` 200 (api log). | Delete → Ready ≥ 12 s, or ≥ 5 s between the first startup `/healthz` 200 and the first `/readyz` (the readiness check waited for its 10 s tick: the D-049 kubelet claim is wrong) |
@@ -473,8 +473,8 @@ keeps routing to `DRAINING` hosts when none is healthy.
 **Between "predicted" and "refuted".** Some outcomes fall in neither column. They are
 recorded as **partially confirmed**, with the number, and no follow-up is opened for them
 alone:
-- H1a-R.1: a window of 1.0–2.5 s (but no other refutation), or exactly 4 failures where
-  1–3 were expected.
+- H1a-R.1: a window over 1.0 s and under 2.5 s, or exactly 4 failures (1–3 expected); 0–3
+  failures with every window ≤ 1.0 s is confirmed.
 - H1a-R.4: delete → Ready 9–12 s, or 2–5 s between the first startup `/healthz` 200 and the
   first `/readyz`.
 - H1a-R.5: `Shutting down` at T+14–15 s or T+16.5–18 s (inside the clock error); exit after
@@ -498,10 +498,13 @@ the edge counter is per listener, not per upstream.
 ### Clocks and T
 
 The predictions have edges 1.5 s apart, so a 1 s-resolution comparison is not enough.
-- **Skew.** The script measures local minus node clock against the site's `Date` header
-  (served by the Envoy pod, on the node whose clock also stamps the CSV and the Envoy access
-  log). The header has 1 s resolution, so it polls until the second ticks over and takes the
-  midpoint between the two requests: error about ±0.13 s (measured 2026-12-18). It measures
+- **Skew.** The script measures local minus node clock against the `Date` header of Envoy's own
+  port-80 redirect (`http://<host>/`, 308; the HTTPS page's header comes from uvicorn, which
+  refreshes it on an unaligned 1 Hz tick and so lags by up to 1 s). Envoy runs on the node
+  whose clock also stamps the CSV and the Envoy access log. The header has 1 s resolution, so it polls until the second ticks over and takes the
+  midpoint between the two requests: the reviewer saw a spread of about 0.16 s between samples on that route (2026-12-18), so the
+  error is taken as ±0.2 s. Earlier figures below came from the uvicorn header and overstate
+  the precision. It measures
   this in the pre-flight, where it must be ≤ 1 s (`MAX_SKEW_MS`), and again at the end; both
   go in `run.log`. On 2026-12-18 between 19:28 and 19:35 UTC the laptop was 0.04–0.70 s
   ahead of the node (five measurements; the last, 41 ms, after a jump of about 0.66 s in
