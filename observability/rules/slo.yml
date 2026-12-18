@@ -154,12 +154,12 @@ groups:
       # (a false alarm, cleared within 20 minutes).
       - alert: ArgoCDSyncFailed
         expr: |
-          sum by (name) (increase(argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"}[15m])) > 0
+          sum by (name) (increase(argocd_app_sync_total{phase=~"(?i)failed|error",dry_run="false"}[15m])) > 0
           or
           count by (name) (
-            sum by (name, phase) (argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"})
+            sum by (name, phase) (argocd_app_sync_total{phase=~"(?i)failed|error",dry_run="false"})
             unless
-            sum by (name, phase) (argocd_app_sync_total{phase=~"Failed|Error",dry_run="false"} offset 15m)
+            sum by (name, phase) (argocd_app_sync_total{phase=~"(?i)failed|error",dry_run="false"} offset 15m)
           ) > 0
         labels:
           severity: ticket
@@ -180,9 +180,9 @@ groups:
       - alert: ArgoCDAppNotHealthy
         expr: |
           max by (name) (
-            argocd_app_info{sync_status!="Synced"}
-            or argocd_app_info{health_status=~"Degraded|Missing"}
-            or argocd_app_info{phase=~"Failed|Error"}
+            argocd_app_info{sync_status!~"(?i)synced"}
+            or argocd_app_info{health_status=~"(?i)degraded|missing"}
+            or argocd_app_info{phase=~"(?i)failed|error"}
           ) > 0
         for: 20m
         labels:
