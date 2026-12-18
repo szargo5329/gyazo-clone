@@ -30,25 +30,11 @@ Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decision
 - GitHub Actions authenticates with OIDC and runs Terraform plan and apply, with an approval
   gate and a destroy/replace guard ([D-012](docs/decisions.md), [D-016](docs/decisions.md)).
 
-```mermaid
-flowchart LR
-  client["Web UI / ShareX"] -->|"HTTPS POST /upload, GET /i/id"| edge["Envoy Gateway<br/>(rate limit, body cap, TLS)"]
-  edge --> api["api (FastAPI)"]
-  api --> blob[("Blob Storage")]
-  api --> table[("Table Storage")]
-  api --> queue[("Storage Queue")]
-  queue --> worker["worker<br/>(KEDA, 1-3 replicas)"]
-  worker --> blob
-  worker --> table
-  worker -->|"Entra token"| aoai["Azure OpenAI<br/>gpt-4.1-mini"]
-  api -. metrics .-> prom["Managed Prometheus<br/>+ Grafana dashboards"]
-  worker -. metrics .-> prom
-  edge -. SLI .-> prom
-  api -. traces .-> ai["Application Insights"]
-  worker -. traces .-> ai
-  gha["GitHub Actions"] -->|"OIDC"| tf["Terraform"]
-  tf --> azure["Azure resources"]
-```
+![Runtime architecture: clients through Envoy Gateway to the api and KEDA-scaled worker on AKS, Azure Storage, Azure OpenAI, Key Vault and the managed identities](docs/diagrams/runtime.png)
+
+![Delivery and observability: PR checks, Terraform with GitHub OIDC, image build, digest PRs synced by Argo CD, and Managed Prometheus, an Azure Monitor dashboard with Grafana, alert rules and Application Insights](docs/diagrams/delivery.png)
+
+Editable sources: [`runtime.drawio`](docs/diagrams/runtime.drawio), [`delivery.drawio`](docs/diagrams/delivery.drawio) (open in draw.io or diagrams.net).
 
 ## Results worth reading
 
