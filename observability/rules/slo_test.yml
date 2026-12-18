@@ -355,3 +355,43 @@ tests:
             exp_annotations:
               summary: An Argo CD app has been out of sync, unhealthy or failed for 20 minutes.
               description: For 20 minutes an Argo CD application (label name) has been not Synced, Degraded or Missing, or its last sync ended Failed or Error. Argo CD won't retry the same commit. Check the app in the Argo CD UI (deploy/argocd/README.md, "Access"); fix or revert in git.
+
+  # The live labels are lowercase (seen in the workspace on 2026-12-18:
+  # sync_status="synced", health_status="healthy", phase="succeeded"). A healthy app in that
+  # form must stay quiet, and a lowercase failure must fire both rules.
+  - name: argocd lowercase healthy app stays quiet
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="gyazo",sync_status="synced",health_status="healthy",phase="succeeded"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ArgoCDAppNotHealthy
+        exp_alerts: []
+
+  - name: argocd lowercase failed sync fires
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{name="gyazo",sync_status="synced",health_status="healthy",phase="failed"}'
+        values: '1x40'
+      - series: 'argocd_app_sync_total{name="gyazo",phase="failed",dry_run="false",pod="argocd-application-controller-0"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ArgoCDSyncFailed
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              name: gyazo
+            exp_annotations:
+              summary: An Argo CD sync ended Failed or Error.
+              description: A sync of an Argo CD application (label name) failed in the last 15 minutes, for example a pod that never got Ready (stopped after 420 s) or a failed smoke test. The old pods may still be serving. Check the app in the Argo CD UI (deploy/argocd/README.md, "Access") and revert the commit if needed.
+      - eval_time: 35m
+        alertname: ArgoCDAppNotHealthy
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              name: gyazo
+            exp_annotations:
+              summary: An Argo CD app has been out of sync, unhealthy or failed for 20 minutes.
+              description: For 20 minutes an Argo CD application (label name) has been not Synced, Degraded or Missing, or its last sync ended Failed or Error. Argo CD won't retry the same commit. Check the app in the Argo CD UI (deploy/argocd/README.md, "Access"); fix or revert in git.
