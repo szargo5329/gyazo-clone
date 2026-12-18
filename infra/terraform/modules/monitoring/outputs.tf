@@ -34,7 +34,7 @@ output "app_insights_id" {
 }
 
 output "app_insights_connection_string" {
-  description = "Application Insights connection string (an identifier once local auth is off; kept out of git, supplied at deploy time via deploy/appinsights)."
+  description = "Application Insights connection string (an identifier once local auth is off; kept out of git, supplied at deploy time via the hand-made appinsights-connection ConfigMap, deploy/argocd/README.md)."
   value       = azurerm_application_insights.this.connection_string
   sensitive   = true
 }
