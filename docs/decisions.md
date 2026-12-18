@@ -1048,7 +1048,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - A merge is a deploy. Write access to `main` implies use of the app's Azure identities, and can loosen NetworkPolicies and change KEDA scaling.
   - A version that passes its probes but fails the smoke test stays live, with self-heal off, until the next commit.
   - Argo CD's egress is unrestricted, and the built-in `default` AppProject stays permissive (known gaps).
-- **Open, not decided:** how CI opens image-bump PRs (`GITHUB_TOKEN`, a GitHub App or a personal token), turning prune on, and deleting Helm's release Secret, which still holds the connection string.
+- **Image-bump PRs by CI:** with a GitHub App limited to this repo (contents and pull requests, read and write). Approved by the owner, then **postponed** by them on 2026-12-17 (both orchestrator-reported): it saves a few minutes per deploy and adds a private key to look after. Until then the orchestrator edits the digests by hand.
+- **Open, not decided:** turning prune on, and deleting Helm's release Secret, which still holds the connection string.
 - **Cost:** +200m CPU and +512Mi memory requested; worst case 2817m of 3860m, so no new node.
 - **Status:** rendered, linted and schema-checked (**verified**); namespace-only mode, hooks, retries and timeout read in the v3.6.6 source or docs (**design-verified**).
 - **Evidence (verified 2026-12-17 UTC; run by the orchestrator at `main` 79f7daf):**
@@ -1058,7 +1059,8 @@ Format: context → decision → alternatives → why. Status: Proposed / Accept
   - A probe from the owner's PC through the public address during the sync: 96 of 96 returned 200, at most 0.7 s apart.
   - The orchestrator also ran `kubectl exec deploy/api -- true` (a no-op) during the checks. It wasn't needed and changed nothing, but it was outside the pre-approved classes and should have been asked first.
   - Experiment 4 (2026-12-17 06:19 to 06:35, [results](../experiments/04-bad-deploy/results.md)): a deploy by merge, a bad image and the rollback by `git revert` are **verified**. A revert waits until the running sync has ended or timed out (420 s).
-  - **Untested:** self-heal, a failed smoke test, the emergency stop and the uninstall.
+  - Self-heal (2026-12-17 19:47, experiment 4, section 9): a manual change to one Deployment field was undone in 0.68 s by a partial sync, without a restart. **Verified.**
+  - **Untested:** a failed smoke test, the emergency stop and the uninstall.
 
 ## D-048 build addendum: how history and delete work, rollout and rollback (M6b) — Accepted (owner approved the rate limit and the backfill, 2026-12-17 UTC, "Yes to both"; orchestrator-reported); live since 2026-12-17 14:15 UTC
 Kept at the end of the file and separate from the lifecycle-rule addendum under D-048, which covers old blob versions.
@@ -1098,7 +1100,7 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
   - Backfill, run with `kubectl exec` in the api pod. Dry run: 510 images, 509 without an index row, 38 without a cache key, 0 failed. `--apply` wrote them; a second dry run found nothing missing.
   - Local stack with Azurite and a browser: history, paging, phone width and a delete. This should have come before the api deploy and came right after it.
 
-## D-051 Render diff and image check on PRs that change the chart (M6) — Proposed (in review; making it a required check needs the owner)
+## D-051 Render diff and image check on PRs that change the chart (M6) — Accepted, live since 2026-12-17 (#102). Making it a required check is still open (owner)
 - **Context:** a merge to `main` is a deploy (D-050). In experiment 4 an api digest of 64 zeros passed every check, and class 4 of D-038 relied on a person comparing renders and digests.
 - **Decision:** a job in `pr.yml`, `render diff (Helm chart)`, with its logic in `scripts/render_diff.py`. If the chart didn't change, it stops after one `git diff`. Otherwise it:
   1. **Renders the chart before and after the merge** and writes the diff to the job summary. It uses Argo CD's own settings from `deploy/argocd/application.yaml` on `main`, because the defaults leave out the smoke hook that Argo CD runs. No secret is involved: the connection string is the fake one CI already uses.
@@ -1143,3 +1145,11 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
 - **Untested:** everything live: the scrape through the new policy, the series in the workspace, and an alert firing in Azure. Planned evidence: after the apply, query `argocd_app_info` in the workspace; then a failed sync (asked separately, like experiment 4) and the alert's Fired/Resolved.
 
 - **Label case (2026-12-18, verified after the scrape went live):** Argo CD exports lowercase values (`sync_status="synced"`, `health_status="healthy"`, `phase="succeeded"`). The rules first compared with `Synced`, `Failed` and so on, so the state rule would have fired for a healthy app and the failure rule never. Fixed before the rule group was applied: every match is case-insensitive (`(?i)`), with tests in the live form. The scrape itself works: `argocd_app_info` and `up` for the controller are in the workspace.
+
+## D-049 addendum: the kustomize files are removed (2026-12-18)
+- **Context:** after the Helm cutover the kustomize files stayed as an undo path. Experiment 4 proved rollback by `git revert`, so the undo was no longer needed. Kept files could also be applied by mistake, which would undo the chart and roll back the images.
+- **Decision:** remove every file whose objects the chart renders with Argo CD's values (checked against `helm template` and the live tracking ids). Keep the four objects the chart doesn't render, as stand-alone files carrying their live labels, so `kubectl apply -f` changes nothing: the namespace, both SecretProviderClasses and the Envoy PodMonitor. `experiments/` stays.
+- **Alternatives:** keep them marked "do not apply" (a mistaken apply stays possible, and they drift from live). Move the four objects into the chart (changes the render, gives Argo CD the SecretProviderClasses, and the PodMonitor would still be outside Argo CD's project).
+- **Consequences:** going back to kustomize needs git history (last commit with the files: `34c2e2c`). The way back from Argo CD to Helm is the `--take-ownership` command in `deploy/helm/README.md`.
+- **Evidence (verified 2026-12-18):** the chart renders byte-identically before and after, and `kubectl diff -f` on each of the four kept files shows no difference from the live objects.
+- **Stale:** CLAUDE.md class 3 and the repo layout still name the removed folders; the owner edits CLAUDE.md (proposed in the PR).

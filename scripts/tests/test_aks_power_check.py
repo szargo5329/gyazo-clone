@@ -31,7 +31,7 @@ def test_apply_commands_match(command):
     [
         "terraform plan -out=tfplan",
         "terraform -chdir=infra/terraform/envs/dev validate",
-        "kubectl apply -k deploy/manifests",
+        "kubectl apply -k deploy/edge",
         "gh workflow run build.yml",
         "git log --grep apply",
         "terraform fmt | grep apply",

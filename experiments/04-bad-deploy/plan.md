@@ -1,6 +1,6 @@
 # Experiment 4: bad deploy and rollback (M6)
 
-Status: **run 2026-12-17, except the self-heal step: [results.md](results.md).** The rest is the plan as written before the run. Success criterion 4 and the M6 acceptance in `docs/spec.md` ("Git commit →
+Status: **run 2026-12-17: [results.md](results.md).** The self-heal step ran separately, later that day. The rest is the plan as written before the run. Success criterion 4 and the M6 acceptance in `docs/spec.md` ("Git commit →
 synced deploy; rollback documented"). Written 2026-12-17 UTC at main `79f7daf`, before any run.
 
 Since 2026-12-17 a merge to `main` is a deploy: Argo CD applies it. This experiment merges a good

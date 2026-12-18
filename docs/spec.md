@@ -367,7 +367,7 @@ Known gaps:
 | `helm upgrade` and `helm rollback` have not been run, and Argo CD replaced both on 2026-12-17 (D-050). A deploy by merge and a rollback by `git revert` are now verified instead ([experiment 4](../experiments/04-bad-deploy/results.md)). Proposed: close this gap. | owner signs off M5 | M5 sign-off |
 | The api restart fix is not measured: re-run experiment 1a (api pod delete). A shorter gap is still expected (D-049). | orchestrator runs it; owner approves | M5 close, else M9 known gaps |
 | Three old ConfigMaps are still in the cluster (two `appinsights-<hash>`, one `worker-ai-<hash>`). | orchestrator; owner approves the deletion | M6 close, after the first deploy by merge |
-| Undo to kustomize and an install on a new cluster are untested. The old kustomize files stay in the repo for the undo, marked "do not apply". | orchestrator | M6 close: remove the files. Experiment 4 proved rollback by `git revert` on 2026-12-17, so this can go ahead |
+| ~~Undo to kustomize and an install on a new cluster are untested.~~ **Closed 2026-12-18:** the kustomize files were removed (last commit with them: `34c2e2c`); rollback is `git revert` (experiment 4). Still in `deploy/manifests`, applied by file: the namespace, both SecretProviderClasses, the Envoy PodMonitor and `experiments/`. An install on a new cluster stays untested. | orchestrator | Closed; new-cluster install re-targeted to M9 (teardown and rebuild) |
 | ~~How ArgoCD gets the App Insights connection string is undecided.~~ **Closed 2026-12-17:** option A, a ConfigMap made outside git (D-050). | owner decided | Closed |
 | ~~CLAUDE.md described `kubectl apply -k` as the pre-approved way to deploy the app.~~ **Closed 2026-12-17:** the owner agreed to narrow classes 3 and 4 (D-050). | owner decided | Closed |
 | The milestone explainer `docs/learning/m5.md` is not written. | tutor | M5 close |
@@ -384,13 +384,13 @@ Known gaps:
 | Gap | Owner | Close by |
 |---|---|---|
 | ~~No deploy has been triggered by a merge yet; rollback is untested.~~ **Closed 2026-12-17** (experiment 4). | orchestrator | Closed |
-| Self-heal is untested: that step of experiment 4 was not run. | orchestrator; owner has to allow the command | M6 close |
-| A pinned image digest that doesn't exist passes every required check (experiment 4). **In review (D-051):** a CI job that looks for the digest in the build run's log or in `main`'s history. It doesn't ask the registry, and it isn't a required check yet. | orchestrator; owner decides on "required" | M6 close |
-| CI doesn't open image-bump PRs yet; the token choice is open (D-050). | owner decides | M6 close |
+| ~~Self-heal is untested.~~ **Closed 2026-12-17:** a manual change was undone in 0.68 s, without a restart (experiment 4, section 9). | orchestrator | Closed |
+| A pinned image digest that doesn't exist passes every *required* check (experiment 4). **Live since 2026-12-17 (#102, D-051):** a CI job that looks for the digest in the build run's log or in `main`'s history. It doesn't ask the registry, and it isn't a required check yet. | orchestrator; owner decides on "required" | M6 close |
+| CI doesn't open image-bump PRs yet. **Postponed by the owner (2026-12-17):** a GitHub App is the chosen way (approved, not created). Until then the orchestrator edits the digests by hand, so deploys are automatic only from the reviewed merge on. | owner creates the app; orchestrator | M9, before the README and demo |
 | Nobody is alerted when a sync or its smoke test fails. | orchestrator proposes, owner decides | M6 close |
 | Argo CD's egress is unrestricted, and the `default` AppProject stays permissive. | orchestrator | M9 known gaps |
 | Helm's release Secret and old ConfigMaps still hold the connection string (an identifier, not a password). | owner approves the deletion | M6 close |
-| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **In review (D-051):** a CI job that writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. | orchestrator | M6 close |
+| Class 4 has no mechanical backstop: it relies on the reviewer comparing renders and digests. **Reduced 2026-12-17 (#102, D-051):** a CI job writes the render diff to the job summary and says whether only digests changed. It informs; the reviewer still decides. Not yet seen on a real deploy PR. | orchestrator | Next digest PR |
 | The "stop if the diff shows anything else" step is a written rule only, and it was not followed once (D-050). | orchestrator | M6 close: script the comparison, or accept it with a reason |
 | The Argo CD UI has no login: anyone who can port-forward can read it, including the old copy of the connection string. There is no public address. | orchestrator | M9 known gaps |
 | ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
