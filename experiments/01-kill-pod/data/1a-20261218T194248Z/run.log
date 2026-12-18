@@ -1,0 +1,70 @@
+NAME                     READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                                                                                             SELECTOR
+deployment.apps/api      1/1     1            1           21d   api          acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:55803342b68c95a1743eae2258a476a09c415dfc8ab88b5dc842479a5a6e10c0      app.kubernetes.io/name=gyazo-api
+deployment.apps/worker   1/1     1            1           21d   worker       acrgyazodevpx0x8.azurecr.io/gyazo-worker@sha256:f910cc3bf40f07ec30f651a834e48849f5dd1e63e7317a64fbeeb723ea1adcff   app.kubernetes.io/name=gyazo-worker
+
+NAME                          READY   STATUS      RESTARTS   AGE   IP             NODE                             NOMINATED NODE   READINESS GATES
+pod/api-78d767d896-vkb8c      1/1     Running     0          15m   10.244.0.87    aks-system-37964184-vmss00000d   <none>           <none>
+pod/smoke-postsync-2xp6j      0/1     Completed   0          11m   10.244.0.106   aks-system-37964184-vmss00000d   <none>           <none>
+pod/worker-5b85cd8d94-zv8v6   1/1     Running     0          15m   10.244.0.200   aks-system-37964184-vmss00000d   <none>           <none>
+19:42:57 api preStop/grace/startup period/readiness period: 15 45 1 10 (chart preStopSleepSeconds=15)
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests      Limits
+  --------           --------      ------
+  cpu                2472m (64%)   40252m (1042%)
+  memory             4736Mi (40%)  68370720Ki (566%)
+  ephemeral-storage  368Mi (0%)    2944Mi (5%)
+  hugepages-1Gi      0 (0%)        0 (0%)
+  hugepages-2Mi      0 (0%)        0 (0%)
+19:43:01 cpu free (allocatable - requests): 1388m
+19:43:03 cronjob/load-steady image: acrgyazodevpx0x8.azurecr.io/gyazo-smoke@sha256:7612eb039f5b8c1091b4accf4ee6f6457432c664a7adf755faae503d535d4f70
+19:43:11 Argo CD gyazo: Synced/Healthy/Succeeded
+19:43:14 restarts before: api 0, worker 0
+19:43:15 clock skew, local minus site (node clock): -193 ms, measurement error +-105 ms
+19:43:15 633 min to the 06:17 UTC nightly stop (Logic App, D-052)
+19:43:15 last scheduled aks-power run: 2026-12-18T12:36:15Z
+19:43:17 pre-flight ok
+19:43:18 run 1a-20261218T194248Z at commit cb4d96334055cea168c24cf7759fd3b012f05a57; approval: Owner chose 'Yes, run it (Recommended)' for experiment 1a re-run in chat, 2026-12-18 ~18:50 UTC
+19:43:21 images: api sha256:55803342b68c, worker sha256:f910cc3bf40f
+19:43:21 raw api logs (not for the repo): C:/Users/user/AppData/Local/Temp/claude/2ff15d69a0a9f801/e16677dc-2f55-45ec-9ce8-281e64b36920/scratchpad
+19:43:21 creating load Job load-steady-1797623001
+19:43:24 ok: load pod started
+19:46:33 ok: baseline t >= 185s
+rows=398 views=379 failed=0 429s=0 aborted=0
+19:46:37 T_kill 2026-12-18T19:46:35.615Z local (delete returned after 1336 ms; skew -193 ms, so T on the node clock is 19:46:35). Predicted, node clock: failures (if any) sent 19:46:37-19:46:41 only; new pod Ready by 19:46:44; old pod SIGTERM ~19:46:50, gone by 19:46:55
+19:46:44 ok: replacement api pod Ready
+19:46:44 new api pod api-78d767d896-ls422 Ready
+19:46:55 ok: old api pod api-78d767d896-vkb8c gone
+api-78d767d896-ls422 created=2026-12-18T19:46:37Z PodReadyToStartContainers=2026-12-18T19:46:38Z Initialized=2026-12-18T19:46:37Z Ready=2026-12-18T19:46:41Z ContainersReady=2026-12-18T19:46:41Z PodScheduled=2026-12-18T19:46:37Z  restarts=0 node=aks-system-37964184-vmss00000d
+19:46:57 worker restarts now: 0
+19:51:30 ok: load Job ended
+19:51:36 load Job load-steady-1797623001 ended: SuccessCriteriaMet,Complete; exit code 0
+19:52:35 PromQL totals over the last 584s
+19:52:49 --- timeline (T = 2026-12-18T19:46:35.615Z, local clock; watch times are receive times)
+old pod: deletionTimestamp seen T+1.3 s; DELETED T+17.4 s
+new pod api-78d767d896-ls422: first seen T+1.4 s; first Ready=True T+5.3 s
+T-192.2 s ADDED api-78d767d896-vkb8c r=true s=true t=false
+T+1.3 s MODIFIED api-78d767d896-vkb8c r=false s=true t=true
+T+2.5 s MODIFIED api-78d767d896-vkb8c r=false s=true t=true | api-78d767d896-ls422 r=false s=false t=false
+T+5.3 s MODIFIED api-78d767d896-vkb8c r=false s=true t=true | api-78d767d896-ls422 r=true s=true t=false
+T+17 s MODIFIED api-78d767d896-ls422 r=true s=true t=false
+19:52:49 --- cluster-side T: old pod deletionTimestamp minus 45 s grace (API server clock, 1 s) and Killing events
+deletionTimestamp 2026-12-18T19:47:22Z -> delete at 19:46:37 (local T 19:46:35, node-clock T 19:46:35)
+2026-12-18T19:46:37Z 2026-12-18T19:46:37Z Pod/api-78d767d896-vkb8c Stopping container api
+19:52:49 --- failed rows (T+ is the send time on the node clock, minus T on the node clock = local T - skew)
+T+2.664 s view 386 503 -
+T+3.164 s view 387 503 -
+T+3.664 s view 388 503 -
+T+4.164 s view 389 503 -
+19:52:50 clock skew at the end: 103 119 (ms, error ms; at the start: -193)
+19:52:50 --- load.py summary (experiments/01-kill-pod/data/1a-20261218T194248Z.csv)
+# load.py target=view duration=480.0 get_rps=2.0 upload_interval=10.0 burst=0 image_px=64
+# seed: total=1 ok=1 [201=1] p50_ms=186.2 p95_ms=186.2 max_ms=186.2
+# view: total=960 ok=956 [302=956 503=4] p50_ms=13.2 p95_ms=30.8 max_ms=350.6
+# upload: total=47 ok=47 [201=47] p50_ms=56.0 p95_ms=107.2 max_ms=249.2
+# verify_status: total=48 ok=48 [200=48] p50_ms=11.2 p95_ms=16.1 max_ms=20.2
+# verify_view: total=48 ok=48 [302=48] p50_ms=11.2 p95_ms=15.3 max_ms=34.5
+# failure window: t=193.258..195.259 duration_s=2.001 failed_requests=4
+# data check: PASS (failed verify rows=0)
+19:52:51 hygiene check done; still run gitleaks on the staged diff before committing
+19:52:52 finished with exit code 0; data in experiments/01-kill-pod/data/1a-20261218T194248Z.csv and experiments/01-kill-pod/data/1a-20261218T194248Z. Take the dashboard screenshots now (README rule P5).

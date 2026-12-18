@@ -1,0 +1,138 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "kube_pod_status_ready",
+          "cluster": "aks-gyazo-dev",
+          "condition": "true",
+          "instance": "ama-metrics-ksm.kube-system.svc.cluster.local:8080",
+          "job": "kube-state-metrics",
+          "microsoft.amwresourceid": "/subscriptions/564d0e75-b821-4c95-bcab-325846cbb223/resourcegroups/rg-gyazo-dev/providers/microsoft.monitor/accounts/amw-gyazo-dev",
+          "microsoft.resourcegroupname": "rg-gyazo-dev",
+          "microsoft.resourceid": "/subscriptions/564d0e75-b821-4c95-bcab-325846cbb223/resourcegroups/rg-gyazo-dev/providers/microsoft.containerservice/managedclusters/aks-gyazo-dev",
+          "microsoft.resourcetype": "microsoft.containerservice/managedclusters",
+          "microsoft.subscriptionid": "564d0e75-b821-4c95-bcab-325846cbb223",
+          "namespace": "gyazo",
+          "pod": "api-78d767d896-ls422",
+          "uid": "d59880c1-eb30-4e1b-ac0d-cee612dd142c"
+        },
+        "values": [
+          [
+            1797623238,
+            "1"
+          ],
+          [
+            1797623268,
+            "1"
+          ],
+          [
+            1797623298,
+            "1"
+          ],
+          [
+            1797623328,
+            "1"
+          ],
+          [
+            1797623358,
+            "1"
+          ],
+          [
+            1797623388,
+            "1"
+          ],
+          [
+            1797623418,
+            "1"
+          ],
+          [
+            1797623448,
+            "1"
+          ],
+          [
+            1797623478,
+            "1"
+          ],
+          [
+            1797623508,
+            "1"
+          ],
+          [
+            1797623538,
+            "1"
+          ],
+          [
+            1797623568,
+            "1"
+          ]
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "kube_pod_status_ready",
+          "cluster": "aks-gyazo-dev",
+          "condition": "true",
+          "instance": "ama-metrics-ksm.kube-system.svc.cluster.local:8080",
+          "job": "kube-state-metrics",
+          "microsoft.amwresourceid": "/subscriptions/564d0e75-b821-4c95-bcab-325846cbb223/resourcegroups/rg-gyazo-dev/providers/microsoft.monitor/accounts/amw-gyazo-dev",
+          "microsoft.resourcegroupname": "rg-gyazo-dev",
+          "microsoft.resourceid": "/subscriptions/564d0e75-b821-4c95-bcab-325846cbb223/resourcegroups/rg-gyazo-dev/providers/microsoft.containerservice/managedclusters/aks-gyazo-dev",
+          "microsoft.resourcetype": "microsoft.containerservice/managedclusters",
+          "microsoft.subscriptionid": "564d0e75-b821-4c95-bcab-325846cbb223",
+          "namespace": "gyazo",
+          "pod": "api-78d767d896-vkb8c",
+          "uid": "d9092da6-fe45-4b19-a63c-170a18d9ab8a"
+        },
+        "values": [
+          [
+            1797622908,
+            "1"
+          ],
+          [
+            1797622938,
+            "1"
+          ],
+          [
+            1797622968,
+            "1"
+          ],
+          [
+            1797622998,
+            "1"
+          ],
+          [
+            1797623028,
+            "1"
+          ],
+          [
+            1797623058,
+            "1"
+          ],
+          [
+            1797623088,
+            "1"
+          ],
+          [
+            1797623118,
+            "1"
+          ],
+          [
+            1797623148,
+            "1"
+          ],
+          [
+            1797623178,
+            "1"
+          ],
+          [
+            1797623208,
+            "1"
+          ]
+        ]
+      }
+    ],
+    "resultType": "matrix"
+  },
+  "status": "success"
+}

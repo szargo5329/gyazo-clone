@@ -1,6 +1,7 @@
 # Experiment 1: kill pod — results
 
-Status: **run 2026-11-29 (UTC), written up.** Plan: [plan.md](plan.md). Method: D-035.
+Status: **run 2026-11-29 (UTC), written up; one 1a re-run after D-049 on 2026-12-18, written up in
+[Re-run after D-049](#re-run-after-d-049-2026-12-18) at the end.** Plan: [plan.md](plan.md). Method: D-035.
 
 Label every claim **verified** (command output, CSV, run ID), **design-verified** or
 **untested**. Raw CSVs go in `data/` (no keys, no image IDs). Worker logs contain image
@@ -390,3 +391,234 @@ instead of Envoy's 503s.
 | 7 | `load.py`: poll each upload's status during the run so `ready_after_s` measures processing time, not time to the end-of-run check. | orchestrator (`app/` change, needs `/security-review`) | Before experiment 3 (saturate queue) |
 | 8 | Worker-kill method: scale the worker up only after the 8th upload row; to test idempotency, interrupt a job mid-processing (an uncatchable kill, not a pod delete, since even a force delete sent SIGTERM). Ask the researcher why the force delete still sent SIGTERM. | orchestrator; owner approves the run | Next worker experiment (experiment 3, M4) |
 | 9 | ~~Confirm the plan section 5.3 clean-up and record its output.~~ **Closed 2026-11-29 (verified):** after the owner's "Yes, clean up", api and worker 1/1, `kubectl diff -k deploy/manifests` empty (exit 0), load templates and NetworkPolicy `load` deleted, `/healthz` 200; output in section 1. | orchestrator; owner approves the delete | Closed |
+
+## Re-run after D-049 (2026-12-18)
+
+Plan: [plan.md, "Re-run after D-049"](plan.md#re-run-after-d-049-2026-12-18). One run, as the
+owner approved. Run id `1a-20261218T194248Z`. CSV:
+[`data/1a-20261218T194248Z.csv`](data/1a-20261218T194248Z.csv); everything else is in
+[`data/1a-20261218T194248Z/`](data/1a-20261218T194248Z/).
+
+**Summary.** With the 15 s preStop and the 1 s startup probe, deleting the only api pod
+cost **4 failed requests in one 2.0 s window** (before: 5–6 failed requests in 2.5 s). The
+replacement was **Ready 4 s after it was created** (before: about 12 s). The old pod's stop
+cost nothing: it kept serving until the replacement was Ready, got SIGTERM 15 s after the
+kill began, and exited with code 0. All four failures were Envoy `503 UF` (connection
+refused) to the **new** pod's IP, sent before uvicorn listened there. That confirms the
+panic-mode model: Envoy spread requests over both pods while neither was Ready, and the
+not-listening one refused them. No data was lost: 47 of 47 uploads plus the seed verified,
+and the worker never restarted. The remaining gap is the replacement's start-up time
+(about 1.8 s), not the old pod's stop.
+
+### How every number below was produced
+
+All from the archived files, run from `experiments/01-kill-pod/data/` (verified):
+
+```bash
+C=1a-20261218T194248Z.csv; R=1a-20261218T194248Z
+grep '^# ' $C                                              # load.py summary lines
+awk -F, '!/^#/ && $1!="ts" && $8=="0"' $C                  # the failed rows
+awk -F, '!/^#/ && $1!="ts" && $2>=191.5 && $2<=197' $C     # rows around the window
+awk -F, '!/^#/ && $1!="ts" && $3=="view" && $8=="1" && ($2<192.258 || $2>196.259) {print $7}' $C \
+  | sort -n                                                # GET p50/p95 outside the window ±1 s
+jq -c 'select(.start_time >= "2026-12-18T19:46:35" and .start_time <= "2026-12-18T19:46:56")
+  | [.start_time, .method, .path, .response_code, .response_flags, .upstream_host]' $R/envoy-access-window.jsonl
+cat $R/envoy-access-window-counts.txt                      # Envoy codes, flags, upstream per host
+jq -r --argjson t 1797623195615 '"\((.rx-$t)/1000) \(.ev) \(.name) \(.c.state) \(.cond)"' $R/pods-watch.jsonl
+cat $R/api-lifecycle.txt $R/events-gyazo.tsv $R/api-pod-conditions.txt $R/run.log $R/end-state.txt
+for f in $R/promql-total-*.json; do jq -c '[.data.result[] | [.metric, .value[1]]]' $f; done
+```
+
+`1797623195615` is T_kill on the orchestrator's clock in ms (`date -u -d 2026-12-18T19:46:35.615Z
++%s%3N`). Times marked [node] are converted with the skew measured in the pre-flight
+(local − node = −193 ms), so **T on the node clock is 19:46:35.808**. Times relative to T
+that compare two local times (watch receive times) need no conversion.
+
+### 1. Run log
+
+| Item | Value | Source |
+|---|---|---|
+| Owner approval | "Owner chose 'Yes, run it (Recommended)' for experiment 1a re-run in chat, 2026-12-18 ~18:50 UTC" (the orchestrator's record of the chat answer) | `run.log` |
+| Run | `1a-20261218T194248Z`, started 19:43:18 UTC by the orchestrator (`rerun-1a.sh run`, exit 0) | `run.log` |
+| Commit | `cb4d963` (branch `exp/1a-rerun`, on top of main 620e0c6) | `run.log` |
+| Images | api `gyazo-api@sha256:55803342…` (#112), worker `gyazo-worker@sha256:f910cc3b…` (#112), load `gyazo-smoke@sha256:7612eb03…` | `run.log`, `events-gyazo.tsv` |
+| Load Job | `load-steady-1797623001`, created 19:43:23, Complete 19:51:29, exit code 0 | `events-gyazo.tsv`, `run.log` |
+| Pods | old `api-78d767d896-vkb8c` (10.244.0.87), new `api-78d767d896-ls422` (10.244.0.164) | `pods-watch.jsonl` |
+| Load templates | applied by the orchestrator before the run (D-038 class 3, orchestrator-reported); still present at 20:05 UTC, all three CronJobs suspended, NetworkPolicy `load` in place (read-only `kubectl get`, verified) | — |
+
+Pre-flight, from `run.log` (verified): api settings `15 45 1 10` (preStop, grace, startup
+period, readiness period), 1388m CPU free, `load-steady` on the chart's smoke digest, Argo CD
+`Synced/Healthy/Succeeded`, restarts before api 0 / worker 0, skew −193 ms (±105 ms), 633 min
+to the 06:17 UTC stop, the day's `aks-power` cron already ran (12:36 UTC). Baseline gate at
+19:46:33: `rows=398 views=379 failed=0 429s=0 aborted=0`. No abort criterion was hit.
+
+### 2. Timeline
+
+T = 19:46:35.615 local = **19:46:35.808 node**. [csv]/[envoy]/[log] use the node clock
+(ms); [k8s] is the API server, 1 s resolution, truncated; [watch] is the local receive time.
+
+| Event | Time | T+ (s) |
+|---|---|---|
+| T_kill, just before `kubectl delete` [local] | 19:46:35.615 | 0 |
+| Old pod's `deletionTimestamp` seen [watch]; old endpoint `ready=false serving=true terminating=true` [watch] | — | 1.32; 1.3 |
+| `kubectl delete` returned [local] | — | 1.336 |
+| `Killing` event, old pod [k8s]; `deletionTimestamp` 19:47:22 − 45 s grace [k8s] | 19:46:37; 19:46:37 | 1.2–2.2 |
+| Replacement created and scheduled [k8s]; first seen [watch] | 19:46:37 | 1.44 |
+| Container started, `PodReadyToStartContainers` [k8s] | 19:46:38 | 2.2–3.2 |
+| New endpoint in the slice, `ready=false serving=false` [watch] | — | 2.5 |
+| First failed request sent: `503 UF` to 10.244.0.164 [csv, envoy] | 19:46:38.472 | 2.664 |
+| Startup probe failed ×2, connection refused [k8s event] | 19:46:38–39 | — |
+| Last failed request sent [csv] | 19:46:39.972 | 4.164 |
+| uvicorn `Uvicorn running` on the new pod [log] | 19:46:40.247 | 4.439 |
+| First success after the window, **served by the old pod** 10.244.0.87 [csv, envoy] | 19:46:40.473 | 4.665 |
+| Startup probe `/healthz` 200, new pod [log] | 19:46:40.904 | 5.096 |
+| First `/readyz` 200, new pod [log] | 19:46:41.131 | 5.323 |
+| Last request to the old pod [envoy] | 19:46:40.974 | 5.166 |
+| New pod `Ready` [k8s]; seen [watch]; new endpoint `ready=true` [watch] | 19:46:41 | 5.33; 5.3 |
+| First request served by the new pod (66 ms) [envoy, csv] | 19:46:41.473 | 5.665 |
+| Old pod `Shutting down` (SIGTERM) [log] | 19:46:52.171 | 16.363 |
+| Old pod `Finished server process` [log]; container exit code 0, `Completed`, finishedAt 19:46:52 [watch] | 19:46:52.273 | 16.465 |
+| Old endpoint gone from the slice [watch] | — | by 17.0 |
+| Old pod `DELETED` [watch] | — | 17.42 |
+| New pod restarts at the end [end-state] | 0 | — |
+
+**The delete took effect about 1.3 s after T_kill, not 0.2–0.6 s as planned (verified,
+three independent sources):** kubectl returned after 1.336 s, the watch saw the deletion at
+T+1.32, and the old pod's SIGTERM came at 19:46:52.171, which is the 15 s preStop after
+19:46:37.17 [node]. So kubectl.exe on Windows spent about 1.3 s before the API server
+handled the delete. **Relative to the actual delete** (about T+1.3 s): failures at +1.3 to
++2.8 s, new uvicorn listening at +3.1 s, Ready at +4.0 s, SIGTERM at +15.0 s.
+
+GET results around the kill, one character per 0.5 s send slot from T−2 s (as in section 2;
+`.` = 302, `X` = 503; o/n = the pod Envoy picked, from the access log):
+
+```
+        T-2   T_kill T+2   T+4   T+6   T+8        Ready at
+1a-R    ....  ....  .XXX  X...  ....  ....       T+5.3
+        oooo  oooo  onnn  noon  nnnn  nnnn
+```
+
+Envoy picked the new pod for the four requests from 19:46:38.473 to 19:46:39.973 (all
+refused), the old pod for the next two (19:46:40.474 and .974, both 302), and the new pod
+for everything from 19:46:41.473 on. The old pod therefore kept serving through the window;
+the 2.0 s window comes from four picks of the new pod in a row.
+
+### 3. Client-side numbers
+
+```
+== 1a-R (1a-20261218T194248Z.csv)
+# load.py target=view duration=480.0 get_rps=2.0 upload_interval=10.0 burst=0 image_px=64
+# seed: total=1 ok=1 [201=1] p50_ms=186.2 p95_ms=186.2 max_ms=186.2
+# view: total=960 ok=956 [302=956 503=4] p50_ms=13.2 p95_ms=30.8 max_ms=350.6
+# upload: total=47 ok=47 [201=47] p50_ms=56.0 p95_ms=107.2 max_ms=249.2
+# verify_status: total=48 ok=48 [200=48] p50_ms=11.2 p95_ms=16.1 max_ms=20.2
+# verify_view: total=48 ok=48 [302=48] p50_ms=11.2 p95_ms=15.3 max_ms=34.5
+# failure window: t=193.258..195.259 duration_s=2.001 failed_requests=4
+# data check: PASS (failed verify rows=0)
+```
+
+| Run | GETs total / failed | Uploads total / failed | Failure windows (duration s, failed requests) | Error type | GET p50 / p95 ms outside the window | Data check |
+|---|---|---|---|---|---|---|
+| 1a-1…3 (2026-11-29) | 960 / 5 each | 47 / 0–1 | 1 window: 2.5 s, 5–6 | 503 (one `ReadTimeout`) | 12.3–12.6 / 24.9–28.9 | PASS |
+| **1a-R** | 960 / 4 | 47 / 0 | 1 window: **2.001 s, 4** | 4× view 503 (`UF`) | 13.2 / 30.6 (n=951) | PASS (48/48) |
+
+The first request on the new pod took 66 ms (before: 196–467 ms). It came after the pod's
+first `/readyz`, which had already fetched the storage token (design-verified inference).
+`ready_after_s` was 10.7–479.8 s; as in section 3 that is time to the end-of-run check, not
+processing time.
+
+### 4. PromQL evidence
+
+Instant totals over the last 584 s at 19:52:35 (Job created 19:43:23, so the whole run),
+from `promql-total-*.json` (verified). `increase()` extrapolates, hence the fractions.
+
+| Query | Result |
+|---|---|
+| Edge `sum by (class) (increase(envoy_http_downstream_rq_xx{…https-10443}[584s]))` | 2xx 99.9, 3xx 1033.9, 4xx 0, **5xx 4.11** |
+| api `sum by (status_class) (increase(http_requests_total{namespace="gyazo"}[584s]))` | 2xx 52.8, 3xx 1065.6, 4xx 0, **no 5xx series** |
+| `sum by (result) (increase(worker_jobs_total[584s]))` | ok 50.8; error, poison, invalid, malformed, deleted 0 |
+| api 5xx ratio (range) | empty result: no 5xx series |
+| `min_over_time(kube_deployment_status_replicas_available{deployment="api"}[1m])` (range) | 1 at every 30 s step: the 4 s gap is invisible at this resolution |
+| `kube_pod_status_ready{condition="true", pod=~"api-.*"}` (range) | only the value 1 for both pods: same blind spot |
+
+The edge saw the 4 failures (4.11 against 4 in the CSV); the api saw none, as in 2026-11-29.
+One unexplained difference: the api counted about 53 2xx against the edge's about 100 (the
+CSV has 48 uploads with 201, including the seed, and 48 status checks with 200 = 96). The 3xx
+totals agree within about 3 %. Not investigated here (untested; follow-up 5).
+
+No dashboard screenshots are archived with this run (the script does not take them; README
+rule P5 is open for this run).
+
+### 5. Recovery time
+
+| Measure | 2026-11-29 (min / median / max) | 1a-R | Source |
+|---|---|---|---|
+| Client failure window (s) | 2.5 / 2.5 / 2.5 | **2.001** | csv |
+| Failed requests | 5 / 5 / 6 | **4** | csv |
+| T_kill → first failure (s) | 1.6 / 1.9 / 2.1 | 2.664 (about 1.3 from the actual delete) | local→csv |
+| Replacement created → Ready (s, both [k8s]) | 11 / 12 / 12 (02:10:54→02:11:06, 02:29:20→02:29:32, 02:42:36→02:42:47) | **4** (19:46:37→19:46:41) | k8s |
+| T_kill → Ready (s) | 12.2 / 12.7 / 12.7 | **5.3** (about 4.0 from the actual delete) | watch / k8s |
+| New pod listening → Ready (s) | 8.5–9.3 (1a-2 only: uvicorn running 02:29:23.50, Ready 02:29:32, first `/readyz` 200 02:29:32.79) | **0.9** (19:46:40.247 → first `/readyz` 200 at 41.131, Ready seen 41.14 [node]) | log, watch |
+
+Created → Ready is the fairest comparison, because both ends come from the API server's clock
+in both runs.
+
+### 6. Verdict
+
+Using the plan's pre-registered rules, including "partially confirmed" for outcomes between
+the predicted and the refuted ranges.
+
+| ID | Prediction (short) | Result | Evidence |
+|---|---|---|---|
+| H1a-R.1 | ≤ 4 failed requests (1–3 expected), each window ≤ 1.0 s, all sent T+1.5–6 s | **Partially confirmed.** 4 failed requests (exactly 4 is listed as partial) in one window of 2.001 s (over 1.0 s and under 2.5 s: partial). All sent T+2.664–4.164 s, inside the range. Refutation criteria (≥ 5 failures, a window ≥ 2.5 s) not met. The window is long because Envoy picked the new pod four times in a row; the old pod served the next two requests, so a pod was serving throughout. | csv summary and failed rows, Envoy access log (verified) |
+| H1a-R.2 | No failure sent T+12–20 s if Ready ≤ T+10 s | **Confirmed.** Ready at T+5.3 s; no failure after T+4.164 s; Envoy sent nothing to the old pod after 19:46:40.974 (T+5.17), 11 s before its SIGTERM. | csv, Envoy access log (verified) |
+| H1a-R.3 | Every failure an Envoy 503 `UF` to the new pod's IP; no timeout | **Confirmed.** 4 of 4: `503`, flag `UF`, `upstream_host` 10.244.0.164:8000 (the new pod), details `remote_connection_failure`, `delayed_connect_error: Connection refused`, duration 0 ms, all sent before the new uvicorn listened (19:46:40.247). No `UH`, no 503 without an upstream, no `ReadTimeout`. **The panic-mode model holds:** Envoy routed to not-Ready endpoints when none was Ready, the old (terminating) and the new (not yet listening) alike. | `envoy-access-window.jsonl`, `envoy-access-window-counts.txt` (verified) |
+| H1a-R.4 | Delete → Ready 4–9 s; first `/readyz` ≤ 2 s after the first startup `/healthz` 200 | **Confirmed.** T → Ready 5.3 s (about 4.0 s from the actual delete; created → Ready 4 s). First startup `/healthz` 200 at 19:46:40.904, first `/readyz` 200 at 19:46:41.131: **0.23 s**. So the kubelet ran the readiness probe right after the startup probe passed (the D-049 claim, now verified). | watch, k8s conditions, api log (verified) |
+| H1a-R.5 | Killing at T+0–1 s; `Shutting down` T+15–16.5 s; exit 0 by T+18 s; `DELETED` by T+20 s; endpoint order as modelled | **Partially confirmed.** `Shutting down` at T+16.363 s, exit code 0 (`Completed`, finishedAt 19:46:52), `DELETED` at T+17.42 s, no SIGKILL. EndpointSlice: old `terminating` at T+1.3 s (≤ 1.5), new endpoint at T+2.5 s (≤ 3), new `ready=true` at T+5.3 s (with the condition), old endpoint gone by T+17.0 s (≤ 20). Only the `Killing` event, at 19:46:37 = T+1.2–2.2 s, is outside its predicted T+0–1 s, because the delete reached the API server about 1.3 s after T_kill (section 2). No refutation criterion met. | api log, watch, events (verified) |
+| H1a-R.6 | No data loss, worker unaffected, no 429 | **Confirmed.** `data check: PASS`, Job exit code 0, 47/47 uploads 201 plus the seed, 48/48 status and view checks; worker restarts 0 before and after; `worker_jobs_total` non-ok 0; no 429. | csv, `run.log`, `end-state.txt`, PromQL (verified) |
+| H1a-R.7 | api no 5xx; edge 5xx ≈ CSV count ±2 | **Confirmed.** api: no 5xx series. Edge: 5xx increase 4.11 against 4 in the CSV. | `promql-total-*.json` (verified) |
+
+How the model's steps compared (verified from the timeline): step 1, no failures while only
+the old pod existed (it served until T+5.17); step 2, new endpoint at T+2.5 s (predicted 2–3)
+and its requests refused; step 3, uvicorn listening at T+4.44 s (predicted 4.2–4.6); step 4,
+Ready at T+5.3 s (predicted 5–8); step 5, SIGTERM at T+16.4 s with no traffic going there.
+The only miss is the split: about half of the pre-listen requests were expected to go to the
+new pod (1–3 failures), and all four did. With an even split the chance of 4 out of 4 is
+1 in 16. One run can't tell bad luck from a bias in Envoy's least-request choice (untested).
+
+### 7. Lessons
+
+- **The preStop moved the outage from the old pod to the new one** (verified). Before, the
+  old uvicorn exited about 1 s after the delete and nothing listened. Now the old pod serves
+  until the replacement is Ready, and its stop costs nothing (H1a-R.2, R.5).
+- **The startup probe fixed recovery, not the gap** (verified). Ready now comes 0.9 s after
+  uvicorn listens (before: 8.5–9.3 s), so created → Ready went from 12 s to 4 s. The
+  client window barely changed (2.5 → 2.0 s, 5–6 → 4 failures), because the remaining
+  failures happen *before* the new pod listens, and readiness can't help with that while
+  Envoy is in panic mode (results section 6, now confirmed by `UF` to the new pod's IP).
+- **The last gap is Envoy picking a pod that isn't listening yet** (verified effect;
+  mechanism verified from the flags). A retry on connect failure would send each refused
+  request to the other host, which was still serving: design-verified that this would
+  remove the window. `connect-failure` retries are safe for uploads too, because the request
+  never reached the api. A second replica would also close it, at a cost.
+- **kubectl on Windows is slow to act** (verified): the delete reached the API server about
+  1.3 s after T_kill. Times taken on the orchestrator's machine before a kubectl call are
+  early by that much. The cluster-side marks (preStop end − 15 s, `deletionTimestamp` −
+  grace, the watch) pinned the real moment; future scripts should report times relative to
+  those.
+- **The edge counter is good enough at this scale** (verified): 4.11 against 4. The api
+  counter still sees nothing, as in 2026-11-29.
+- **30 s metrics can't see a 4 s replacement** (verified): `replicas_available` and
+  `kube_pod_status_ready` showed no dip.
+
+### 8. Follow-ups
+
+| # | Follow-up | Owner | Trigger |
+|---|---|---|---|
+| R1 | Envoy Gateway retry for the api route on connect failure (`BackendTrafficPolicy` retry, `connect-failure` / refused; check the v1.10 field names first), then one more 1a run to show 0 failures. This is a `deploy/edge` change: posture and review as usual, no cost. | researcher (fields), orchestrator proposes; owner decides | Next `deploy/edge` change, or before calling the restart fix done |
+| R2 | 2 api replicas + PDB stays a cost decision (follow-up 2 above, unchanged). With R1 it may not be needed for a pod delete. | owner | After R1's re-run |
+| R3 | Run scripts: report fault times relative to a cluster-side mark (preStop end − sleep, `deletionTimestamp` − grace) and log the kubectl call's duration; the plan's "T is 0.2–0.6 s early" was wrong by about 0.7–1.1 s. | orchestrator | Next experiment script |
+| R4 | Plan figures that are stale after the review changes (results-side note; plan.md is not edited after the run): the "residual error about ±0.5 s" in the hypotheses intro (about line 443); "±0.15 s (skew)" and "0.2–0.6 s after T_kill" in "Clocks and T" (about line 522; the skew error became ±0.2 s with the Envoy-redirect method, and T was 1.3 s early); the dry run's "skew +701 ms (±123 ms)" (about line 544), measured with the old uvicorn-header method. The verdicts above use the measured values, not those figures. | orchestrator | None: recorded here |
+| R5 | api 2xx counter (≈ 53) lower than the edge's (≈ 100) and the CSV's (96) over the run, while 3xx agree: find out which responses the api doesn't count (route labels, or the old pod's last counts). | orchestrator | Next SLO or dashboard change that uses api 2xx |
+| R6 | Remove the load templates (`kubectl delete -k deploy/manifests/experiments`) or keep them for R1's re-run. Deleting is a deletion and needs the owner's approval. | owner decides | After R1 is decided |
+| R7 | Dashboard screenshots for this run were not taken by the script (README rule P5). | orchestrator | Next run (add to the script's closing message or take by hand) |

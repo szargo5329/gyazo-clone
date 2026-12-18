@@ -1,0 +1,35 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "status_class": "4xx"
+        },
+        "value": [
+          1797623556,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "status_class": "2xx"
+        },
+        "value": [
+          1797623556,
+          "52.75714285714285"
+        ]
+      },
+      {
+        "metric": {
+          "status_class": "3xx"
+        },
+        "value": [
+          1797623556,
+          "1065.5571428571427"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

@@ -1,0 +1,62 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "result": "malformed"
+        },
+        "value": [
+          1797623557,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "result": "ok"
+        },
+        "value": [
+          1797623557,
+          "50.82352941176471"
+        ]
+      },
+      {
+        "metric": {
+          "result": "poison"
+        },
+        "value": [
+          1797623557,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "result": "invalid"
+        },
+        "value": [
+          1797623557,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "result": "error"
+        },
+        "value": [
+          1797623557,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "result": "deleted"
+        },
+        "value": [
+          1797623557,
+          "0"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

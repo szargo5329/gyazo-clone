@@ -1,0 +1,56 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "envoy_response_code_class": "3"
+        },
+        "value": [
+          1797623555,
+          "1033.8888888888887"
+        ]
+      },
+      {
+        "metric": {
+          "envoy_response_code_class": "2"
+        },
+        "value": [
+          1797623555,
+          "99.91111111111111"
+        ]
+      },
+      {
+        "metric": {
+          "envoy_response_code_class": "5"
+        },
+        "value": [
+          1797623555,
+          "4.111111111111111"
+        ]
+      },
+      {
+        "metric": {
+          "envoy_response_code_class": "4"
+        },
+        "value": [
+          1797623555,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "envoy_response_code_class": "1"
+        },
+        "value": [
+          1797623555,
+          "0"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "infos": [
+    "PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: \"envoy_http_downstream_rq_xx\" (1:46)"
+  ],
+  "status": "success"
+}

@@ -1,0 +1,13 @@
+# end state 2026-12-18T19:51:36Z
+NAME     READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                                                                                             SELECTOR
+api      1/1     1            1           21d   api          acrgyazodevpx0x8.azurecr.io/gyazo-api@sha256:55803342b68c95a1743eae2258a476a09c415dfc8ab88b5dc842479a5a6e10c0      app.kubernetes.io/name=gyazo-api
+worker   1/1     1            1           21d   worker       acrgyazodevpx0x8.azurecr.io/gyazo-worker@sha256:f910cc3bf40f07ec30f651a834e48849f5dd1e63e7317a64fbeeb723ea1adcff   app.kubernetes.io/name=gyazo-worker
+NAME                           READY   STATUS      RESTARTS   AGE     IP             NODE                             NOMINATED NODE   READINESS GATES
+api-78d767d896-ls422           1/1     Running     0          5m2s    10.244.0.164   aks-system-37964184-vmss00000d   <none>           <none>
+load-steady-1797623001-6vdrm   0/1     Completed   0          8m16s   10.244.0.96    aks-system-37964184-vmss00000d   <none>           <none>
+smoke-postsync-2xp6j           0/1     Completed   0          20m     10.244.0.106   aks-system-37964184-vmss00000d   <none>           <none>
+worker-5b85cd8d94-zv8v6        1/1     Running     0          24m     10.244.0.200   aks-system-37964184-vmss00000d   <none>           <none>
+NAME                     STATUS     COMPLETIONS   DURATION   AGE
+load-steady-1797623001   Complete   1/1           8m6s       8m17s
+smoke-postsync           Complete   1/1           8s         20m
+restarts after: api 0, worker 0
