@@ -1110,7 +1110,7 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
   - Backfill, run with `kubectl exec` in the api pod. Dry run: 510 images, 509 without an index row, 38 without a cache key, 0 failed. `--apply` wrote them; a second dry run found nothing missing.
   - Local stack with Azurite and a browser: history, paging, phone width and a delete. This should have come before the api deploy and came right after it.
 
-## D-051 Render diff and image check on PRs that change the chart (M6) — Accepted, live since 2026-12-17 (#102). Making it a required check is still open (owner)
+## D-051 Render diff and image check on PRs that change the chart (M6) — Accepted, live since 2026-12-17 (#102); a required check since 2026-12-18
 - **Context:** a merge to `main` is a deploy (D-050). In experiment 4 an api digest of 64 zeros passed every check, and class 4 of D-038 relied on a person comparing renders and digests.
 - **Decision:** a job in `pr.yml`, `render diff (Helm chart)`, with its logic in `scripts/render_diff.py`. If the chart didn't change, it stops after one `git diff`. Otherwise it:
   1. **Renders the chart before and after the merge** and writes the diff to the job summary. It uses Argo CD's own settings from `deploy/argocd/application.yaml` on `main`, because the defaults leave out the smoke hook that Argo CD runs. No secret is involved: the connection string is the fake one CI already uses.
@@ -1164,6 +1164,8 @@ Kept at the end of the file and separate from the lifecycle-rule addendum under 
 - **Consequences:** going back to kustomize needs git history (last commit with the files: `34c2e2c`). The way back from Argo CD to Helm is the `--take-ownership` command in `deploy/helm/README.md`.
 - **Evidence (verified 2026-12-18):** the chart renders byte-identically before and after, and `kubectl diff -f` on each of the four kept files shows no difference from the live objects.
 - **Stale:** CLAUDE.md class 3 and the repo layout still name the removed folders; the owner edits CLAUDE.md (proposed in the PR).
+
+**Addendum 2026-12-18: required check.** The owner approved making `render diff (Helm chart)` required at M6 sign-off ("Sign off on both with the recommended approaches", in chat; orchestrator-reported); it is the 13th required context on `main`. Why: its first real deploy PR (#112) gave the right verdict, and making it required means a digest that no build pushed blocks the merge instead of only showing in the summary. It is safe to require because the job runs on every PR and skips its steps when the chart is unchanged (no `paths` filter, so it never leaves a PR waiting). Non-digest changes are still reported, not failed; the reviewer decides. Alternative: leave it informational (rejected: experiment 4 showed a bad digest passes every other required check).
 
 ## D-052 On-time nightly AKS stop from an Azure Logic App — Accepted (owner approved the design, 2026-12-18, in chat, approving the orchestrator's proposal of "an Azure timer with a new identity that can only check and stop your server" with "I trust your judgment, go with the recommended approaches"; orchestrator-reported).
 - **Context:** the `aks-power` GitHub cron (D-025) ran 6.6–20 h late (`experiments/03-saturate-queue/data/aks-power-scheduled-runs.tsv`), so the "nightly" stop left the cluster running most of each day (known gap in `docs/spec.md`).
