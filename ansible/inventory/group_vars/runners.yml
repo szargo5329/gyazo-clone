@@ -20,9 +20,8 @@ runner_job_unit: gh-runner-job
 runner_job_max_seconds: 7200
 
 # Azure endpoints a job must not reach as the runner user (D-044): IMDS hands out tokens
-# for the VM's managed identity; WireServer (ports 80 and 32526) serves extension
-# settings. DNS to 168.63.129.16:53 is not blocked (systemd-resolved, not the runner
-# user, sends it).
+# for the VM's managed identity; WireServer (168.63.129.16) serves the guest agent and
+# extension settings. All of WireServer is blocked except DNS (udp/tcp 53), which tools
+# may query directly.
 runner_imds_ip: 169.254.169.254
 runner_wireserver_ip: 168.63.129.16
-runner_wireserver_ports: ["80", "32526"]

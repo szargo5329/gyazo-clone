@@ -157,14 +157,30 @@
         comment: gyazo-runner-no-imds
       notify: Save iptables rules
 
+    # Order matters: each rule is inserted at the top of OUTPUT, and only when it isn't
+    # there yet (the module checks with iptables -C), so the DNS ACCEPTs inserted after
+    # the REJECT end up above it on the first run and stay there.
     - name: Block WireServer for the runner user
       ansible.builtin.iptables:
         chain: OUTPUT
         action: insert
         uid_owner: "{{ runner_user }}"
-        protocol: tcp
         destination: "{{ runner_wireserver_ip }}"
-        destination_ports: "{{ runner_wireserver_ports }}"
         jump: REJECT
         comment: gyazo-runner-no-wireserver
+      notify: Save iptables rules
+
+    - name: Allow WireServer DNS for the runner user
+      ansible.builtin.iptables:
+        chain: OUTPUT
+        action: insert
+        uid_owner: "{{ runner_user }}"
+        protocol: "{{ item }}"
+        destination: "{{ runner_wireserver_ip }}"
+        destination_port: "53"
+        jump: ACCEPT
+        comment: gyazo-runner-wireserver-dns
+      loop:
+        - udp
+        - tcp
       notify: Save iptables rules

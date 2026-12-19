@@ -4,12 +4,25 @@
 # controller. It is a single-use registration: the runner takes one job, then GitHub
 # removes it. Nothing long-lived (PAT, app key, cloud credential) ever reaches the VM.
 #
-# How the config is kept off disk: pipelining (ansible.cfg) sends the module arguments
-# over SSH stdin, every task that sees the value has no_log, and the runner reads it from
-# the ACTIONS_RUNNER_INPUT_JITCONFIG environment variable rather than its command line
-# (a process's command line is readable by every local user; its environment is not).
-# systemd keeps the transient unit, environment included, in /run (tmpfs, memory only)
-# until the unit ends; --collect removes it then.
+# How the config travels, and where it is visible:
+# - Controller to VM: pipelining (ansible.cfg) sends module arguments over SSH stdin, so
+#   the value is not copied into a module file on the VM's disk. Every task that sees it
+#   has no_log.
+# - Into systemd-run: through the shell task's stdin, read into a variable inside the
+#   script and passed with `--setenv=NAME` (no `=VALUE`), which systemd-run(1) documents
+#   (systemd 255, Ubuntu 24.04) as "the value of the variable with the same name in the
+#   program environment". So it is never in a process command line (/proc/<pid>/cmdline,
+#   readable by every local user); a process environment is readable only by its owner
+#   and root. The task `environment:` keyword is not used because pipelining inlines it
+#   into the `sh -c` command line.
+# - Into the runner: from the ACTIONS_RUNNER_INPUT_JITCONFIG environment variable, not
+#   `--jitconfig` (that fallback would put it back on the command line).
+# - Residual exposure: systemd keeps the transient unit, Environment= included, in
+#   /run/systemd/transient/ (tmpfs, memory only). systemd 255 writes that file 0644 and
+#   `systemctl show` reads the property without privileges, so any local user can read it
+#   until the unit ends (--collect then removes it). The only local users are the
+#   operators (sudo anyway) and the runner user (the job the config is for), and the
+#   config is single-use.
 #
 # The job runs in a transient systemd unit as the runner user, with no new privileges,
 # a private /tmp and a read-only system except the runner home, which reset.yml wipes.
@@ -57,21 +70,26 @@
         quiet: true
 
     - name: Start the runner in a transient unit
-      ansible.builtin.command:
-        argv:
-          - systemd-run
-          - "--unit={{ runner_job_unit }}"
-          - "--uid={{ runner_user }}"
-          - "--gid={{ runner_user }}"
-          - "--working-directory={{ runner_dir }}"
-          - --collect
-          - "--property=RuntimeMaxSec={{ runner_job_max_seconds }}"
-          - --property=NoNewPrivileges=yes
-          - --property=PrivateTmp=yes
-          - --property=ProtectSystem=strict
-          - "--property=ReadWritePaths={{ runner_home }}"
-          - "--setenv=ACTIONS_RUNNER_INPUT_JITCONFIG={{ runner_jitconfig }}"
-          - "{{ runner_dir }}/run.sh"
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG
+          export ACTIONS_RUNNER_INPUT_JITCONFIG
+          exec systemd-run \
+            --unit={{ runner_job_unit | quote }} \
+            --uid={{ runner_user | quote }} \
+            --gid={{ runner_user | quote }} \
+            --working-directory={{ runner_dir | quote }} \
+            --collect \
+            --property=RuntimeMaxSec={{ runner_job_max_seconds | quote }} \
+            --property=NoNewPrivileges=yes \
+            --property=PrivateTmp=yes \
+            --property=ProtectSystem=strict \
+            --property=ReadWritePaths={{ runner_home | quote }} \
+            --setenv=ACTIONS_RUNNER_INPUT_JITCONFIG \
+            {{ (runner_dir ~ '/run.sh') | quote }}
+        executable: /bin/bash
+        stdin: "{{ runner_jitconfig }}"
       changed_when: true
       no_log: true
 

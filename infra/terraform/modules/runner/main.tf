@@ -115,8 +115,11 @@ resource "azurerm_linux_virtual_machine" "runner" {
     version   = "latest"
   }
 
-  # Managed boot diagnostics (no storage account of ours): enables the serial console,
-  # the way back in if an sshd hardening change locks SSH out.
+  # Managed boot diagnostics (no storage account of ours): boot screenshot and serial
+  # log for diagnosing a VM that doesn't come up. Not a login path: no account has a
+  # password, so the serial console can't log in. If SSH is locked out, recovery is
+  # `az vm run-command` (ask list), OS-disk repair (az vm repair), or a rebuild from
+  # Terraform and site.yml (D-044 treats the VM as disposable).
   boot_diagnostics {}
 }
 

@@ -40,14 +40,16 @@ that registers for one job, except here you run the machine yourself.
 | `ansible.cfg` | inventory path, SSH pipelining (module args are not copied to the VM's disk) |
 | `inventory/hosts.yml` | one host; its address comes from the generated SSH config, none is committed |
 | `inventory/group_vars/runners.yml` | runner version and SHA-256, paths, unit name, job time cap |
-| `playbooks/site.yml` | converge: packages, unattended upgrades, sshd hardening, `runner` user (no sudo, no docker group), pinned runner tarball, IMDS/WireServer blocked for the runner user |
+| `playbooks/site.yml` | converge: packages, unattended upgrades, sshd hardening, `runner` user (no sudo, no docker group), pinned runner tarball, IMDS and WireServer (except DNS) blocked for the runner user |
 | `playbooks/run-job.yml` | start one JIT runner as `runner` in a transient systemd unit |
 | `playbooks/reset.yml` | stop the job, kill the user's processes, wipe its home and temp files, re-run `site.yml` |
 
 ## Commands
 
 The controller must be Linux, macOS or WSL (ansible-core has no Windows controller) with
-Python 3.13 or later. Run everything from `ansible/`.
+Python 3.13 or later. Run everything from `ansible/`. `requirements.txt` pins minor
+versions (`==2.22.*`, `==26.11.*`) without a lockfile: these are controller-only tools that
+never run on the VM or in the app, so patch drift between installs is accepted.
 
 Opening and closing SSH are Azure changes on the ask list: the owner approves each one.
 Terraform leaves the hand-made rule alone, because its NSG declares no rules of its own
@@ -109,6 +111,14 @@ Watch a job on the VM: `systemctl status gh-runner-job` and `journalctl -u gh-ru
 - The job unit stops after `runner_job_max_seconds` (2 h).
 - GitHub stops sending jobs to runners that are too old. Bump `runner_version` and
   `runner_sha256` together from the release notes (the `BEGIN SHA linux-x64` line).
-- The JIT config sits in the transient unit's environment in `/run` (memory) while the job
-  runs, readable through `systemctl show`. The only local users are the operators (who have
-  sudo anyway) and the runner user (the job the config is for), and the config is single-use.
+- The JIT config never appears in a process command line: it goes to `systemd-run` on
+  stdin and `--setenv=NAME`. While the job runs it sits in the transient unit in
+  `/run/systemd/transient/` (memory; systemd writes the file world-readable) and in
+  `systemctl show`, so any local user can read it until the unit ends. The only local users
+  are the operators (who have sudo anyway) and the runner user (the job the config is for),
+  and the config is single-use. The runner's `--jitconfig` flag is not used, because it
+  would put the config on the command line.
+- The job user can reach the whole VNet, including the AKS node subnet, through the NSG
+  default outbound rule AllowVnetOutBound. Only IMDS and WireServer are blocked for it.
+  D-044 doesn't require more; restricting it would need an outbound NSG rule or more
+  iptables rules.

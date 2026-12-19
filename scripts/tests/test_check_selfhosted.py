@@ -99,3 +99,48 @@ def test_main_exit_codes(tmp_path):
     write(tmp_path, "on: pull_request\njobs:\n  j:\n    runs-on: self-hosted\n")
     assert cs.main(["x", str(tmp_path)]) == 1
     assert cs.main(["x", str(tmp_path / "empty")]) == 1
+
+
+@pytest.mark.parametrize(
+    "runs_on", ["Self-Hosted", "[Linux, X64]", "my-box", "[ubuntu-latest, self-hosted]"]
+)
+def test_any_non_hosted_label_counts(tmp_path, runs_on):
+    text = f"on: pull_request\njobs:\n  j:\n    runs-on: {runs_on}\n    steps: [{{run: x}}]\n"
+    assert problems(tmp_path, text)
+
+
+@pytest.mark.parametrize("runs_on", ["Ubuntu-24.04", "windows-latest", "[macos-15]"])
+def test_hosted_labels_any_case(tmp_path, runs_on):
+    text = f"on: pull_request\njobs:\n  j:\n    runs-on: {runs_on}\n    steps: [{{run: x}}]\n"
+    assert problems(tmp_path, text) == []
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        "github.ref == 'refs/heads/main' || true",
+        "github.ref == 'refs/heads/main-evil'",
+        "\"!(github.ref == 'refs/heads/main')\"",  # quoted: a bare ! is a YAML tag
+        "github.event_name == 'push'",
+        "\"${{ github.ref == 'refs/heads/main' || always() }}\"",
+    ],
+)
+def test_weak_guards_fail(tmp_path, guard):
+    text = "on: workflow_dispatch" + GOOD_JOB.replace(
+        "if: github.ref == 'refs/heads/main'", f"if: {guard}"
+    )
+    assert any("guard" in f for f in problems(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        "\"${{ github.ref == 'refs/heads/main' }}\"",
+        "github.ref=='refs/heads/main' && github.event_name != 'push'",
+    ],
+)
+def test_strong_guards_pass(tmp_path, guard):
+    text = "on: workflow_dispatch" + GOOD_JOB.replace(
+        "if: github.ref == 'refs/heads/main'", f"if: {guard}"
+    )
+    assert problems(tmp_path, text) == []

@@ -1,10 +1,13 @@
 """Fail if a workflow could put untrusted code on the self-hosted runner (D-044, D-055).
 
-A job "uses the runner" when its runs-on names the `self-hosted` or `gyazo-runner` label, or
-is an expression (can't be checked, so it counts). Such a job is allowed only when:
+A job "uses the runner" unless every runs-on label is a GitHub-hosted image (ubuntu-*,
+windows-*, macos-*). An allowlist, because labels are case-insensitive and the runner also
+answers to automatic labels such as `linux` and `x64`. An expression or a runner group can't be
+checked, so it counts. Such a job is allowed only when:
 - its workflow is triggered only by workflow_dispatch, schedule, or push to exactly `main`
   (no pull_request, pull_request_target, workflow_run, workflow_call or any other trigger);
-- the job has `if:` containing github.ref == 'refs/heads/main' (a dispatch can name any ref);
+- the job's `if:` is github.ref == 'refs/heads/main', alone or joined to other conditions with
+  `&&` only (a dispatch can name any ref; `||` or `!` could undo the guard);
 - the job runs in the `runner` environment (owner approval, main-only branch policy).
 
 Detective, not preventive (D-044): a pull request runs its own copy of the workflows, and a
@@ -13,12 +16,13 @@ branch push may not run this check at all. Usage: check_selfhosted.py [workflow 
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
 import yaml
 
-RUNNER_LABELS = {"self-hosted", "gyazo-runner"}
+HOSTED_LABEL = re.compile(r"(ubuntu|windows|macos)-[a-z0-9.-]+", re.IGNORECASE)
 SAFE_TRIGGERS = {"workflow_dispatch", "schedule", "push"}
 MAIN_GUARD = "github.ref == 'refs/heads/main'"
 ENVIRONMENT = "runner"
@@ -47,6 +51,20 @@ def _labels(runs_on) -> set[str] | None:
     return set()
 
 
+def _uses_runner(labels: set[str] | None) -> bool:
+    return labels is None or not all(HOSTED_LABEL.fullmatch(label) for label in labels)
+
+
+def _has_main_guard(condition) -> bool:
+    text = str(condition or "").strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    if "||" in text or "!" in text.replace("!=", ""):
+        return False
+    clauses = ["".join(c.split()) for c in text.split("&&")]
+    return "".join(MAIN_GUARD.split()) in clauses
+
+
 def _trigger_problems(triggers: dict) -> list[str]:
     problems = []
     for name, spec in triggers.items():
@@ -65,12 +83,12 @@ def check(path: Path) -> list[str]:
     trigger_problems = _trigger_problems(_triggers(doc))
     for job_id, job in (doc.get("jobs") or {}).items():
         labels = _labels((job or {}).get("runs-on"))
-        if labels is not None and not labels & RUNNER_LABELS:
+        if not job or "runs-on" not in job or not _uses_runner(labels):
             continue
         where = f"{path.name}: job `{job_id}`"
         why = "uses the self-hosted runner" if labels else "has a runs-on that can't be checked"
         findings += [f"{where} {why}, but {p}" for p in trigger_problems]
-        if MAIN_GUARD not in str(job.get("if", "")):
+        if not _has_main_guard(job.get("if")):
             findings.append(f"{where} {why}, but has no `if: {MAIN_GUARD}` guard")
         env = job.get("environment")
         if (env.get("name") if isinstance(env, dict) else env) != ENVIRONMENT:
