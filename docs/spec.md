@@ -479,8 +479,8 @@ Evidence (design in D-055):
 - **Verified (run 50427695586, `runner.yml` on `main`):** the owner approved the `runner` environment gate. A just-in-time runner started by `run-job.yml` (config passed on stdin, never in argv) picked the job up: "Machine name: 'vm-gyazo-runner-dev'", `uid=1001(runner) groups=1002(runner)`, and the check step printed "no extra groups, no sudo, no IMDS". The runner removed itself after the job (no longer listed by the runners API).
 - **Verified (PR #128, run 50441956061, closed unmerged):** a throwaway `pull_request` workflow targeting `[self-hosted, gyazo-runner]` made the required check **self-hosted runner guard** fail, with three errors: trigger not allowed, no `main`-only guard, no `runner` environment. `python lint / test` failed too (`test_repo_workflows_pass` runs the same check).
 - **Verified (run 50441953674):** `runner.yml` dispatched from a non-`main` branch: the job was skipped.
-- **Verified (`gh api`, 2026-12-18):** "self-hosted runner guard" is the 14th required check on `main`; the `runner` environment requires the owner's review and allows only `main`.
-- **Verified (2026-12-19):** after the session the SSH rule was deleted (the NSG has 0 rules) and the VM was deallocated.
+- **Verified (`gh api`, 2026-12-19 UTC):** "self-hosted runner guard" is the 14th required check on `main`; the `runner` environment requires the owner's review and allows only `main`.
+- **Orchestrator-observed (`az`, 2026-12-19):** after the session the SSH rule was deleted (the NSG has 0 rules) and the VM was deallocated.
 
 Known gaps:
 
