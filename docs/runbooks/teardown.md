@@ -122,8 +122,11 @@ charges. Save the outputs as the teardown evidence.
   .github/workflows | sort -u`): today `AZURE_CLIENT_ID` (repo and the `plan`/`apply`
   environments), `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_EVAL_CLIENT_ID`,
   `ACR_NAME`, `TFSTATE_RG`, `TFSTATE_ACCOUNT`.
-- Only the `terraform plan (dev)` check skips by itself once `AZURE_TENANT_ID` is empty
-  (D-018). `build`, `evals` (a required check) and `abac-check` would fail instead: disable
-  them and the `aks-power`, `apply` and `runner` workflows, and drop their required checks
-  from branch protection (a branch-protection change, so the owner decides).
+- With `AZURE_TENANT_ID` empty, these **skip** (and a skipped job still satisfies a required
+  check, D-018): `terraform plan (dev)`, `apply`, `abac-check` (manual only, not required)
+  and the `push to ACR` job of `build`. These **fail**: `evals` (a required check) on a PR that
+  changes the prompt, model or worker AI code, and the nightly `config` job of `aks-power`
+  (a red scheduled run). So disable the `evals`, `aks-power`, `apply`, `build` and `runner`
+  workflows, and drop the `evals` required check from branch protection (a branch-protection
+  change, so the owner decides).
 - Resource provider registrations are free and can stay.
