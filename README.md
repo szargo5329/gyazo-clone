@@ -114,8 +114,8 @@ centralus; the switched-off figure is not a measured month):
 
 ## Status
 
-Every milestone is built. M-AI and M6b await the owner's sign-off; M9 (this README and the
-teardown) is in progress. Success criteria: [`docs/spec.md`](docs/spec.md) "Success criteria".
+Every milestone is built and signed off except M9 (this README and the teardown), which is
+in progress. Success criteria: [`docs/spec.md`](docs/spec.md) "Success criteria".
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -124,10 +124,10 @@ teardown) is in progress. Success criteria: [`docs/spec.md`](docs/spec.md) "Succ
 | M2 | Local app: api, web, worker, tests | Done 2026-11-23 |
 | M3 | First vertical slice on AKS, metrics, experiment 1 | Done with gaps 2026-12-05 |
 | M4 | Queue + KEDA worker, traces, SLO + alerts, experiments 2–3 | Done with gaps 2026-12-12 |
-| M-AI | AI screenshot overview, evals in CI, experiment 5 | Live since 2026-12-13; sign-off open |
+| M-AI | AI screenshot overview, evals in CI, experiment 5 | Done with gaps 2026-12-19 |
 | M5 | Helm chart replaces the raw manifests | Done 2026-12-18 |
 | M6 | Argo CD GitOps, experiment 4 | Done 2026-12-18 |
-| M6b | History page and delete button | Live since 2026-12-17; sign-off open |
+| M6b | History page and delete button | Done with gaps 2026-12-19 |
 | M7 | Loki logs | Dropped (D-042) |
 | M8 | Ansible-configured self-hosted runner VM | Done 2026-12-19 |
 | M9 | README, write-ups, teardown | In progress |
