@@ -1,0 +1,11 @@
+# Throwaway: proves the self-hosted runner guard fails a PR-triggered self-hosted job (D-044).
+# Never merged. `if: false` so it cannot run even if a runner were online.
+name: guard-negative
+on: pull_request
+permissions: {}
+jobs:
+  bad:
+    if: false
+    runs-on: [self-hosted, gyazo-runner]
+    steps:
+      - run: echo never
