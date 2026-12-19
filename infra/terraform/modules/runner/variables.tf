@@ -49,7 +49,7 @@ variable "admin_ssh_public_key" {
 variable "vm_size" {
   description = "VM size. Changing it changes cost (ask list)."
   type        = string
-  default     = "Standard_B2als_v2"
+  default     = "Standard_B2s" # B2als_v2 had 0 quota in centralus and the increase was refused (D-055)
 }
 
 variable "os_disk_size_gb" {
