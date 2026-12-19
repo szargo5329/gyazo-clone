@@ -522,7 +522,7 @@ Known gaps carried to M9. Every row the earlier tables send to "M9" or "M9 known
 | Gap (origin) | Owner | Close by |
 |---|---|---|
 | Lifecycle rule removing a deleted image's old version: no policy run seen (M6b) | orchestrator; owner (portal) | After 2026-12-20, before teardown step 1: portal check of the deleted blob's versions, else accepted |
-| AI spend re-check against the $2 budget (M-AI) | orchestrator | Before teardown step 1: Cost Management query |
+| ~~AI spend re-check against the $2 budget (M-AI).~~ **Verified 2026-12-19 (Cost Management query, orchestrator):** actual cost for service `Foundry Models` in `rg-gyazo-dev`, 2026-12-13 to 2026-12-19: **$0.53** (the last hours may lag). | orchestrator | Closed |
 | Destroy guard's blocking path never run live (M1) and whether CI can purge the soft-deleted AI account (M-AI) | orchestrator; owner (each step) | Teardown step 1b (guard) and step 3 (purge), D-056 |
 | Whether Terraform leaves the hand-made SSH rule alone (M8) | orchestrator | Next SSH session's plan, else gone at teardown |
 | Overviews stored by prompt 1 may contain a secret (M-AI); live removal is now seen (#139) | orchestrator | Teardown deletes them; stated in the README until then |
