@@ -66,6 +66,9 @@ resource "azurerm_network_interface" "runner" {
   location            = var.location
   tags                = var.tags
 
+  # Dalsv7 sizes require accelerated networking (D-055 addendum). Free.
+  accelerated_networking_enabled = true
+
   ip_configuration {
     name                          = "primary"
     subnet_id                     = azurerm_subnet.runner.id
@@ -91,6 +94,10 @@ resource "azurerm_linux_virtual_machine" "runner" {
     username   = var.admin_username
     public_key = var.admin_ssh_public_key
   }
+
+  # Dalsv7 sizes only support the NVMe disk controller (D-055 addendum); the Ubuntu
+  # 24.04 "server" image supports SCSI and NVMe.
+  disk_controller_type = "NVMe"
 
   # Trusted Launch: the Ubuntu 24.04 "server" SKU is a Gen2 image.
   secure_boot_enabled = true

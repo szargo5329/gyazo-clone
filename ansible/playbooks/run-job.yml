@@ -55,8 +55,11 @@
         fail_msg: "{{ runner_dir }}/run.sh is missing; run playbooks/site.yml (or reset.yml) first."
         quiet: true
 
+    # systemd_service can't read a state without acting on the unit, and service_facts
+    # collapses activating/deactivating into running/stopped; `is-active` gives the exact
+    # state and changes nothing.
     - name: Read the job unit state
-      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service
+      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service # noqa: command-instead-of-module
       register: runner_unit_state
       changed_when: false
       failed_when: false
@@ -93,9 +96,10 @@
       changed_when: true
       no_log: true
 
-    # Bounded wait (10 x 3 s): the unit should be running within seconds.
+    # Bounded wait (10 x 3 s): the unit should be running within seconds. Read-only
+    # `is-active` for the same reason as the state check above.
     - name: Wait for the job unit to be active
-      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service
+      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service # noqa: command-instead-of-module
       register: runner_started
       until: runner_started.stdout == 'active'
       retries: 10
