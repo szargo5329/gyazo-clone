@@ -470,7 +470,7 @@ Known gaps:
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). **Accepted by the owner 2026-12-18, in chat (orchestrator-reported)** as a documented gap. | owner (accepted) | Closed; stated in the M9 README |
 | ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |
 
-### M8 — evidence in, not signed off (2026-12-19)
+### M8 — evidence in, not signed off (2026-12-19 UTC)
 Acceptance: "Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044)".
 
 Evidence (design in D-055):
@@ -493,4 +493,4 @@ Known gaps:
 | Low findings from the #124 review not done: `force_handlers` for the iptables save, the stdin `read` fallback, CODEOWNERS for `scripts/` and `ansible/`, a README note on `known_hosts` after a rebuild, the short-job wait race. | orchestrator | M9 |
 | The Ansible runs are evidence from the orchestrator's machine, not CI. | orchestrator (accepted) | Stated in the M9 README |
 | Teardown: the VM, disk, public IP and NIC cost about $6 a month while deallocated. Deleting them is a destroy and needs the owner's yes. | owner | After the LinkedIn posts (M9) |
-| The milestone explainer `docs/learning/m8.md` is not written. | tutor | M8 close |
+| ~~The milestone explainer `docs/learning/m8.md` is not written.~~ **Closed 2026-12-19** (`docs/learning/m8.md`). | tutor | Closed |
