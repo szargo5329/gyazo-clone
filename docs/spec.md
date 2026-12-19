@@ -526,32 +526,39 @@ Known gaps carried to M9. Every row the earlier tables send to "M9" or "M9 known
 | Destroy guard's blocking path never run live (M1) and whether CI can purge the soft-deleted AI account (M-AI) | orchestrator; owner (each step) | Teardown step 1b (guard) and step 3 (purge), D-056 |
 | Whether Terraform leaves the hand-made SSH rule alone (M8) | orchestrator | Next SSH session's plan, else gone at teardown |
 | Overviews stored by prompt 1 may contain a secret (M-AI); live removal is now seen (#139) | orchestrator | Teardown deletes them; stated in the README until then |
+| An install on a new cluster (Helm + Argo CD from empty) is untested (M6); success criterion 1 is design-verified | owner decides whether to rebuild | Before or instead of teardown: a rebuild, else stays design-verified (stated in the README) |
 
 **Gone at teardown** (the resource disappears with the stack):
 
 | Gap (origin) | Owner | Close by |
 |---|---|---|
 | Nightly stop could fail silently if GitHub disables scheduled workflows (M1; the Logic App now stops the cluster, D-052) | owner | Teardown |
-| cert-manager renewal across a stop; Dsv6 quota 10 → 16 vCPU (M3) | orchestrator | Teardown |
+| cert-manager renewal across a stop (M3) | orchestrator | Teardown |
+| Dsv6 quota 10 → 16 vCPU (M3): a subscription quota, which outlives the stack | orchestrator | Moot at teardown (nothing left to scale) |
 | KEDA operator ServiceAccount annotation applied by hand (M4) | orchestrator | Teardown |
-| Argo CD egress unrestricted, `default` AppProject permissive, UI without login (M6) | orchestrator | Teardown; stated in the README |
+| Argo CD egress unrestricted, `default` AppProject permissive, UI without login (M6) | orchestrator | Teardown; partly stated in the README (the UI) |
 | Runner VM outbound traffic not restricted (M8); stale offline JIT runner listed (GitHub removes it by itself; manual delete is on the ask list) | orchestrator | Teardown; stated in the README |
+| Runner VM, disk, public IP and NIC cost about $6 a month while deallocated (M8) | owner (destroy) | Teardown step 1b or 2 (D-056), after the LinkedIn posts |
+| Images nobody deletes are kept until teardown (M1 retention); two App Insights log rows with an image ID, accepted by the owner (M4) | owner | Teardown (and the 30-day workspace retention for the log rows) |
 
-**Accepted for the demo** (not fixed; each is documented where it started):
+**Accepted for the demo** (not fixed; each is documented where it started). Accepted by the orchestrator under the standing grant (D-057), not one by one by the owner, except where marked; the owner may overrule any row:
 
 | Gap (origin) | Owner | Close by |
 |---|---|---|
-| Defense in depth: egress 443 to any host, API server reachable from pods, no default-deny in the edge namespaces, XFF trust range, chart images tag-pinned, api ingress NetworkPolicy negative test, Key Vault Secrets Officer drift, one registry per RG, second lock file (M3) | orchestrator | Accepted; stated in the README |
+| Defense in depth: egress 443 to any host, API server reachable from pods, no default-deny in the edge namespaces, XFF trust range, chart images tag-pinned, api ingress NetworkPolicy negative test, Key Vault Secrets Officer drift, one registry per RG, second lock file (M3) | orchestrator | Accepted; partly stated in the README (egress, default-deny) |
 | No periodic Trivy report of unfixed CVEs (M3) | orchestrator | Accepted |
 | Upload is three non-atomic writes (M3, M4, M-AI; D-045) | orchestrator | Accepted; the README states it and the sweep that would catch it |
-| Each api restart ≈ 2.5 s outage with one replica (M3) | orchestrator | Accepted |
-| SLI blind at zero traffic; no synthetic probe; no dead-letter queue (M4) | orchestrator | Accepted |
+| Each api restart ≈ 2 s outage with one replica (M3) | owner decides (cost/retry); has not picked a fix | Carried as accepted unless the owner picks one |
+| SLI blind at zero traffic; no synthetic probe (M4) | orchestrator | Accepted |
+| No dead-letter queue (M4; "revisit if M-AI adds failure modes": the M-AI retry, D-043 addendum, keeps failed descriptions retriable without one) | orchestrator | Accepted |
 | `checkov` can't parse `modules/monitoring/alerts.tf` (M4) | orchestrator | Accepted |
 | Drain-free node scale-down untested (M4, D-034); experiment 1 follow-ups 4, 5, 7, 8 (M4) | orchestrator | Accepted |
 | Slow or hanging model untested; overview double-pay on redelivery; A1 scale-out under live traffic; keep-alive "0 `UC`" proof (M-AI) | orchestrator | Accepted; the slow-model risk is stated in the README |
 | Changes the evals don't see (M-AI, D-046) | orchestrator | Accepted; stated in the README |
+| Image IDs in container stdout logs (M-AI, D-047) | orchestrator | Accepted; stated in the README (logs are not shipped anywhere) |
+| The Ansible runs are evidence from the orchestrator's machine, not CI (M8) | orchestrator (accepted) | Stated in the README |
 | Dashboard panels for AI cost/latency, worker replicas, dequeue count, edge availability not built; the metrics are in Prometheus (M4, M-AI) | orchestrator | Accepted |
-| Low findings from the #124 review (M8) | orchestrator | Accepted |
+| Low findings from the #124 review (M8): `force_handlers`, the stdin `read` fallback, CODEOWNERS for `scripts/` and `ansible/`, the short-job wait race (the `known_hosts` note is done) | orchestrator | Orchestrator-accepted, owner not asked; the VM is deleted at teardown |
 | CI doesn't open image-bump PRs; the GitHub App was postponed by the owner (M6) | owner | Moved to "Later" (owner's postponement, 2026-12-17) |
 
 Still to do for M9 close: the checks in the first table, teardown (each step asked), the `az resource list` evidence, the M9 retro, the auditor, and the owner's sign-off.
