@@ -57,5 +57,5 @@ variable "runner_login_enabled" {
     has created the VM (runner_enabled), because the assignment is scoped to the VM itself.
   EOT
   type        = bool
-  default     = false
+  default     = true # owner-approved 2026-12-18 (D-055); apply bootstrap after the VM exists
 }
