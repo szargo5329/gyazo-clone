@@ -42,7 +42,7 @@ A PR that sets `runner_enabled = false` in `envs/dev/terraform.tfvars`. After th
 push-triggered apply must **fail at the guard** (it plans the VM, its disk, NIC, public IP, NSG and subnet as deletes). Then a manual run,
 `gh workflow run apply.yml -f allow_destroy=true`, passes the guard and waits at the
 `apply` gate; the owner approves it. Record both run IDs. This closes the M1 gap "the guard's
-blocking path never ran live".
+blocking path never ran live". Step 2's plan then no longer lists the runner resources.
 
 ## 2. Main root: destroy
 
@@ -117,9 +117,13 @@ charges. Save the outputs as the teardown evidence.
 ## 7. Outside Azure (free, tidy-up)
 
 - The manual $50 budget (D-017) survives and is free; keep it or delete it in the portal.
-- Remove the offline self-hosted runner registration and the repo variables
-  `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `TFSTATE_RG`,
-  `TFSTATE_ACCOUNT`. With `AZURE_TENANT_ID` empty, the required `terraform plan (dev)` check
-  skips (D-018).
-- Disable the `aks-power` and `apply` workflows, whose identities no longer exist.
+- Remove the offline self-hosted runner registration.
+- Remove the repo and environment variables the workflows read (`grep -rhoE 'vars\.[A-Z_]+'
+  .github/workflows | sort -u`): today `AZURE_CLIENT_ID` (repo and the `plan`/`apply`
+  environments), `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_EVAL_CLIENT_ID`,
+  `ACR_NAME`, `TFSTATE_RG`, `TFSTATE_ACCOUNT`.
+- Only the `terraform plan (dev)` check skips by itself once `AZURE_TENANT_ID` is empty
+  (D-018). `build`, `evals` (a required check) and `abac-check` would fail instead: disable
+  them and the `aks-power`, `apply` and `runner` workflows, and drop their required checks
+  from branch protection (a branch-protection change, so the owner decides).
 - Resource provider registrations are free and can stay.

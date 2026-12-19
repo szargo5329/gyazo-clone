@@ -1,7 +1,8 @@
 # gyazo-clone: a platform-engineering project on Azure
 
-> Built 2026-11-16 to 2026-12-19, milestone by milestone, with every claim linked to its
-> evidence. Evidence is labelled **verified** (a CI run, command output), **design-verified**
+> Built 2026-11-16 to 2026-12-19, milestone by milestone; most claims link to their
+> evidence. **Live now** (the cluster runs only while being worked on); it will be torn down
+> after the write-ups. Evidence is labelled **verified** (a CI run, command output), **design-verified**
 > (read from code or docs) or **untested**; the labels are in [`docs/spec.md`](docs/spec.md)
 > "Milestone status".
 
@@ -14,16 +15,28 @@ it and running the AI step like a production dependency:** Terraform-built Azure
 infrastructure, keyless identity everywhere (workload identity, GitHub OIDC), an SLO with
 burn-rate alerts, written-up failure experiments, and a model call with evals, privacy,
 cost and failure-handling decisions. Scope and goals: [`docs/spec.md`](docs/spec.md).
-Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decisions.md).
+Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decisions.md)
+(D-0xx numbers below point there).
+
+**Highlights**
+
+- **Five failure experiments**, each with a hypothesis, scripted evidence and lessons; two
+  of them changed the design (the SLO moved to the edge; a missing-image check was added to CI).
+- **The AI step has evals that gate CI:** a deliberately bad prompt scored 1 of 30 and its PR
+  was blocked; an early prompt that repeated secrets from screenshots was caught the same way.
+- **GitOps with rollback by `git revert`:** a bad version never got traffic, and the revert was
+  live 5 min 23 s after its merge with 927 of 927 requests answered.
+- **No long-lived secrets:** pods, CI and the AI call all use Entra identities (workload
+  identity, GitHub OIDC); the AI account has keys switched off.
 
 ## Architecture
 
-- A client (web UI or ShareX) calls `POST /upload` with the owner key. Envoy Gateway enforces
+- A client (the web UI, or ShareX, a desktop screenshot tool) calls `POST /upload` with the owner key. Envoy Gateway enforces
   a body cap and a per-IP rate limit on `/upload`, then routes to the api ([D-028](docs/decisions.md)).
 - The api writes the image to Blob Storage, a record to Table Storage and a job to a Storage
   Queue ([D-003](docs/decisions.md)). `GET /i/<id>` redirects (302) to a short-lived
-  user-delegation SAS URL, so image bytes never pass through the api ([D-004](docs/decisions.md)).
-- A queue worker, scaled by the KEDA add-on (1 to 3 replicas), makes the thumbnail, then asks
+  signed link (a user-delegation SAS URL), so image bytes never pass through the api ([D-004](docs/decisions.md)).
+- A queue worker, scaled on queue length by the KEDA add-on (1 to 3 replicas), makes the thumbnail, then asks
   Azure OpenAI (gpt-4.1-mini, Entra-only, no keys) for the overview as a separate step with
   its own status ([D-039](docs/decisions.md), [D-043](docs/decisions.md)).
 - Metrics go to Azure Managed Prometheus with Azure Monitor dashboards with Grafana
@@ -71,54 +84,38 @@ than an API call ([D-043](docs/decisions.md), [D-046](docs/decisions.md),
   scored 1 of 30 and was blocked.
 - **Privacy decided before the first call.** No keys (Entra only, `disableLocalAuth: true`), a
   step that strips secret-looking text, and output rendered as text, never HTML.
-- **Cost watched.** Token and cost counters in Prometheus; $0.42 actual spend for the AI
-  account by 2026-12-18 against a $2 budget.
+- **Cost watched.** Token and cost counters in Prometheus; $0.53 actual spend for the AI
+  model through 2026-12-18 (Cost Management) against a $2 budget.
 - **Failure handled.** A failed description never blocks the upload or the thumbnail
   (experiment 5); failures are retried twice and raise an alert.
 
-## Tech stack
-
-| Area | Choice | Decision |
-|---|---|---|
-| Cloud and region | Azure, centralus | D-013 |
-| Infrastructure as code | Terraform (azurerm 5.x), remote state in Azure Storage | D-006 |
-| Cluster | AKS 1.36, Free tier, one Standard_D4s_v6 node, Azure CNI overlay with Cilium | D-021, D-037 |
-| Edge | Gateway API with Envoy Gateway v1.10.0, cert-manager v1.21.3, Let's Encrypt | D-008, D-011, D-028 |
-| App | FastAPI api, React (Vite) web UI, Python queue worker | D-002 |
-| Data and jobs | Blob, Table and Queue Storage | D-003 |
-| Scaling | KEDA AKS add-on on queue length | D-039 |
-| Identity and secrets | Workload identity for pods, GitHub OIDC for CI, Key Vault via the Secrets Store CSI driver | D-005, D-012, D-027 |
-| Observability | Managed Prometheus, Azure Monitor dashboards with Grafana, App Insights (OpenTelemetry), Prometheus burn-rate alerts | D-031, D-039, D-040 |
-| AI | Azure OpenAI gpt-4.1-mini (GlobalStandard), Entra-only | D-043 |
-| Deployment | Helm chart (`deploy/helm`) | D-049 |
-| Delivery | Argo CD syncs the Helm chart from `main` | D-050, D-051 |
-| Self-hosted CI runner | Ubuntu VM (Standard_D2als_v7) configured by Ansible; one-job runners; Entra SSH sign-in | D-044, D-055 |
-| Cost control | Logic App nightly AKS stop; $50 budget alert | D-017, D-052 |
-
 ## Cost notes
 
-Actual spend from Cost Management, 2026-11-16 to 2026-12-18: **about $56**. The AKS node is
-$43 of it; public IPs $5.50, the container registry $4.50, Azure Monitor $2, the AI model
+Actual spend from Cost Management, 2026-11-16 to 2026-12-18: **about $56**. Virtual machines are
+$43 of it (almost all the AKS node); public IPs $5.50, the container registry $4.50, Azure Monitor $2, the AI model
 $0.53, everything else under $1.
 
-What it costs in each state (retail prices, centralus):
+What it costs in each state (estimates from retail prices and the daily Cost Management lines,
+centralus; the switched-off figure is not a measured month):
 
 | State | Rough cost | What bills |
 |---|---|---|
-| Everything switched off (cluster stopped, runner VM deallocated) | about $0.65 a day, **~$20 a month** | 3 public IPs (~$11), container registry Basic (~$5), runner disk (~$2.50), Azure Monitor and storage (~$1-2) |
+| Everything switched off (cluster stopped, runner VM deallocated) | about $0.65 a day, **~$20 a month** | 3 public IPs (~$11), container registry Basic (~$5), runner disk (~$2.50), the stopped cluster's disks, Azure Monitor and storage (a few dollars) |
 | Cluster running | + $0.23 an hour (~$5.50 a day) | the Standard_D4s_v6 node |
 | Runner VM running a job | + $0.08 an hour | the Standard_D2als_v7 VM |
 | AI descriptions | ~$0.0008 per new image | gpt-4.1-mini tokens; a re-upload of the same bytes is free (cache) |
-| Torn down | $0 | nothing (see below) |
+| Torn down | $0 expected | nothing (see below; not yet done) |
 
-- The Logic App stops the cluster at 06:17 UTC every night, so a forgotten cluster costs at
-  most one day ([D-052](docs/decisions.md)). The runner VM shuts down at 03:00 UTC.
+- The Logic App stops the cluster at 06:17 UTC every night (first scheduled run seen on
+  2026-12-19), so a forgotten cluster costs at most one day ([D-052](docs/decisions.md)). The runner VM shuts down at 03:00 UTC.
 - The $50 budget only alerts; it never stops spending ([D-017](docs/decisions.md)).
-- The plan is to keep it only for the write-ups, then tear it down (success criterion 7).
+- The plan is to keep it only for the write-ups, then tear it down (success criterion 7 in
+  [`docs/spec.md`](docs/spec.md)).
 
 ## Status
 
-All required milestones are done except M9 (this README and the teardown).
+Every milestone is built. M-AI and M6b await the owner's sign-off; M9 (this README and the
+teardown) is in progress. Success criteria: [`docs/spec.md`](docs/spec.md) "Success criteria".
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -163,8 +160,27 @@ The ones a reader should know:
   outbound traffic is open.
 - **The Ansible evidence** (second run with 0 changes) comes from the orchestrator's
   machine, not CI.
-- **Criterion 1 (clean subscription to running system)** is design-verified: the steps are
+- **Success criterion 1 (clean subscription to running system)** is design-verified: the steps are
   written and each part was built by them, but no full rebuild from empty was run.
+
+## Tech stack
+
+| Area | Choice | Decision |
+|---|---|---|
+| Cloud and region | Azure, centralus | D-013 |
+| Infrastructure as code | Terraform (azurerm 5.x), remote state in Azure Storage | D-006 |
+| Cluster | AKS 1.36, Free tier, one Standard_D4s_v6 node, Azure CNI overlay with Cilium | D-021, D-037 |
+| Edge | Gateway API with Envoy Gateway v1.10.0, cert-manager v1.21.3, Let's Encrypt | D-008, D-011, D-028 |
+| App | FastAPI api, React (Vite) web UI, Python queue worker | D-002 |
+| Data and jobs | Blob, Table and Queue Storage | D-003 |
+| Scaling | KEDA AKS add-on on queue length | D-039 |
+| Identity and secrets | Workload identity for pods, GitHub OIDC for CI, Key Vault via the Secrets Store CSI driver | D-005, D-012, D-027 |
+| Observability | Managed Prometheus, Azure Monitor dashboards with Grafana, App Insights (OpenTelemetry), Prometheus burn-rate alerts | D-031, D-039, D-040 |
+| AI | Azure OpenAI gpt-4.1-mini (GlobalStandard), Entra-only | D-043 |
+| Deployment | Helm chart (`deploy/helm`) | D-049 |
+| Delivery | Argo CD syncs the Helm chart from `main` | D-050, D-051 |
+| Self-hosted CI runner | Ubuntu VM (Standard_D2als_v7) configured by Ansible; one-job runners; Entra SSH sign-in | D-044, D-055 |
+| Cost control | Logic App nightly AKS stop; $50 budget alert | D-017, D-052 |
 
 ## Repo layout
 
@@ -189,12 +205,13 @@ approval for each step. The full procedure is in
 [`docs/runbooks/teardown.md`](docs/runbooks/teardown.md) ([D-056](docs/decisions.md)). In short:
 
 1. Remove the bootstrap grants that point at resources about to go (the AI eval grant first, D-043).
-2. Optionally remove the runner VM through CI first, to prove the destroy guard blocks a
-   deleting plan and a manual `allow_destroy` run lets it through.
-3. Destroy the main Terraform root locally as the owner, from a plan that is read first. CI
+   Optionally (runbook step 1b) remove the runner VM through CI first, to test that the
+   destroy guard blocks a deleting plan and a manual `allow_destroy` run lets it through
+   (untested until then).
+2. Destroy the main Terraform root locally as the owner, from a plan that is read first. CI
    can't do this: its plan is never a destroy plan, and it lacks the subscription-wide right
    to purge the soft-deleted AI account.
-4. Purge anything Azure keeps soft-deleted (AI account, Key Vault).
-5. Destroy the bootstrap root last, because it holds the Terraform state.
-6. Prove it: `az group list` and `az resource list` across the subscription show only Azure's
+3. Purge anything Azure keeps soft-deleted (AI account, Key Vault).
+4. Destroy the bootstrap root last, because it holds the Terraform state.
+5. Prove it: `az group list` and `az resource list` across the subscription show only Azure's
    free `NetworkWatcherRG`, and Cost Management shows no new charges the next day.
