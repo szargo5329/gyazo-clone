@@ -1,0 +1,186 @@
+---
+# Converge the M8 runner VM (D-044, D-055). Idempotent: a second run reports 0 changed
+# (the M8 acceptance check). Installs the runner but doesn't register or start it; one
+# job at a time is started by run-job.yml with a just-in-time (JIT) config.
+- name: Converge the self-hosted runner VM
+  hosts: runners
+  become: true
+
+  handlers:
+    - name: Restart sshd
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: restarted
+
+    - name: Save iptables rules
+      ansible.builtin.command: netfilter-persistent save
+      changed_when: true
+
+  tasks:
+    # --- Packages -------------------------------------------------------------
+    # iptables-persistent asks on install whether to save the current rules; answer
+    # no, the rules are saved by the handler once they exist.
+    - name: Preseed iptables-persistent answers
+      ansible.builtin.debconf:
+        name: iptables-persistent
+        question: "iptables-persistent/{{ item }}"
+        vtype: boolean
+        value: "false"
+      loop:
+        - autosave_v4
+        - autosave_v6
+
+    # The runner's own dependencies (what bin/installdependencies.sh installs on
+    # Ubuntu 24.04), plus tools most workflows expect.
+    - name: Install packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - git
+          - iptables-persistent
+          - jq
+          - libicu74
+          - libkrb5-3
+          - liblttng-ust1t64
+          - libssl3t64
+          - tar
+          - unattended-upgrades
+          - unzip
+          - zlib1g
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable unattended security upgrades
+      ansible.builtin.copy:
+        src: 20auto-upgrades
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        owner: root
+        group: root
+        mode: "0644"
+
+    # --- SSH ------------------------------------------------------------------
+    - name: Harden sshd
+      ansible.builtin.template:
+        src: 10-gyazo-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/10-gyazo-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Restart sshd
+
+    # --- Runner user ----------------------------------------------------------
+    # groups "" with append false removes every supplementary group, so the user can
+    # never end up in sudo, adm or docker by drift. The password stays locked (useradd
+    # default), and sshd denies the user anyway.
+    - name: Create the runner user
+      ansible.builtin.user:
+        name: "{{ runner_user }}"
+        shell: /bin/bash
+        create_home: true
+        groups: ""
+        append: false
+
+    # reset.yml deletes the home; the user module doesn't recreate it for an existing user.
+    - name: Ensure the runner home exists
+      ansible.builtin.file:
+        path: "{{ runner_home }}"
+        state: directory
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0750"
+
+    - name: Ensure the runner user has no sudoers entry
+      ansible.builtin.file:
+        path: "/etc/sudoers.d/{{ runner_user }}"
+        state: absent
+
+    - name: Read the runner user's groups
+      ansible.builtin.command: id -nG {{ runner_user }}
+      register: runner_groups
+      changed_when: false
+
+    - name: Check the runner user has no privileged groups
+      ansible.builtin.assert:
+        that:
+          - runner_groups.stdout.split() == [runner_user]
+        fail_msg: "{{ runner_user }} is in extra groups: {{ runner_groups.stdout }}"
+        quiet: true
+
+    # --- Runner software ------------------------------------------------------
+    - name: Create the runner download cache
+      ansible.builtin.file:
+        path: "{{ runner_dist_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download the pinned runner release
+      ansible.builtin.get_url:
+        url: "{{ runner_url }}"
+        dest: "{{ runner_dist_dir }}/{{ runner_tarball }}"
+        checksum: "sha256:{{ runner_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Create the runner directory
+      ansible.builtin.file:
+        path: "{{ runner_dir }}"
+        state: directory
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0750"
+
+    # Owned by the runner user because run.sh writes into its own directory
+    # (run-helper.sh, _diag, _work). reset.yml wipes it with the home.
+    - name: Unpack the runner
+      ansible.builtin.unarchive:
+        src: "{{ runner_dist_dir }}/{{ runner_tarball }}"
+        dest: "{{ runner_dir }}"
+        remote_src: true
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        creates: "{{ runner_dir }}/run.sh"
+
+    # --- Egress limits for the job user (D-044) ---------------------------------
+    - name: Block IMDS for the runner user
+      ansible.builtin.iptables:
+        chain: OUTPUT
+        action: insert
+        uid_owner: "{{ runner_user }}"
+        destination: "{{ runner_imds_ip }}"
+        jump: REJECT
+        comment: gyazo-runner-no-imds
+      notify: Save iptables rules
+
+    # Order matters: each rule is inserted at the top of OUTPUT, and only when it isn't
+    # there yet (the module checks with iptables -C), so the DNS ACCEPTs inserted after
+    # the REJECT end up above it on the first run and stay there.
+    - name: Block WireServer for the runner user
+      ansible.builtin.iptables:
+        chain: OUTPUT
+        action: insert
+        uid_owner: "{{ runner_user }}"
+        destination: "{{ runner_wireserver_ip }}"
+        jump: REJECT
+        comment: gyazo-runner-no-wireserver
+      notify: Save iptables rules
+
+    - name: Allow WireServer DNS for the runner user
+      ansible.builtin.iptables:
+        chain: OUTPUT
+        action: insert
+        uid_owner: "{{ runner_user }}"
+        protocol: "{{ item }}"
+        destination: "{{ runner_wireserver_ip }}"
+        destination_port: "53"
+        jump: ACCEPT
+        comment: gyazo-runner-wireserver-dns
+      loop:
+        - udp
+        - tcp
+      notify: Save iptables rules

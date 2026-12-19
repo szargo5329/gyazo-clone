@@ -152,3 +152,22 @@ module "identity" {
   oidc_issuer_url     = module.aks.oidc_issuer_url
   tags                = local.tags
 }
+
+# M8 self-hosted runner VM (D-044, D-055). Off by default: merging this creates nothing.
+# The owner flips runner_enabled after approving the VM, its public IP and the cost.
+# Inbound SSH is not in Terraform (the owner's IP would land in the public tfplan
+# artifact): the owner adds and removes a /32 NSG rule by hand while working on the VM
+# (ansible/README.md). The operator's Entra login role on the VM is granted in
+# infra/bootstrap (runner_login_enabled) after the VM exists, because ci-apply can't
+# assign roles to users.
+module "runner" {
+  source = "../../modules/runner"
+  count  = var.runner_enabled ? 1 : 0
+
+  env                  = var.env
+  resource_group_name  = data.azurerm_resource_group.this.name
+  location             = var.location
+  virtual_network_name = module.network.vnet_name
+  admin_ssh_public_key = var.runner_admin_ssh_public_key
+  tags                 = local.tags
+}

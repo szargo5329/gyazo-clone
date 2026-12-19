@@ -1,0 +1,3 @@
+# D-044: documentation, not a gate. A sole-owner repo can't require its own review, and the
+# owner as admin can bypass it. Workflow changes decide what can reach the self-hosted runner.
+.github/workflows/** @szargo5329

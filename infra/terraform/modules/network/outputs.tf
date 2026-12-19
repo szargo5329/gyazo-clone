@@ -14,7 +14,7 @@ output "aks_subnet_id" {
 }
 
 output "pe_subnet_id" {
-  description = "ID of the reserved private-endpoint/runner subnet."
+  description = "ID of the reserved private-endpoint subnet."
   value       = azurerm_subnet.pe.id
 }
 

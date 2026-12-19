@@ -1,0 +1,45 @@
+# M8 (D-044, D-055): one job on the self-hosted runner VM, to prove it picks up work.
+# Manual only, main only, behind the `runner` environment (owner approval). The runner is a
+# just-in-time runner started by ansible/playbooks/run-job.yml: it takes this one job and is gone.
+# scripts/check_selfhosted.py (pr.yml) fails if any workflow breaks these rules.
+name: runner
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: self-hosted-runner
+  cancel-in-progress: false
+
+jobs:
+  prove:
+    name: self-hosted runner proof
+    runs-on: [self-hosted, gyazo-runner]
+    # A dispatch can name any ref; only main may reach the VM.
+    if: github.ref == 'refs/heads/main'
+    environment: runner
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: where am I
+        run: |
+          echo "host: $(hostname)"
+          echo "user: $(id)"
+          echo "kernel: $(uname -sr)"
+          grep PRETTY_NAME /etc/os-release
+      - name: runner user is locked down (D-044)
+        run: |
+          set -u
+          groups_now=$(id -nG)
+          echo "groups: $groups_now"
+          [ "$groups_now" = "$(id -un)" ] || { echo "::error::runner user has extra groups"; exit 1; }
+          if sudo -n true 2>/dev/null; then echo "::error::runner user can sudo"; exit 1; fi
+          # IMDS must be blocked for the runner user (ansible site.yml iptables rule).
+          if curl -s -m 3 -H Metadata:true "http://169.254.169.254/metadata/instance?api-version=2021-02-01" >/dev/null; then
+            echo "::error::IMDS reachable from the job"; exit 1
+          fi
+          echo "no extra groups, no sudo, no IMDS"

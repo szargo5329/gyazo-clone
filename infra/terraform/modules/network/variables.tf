@@ -36,7 +36,7 @@ variable "aks_subnet_prefix" {
 }
 
 variable "pe_subnet_prefix" {
-  description = "Subnet reserved for private endpoints or the M8 runner VM; unused in M1."
+  description = "Subnet reserved for private endpoints; unused (the M8 runner has its own subnet, D-055)."
   type        = string
   default     = "10.20.8.0/24"
 }

@@ -1,0 +1,104 @@
+---
+# Start ONE just-in-time (JIT) runner on the VM (D-044). The JIT config is minted by the
+# operator's own `gh` session (README.md) and passed in RUNNER_JITCONFIG on the
+# controller. It is a single-use registration: the runner takes one job, then GitHub
+# removes it. Nothing long-lived (PAT, app key, cloud credential) ever reaches the VM.
+#
+# How the config travels, and where it is visible:
+# - Controller to VM: pipelining (ansible.cfg) sends module arguments over SSH stdin, so
+#   the value is not copied into a module file on the VM's disk. Every task that sees it
+#   has no_log.
+# - Into systemd-run: through the shell task's stdin, read into a variable inside the
+#   script and passed with `--setenv=NAME` (no `=VALUE`), which systemd-run(1) documents
+#   (systemd 255, Ubuntu 24.04) as "the value of the variable with the same name in the
+#   program environment". So it is never in a process command line (/proc/<pid>/cmdline,
+#   readable by every local user); a process environment is readable only by its owner
+#   and root. The task `environment:` keyword is not used because pipelining inlines it
+#   into the `sh -c` command line.
+# - Into the runner: from the ACTIONS_RUNNER_INPUT_JITCONFIG environment variable, not
+#   `--jitconfig` (that fallback would put it back on the command line).
+# - Residual exposure: systemd keeps the transient unit, Environment= included, in
+#   /run/systemd/transient/ (tmpfs, memory only). systemd 255 writes that file 0644 and
+#   `systemctl show` reads the property without privileges, so any local user can read it
+#   until the unit ends (--collect then removes it). The only local users are the
+#   operators (sudo anyway) and the runner user (the job the config is for), and the
+#   config is single-use.
+#
+# The job runs in a transient systemd unit as the runner user, with no new privileges,
+# a private /tmp and a read-only system except the runner home, which reset.yml wipes.
+- name: Start one JIT runner job
+  hosts: runners
+  become: true
+  gather_facts: false
+
+  vars:
+    runner_jitconfig: "{{ lookup('ansible.builtin.env', 'RUNNER_JITCONFIG') }}"
+
+  tasks:
+    - name: Check a JIT config was provided
+      ansible.builtin.assert:
+        that:
+          - runner_jitconfig | length > 0
+        fail_msg: "Set RUNNER_JITCONFIG on the controller (README.md: Run one job)."
+        quiet: true
+      no_log: true
+
+    - name: Check the runner is installed
+      ansible.builtin.stat:
+        path: "{{ runner_dir }}/run.sh"
+      register: runner_run_sh
+
+    - name: Fail if the runner is missing
+      ansible.builtin.assert:
+        that:
+          - runner_run_sh.stat.exists
+        fail_msg: "{{ runner_dir }}/run.sh is missing; run playbooks/site.yml (or reset.yml) first."
+        quiet: true
+
+    - name: Read the job unit state
+      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service
+      register: runner_unit_state
+      changed_when: false
+      failed_when: false
+
+    # One job per VM, and a used home must be reset before the next job.
+    - name: Fail if a job is already running
+      ansible.builtin.assert:
+        that:
+          - runner_unit_state.stdout not in ['active', 'activating', 'deactivating', 'reloading']
+        fail_msg: "{{ runner_job_unit }} is {{ runner_unit_state.stdout }}; wait for it or run reset.yml."
+        quiet: true
+
+    - name: Start the runner in a transient unit
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG
+          export ACTIONS_RUNNER_INPUT_JITCONFIG
+          exec systemd-run \
+            --unit={{ runner_job_unit | quote }} \
+            --uid={{ runner_user | quote }} \
+            --gid={{ runner_user | quote }} \
+            --working-directory={{ runner_dir | quote }} \
+            --collect \
+            --property=RuntimeMaxSec={{ runner_job_max_seconds | quote }} \
+            --property=NoNewPrivileges=yes \
+            --property=PrivateTmp=yes \
+            --property=ProtectSystem=strict \
+            --property=ReadWritePaths={{ runner_home | quote }} \
+            --setenv=ACTIONS_RUNNER_INPUT_JITCONFIG \
+            {{ (runner_dir ~ '/run.sh') | quote }}
+        executable: /bin/bash
+        stdin: "{{ runner_jitconfig }}"
+      changed_when: true
+      no_log: true
+
+    # Bounded wait (10 x 3 s): the unit should be running within seconds.
+    - name: Wait for the job unit to be active
+      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service
+      register: runner_started
+      until: runner_started.stdout == 'active'
+      retries: 10
+      delay: 3
+      changed_when: false
+      failed_when: runner_started.stdout != 'active'

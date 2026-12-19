@@ -49,3 +49,13 @@ variable "openai_eval_grant_enabled" {
   type        = bool
   default     = true
 }
+
+variable "runner_login_enabled" {
+  description = <<-EOT
+    Grant the operator who runs bootstrap "Virtual Machine Administrator Login" on the M8 runner VM
+    vm-gyazo-runner-<env> (D-055), for Entra ID SSH (az ssh vm). Set true only after the main config
+    has created the VM (runner_enabled), because the assignment is scoped to the VM itself.
+  EOT
+  type        = bool
+  default     = false
+}
