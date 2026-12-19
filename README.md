@@ -152,9 +152,13 @@ The ones a reader should know:
 - **Image IDs appear in container logs** (uvicorn and Envoy access logs; D-047). The logs
   aren't shipped anywhere today.
 - **A cached description can outlive its image** after a worker crash (accepted, D-048).
+- **Early AI overviews may hold a secret.** Overviews made by the first prompt (2026-12-13, before
+  the repin) were not rewritten. The secret-removal step now works on a live upload (2026-12-19);
+  the old overviews are deleted at teardown.
 - **Alerts are proven only partly in Azure:** the storage burn-rate alert fired for real
   (experiment 2); the failed-description and failed-sync alerts are tested by replaying
-  samples, not by a live firing.
+  samples, not by a live firing. No alert email has been delivered: the action group has no
+  email receiver yet.
 - **Defense in depth not done:** egress to any host on 443, no default-deny network policy in
   the edge namespaces, Argo CD's UI has no login (no public address), the runner VM's
   outbound traffic is open.
