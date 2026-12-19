@@ -94,7 +94,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M5 Helm | 1 d | 2026-12-16 | 2026-12-18 | ~2 |
 | M6 ArgoCD + exp 4 | 1–2 d | 2026-12-16 (alongside M5) | 2026-12-18 | ~2 |
 | M6b History + delete (D-048) | 1 d | | | |
-| M8 Ansible | 1 d | 2026-12-18 | | |
+| M8 Ansible | 1 d | 2026-12-18 | 2026-12-19 | ~1 |
 | M9 README, demo, teardown | 1 d | | | |
 
 Started = the previous milestone's done date (inferred; M0 from the first commit), so Actual includes any gaps between milestones. Done = the milestone status heading or sign-off merge. All are calendar days, not hours worked.
@@ -340,7 +340,7 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | `promtool rules test` is not a required check on `main` (asked in M4 plan, approval item 3). | owner decides (branch protection) | Owner's next answer; before M-AI changes the rules |
 | Dashboard work item 4 not done: no worker-replica, dequeue-count or edge-availability panels, and the API request-rate axis issue (re-targeted M3 row). The experiments used PromQL range captures instead. | orchestrator | M-AI (with the AI cost/latency panels), else M9 |
 | Envoy → uvicorn keep-alive race (experiment 2, section 4): sporadic `UC` 503s at low traffic. Fix: `uvicorn --timeout-keep-alive` above Envoy's idle timeout. | orchestrator (app change, /security-review) | Before the demo; verified by a `load-sparse` run with 0 `UC` resets |
-| `aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable. Options: Azure-side schedule (Automation runbook or Logic App), or a second, earlier cron. | orchestrator proposes, owner decides (new resource or workflow) | Before M-AI (cost) |
+| ~~`aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable.~~ **Closed 2026-12-18 (D-052, Logic App)**; see the M-AI table. | orchestrator | Closed |
 | SLI blind at zero traffic (ratio 0/0); no synthetic probe. | orchestrator | M9 known gaps (documented with risk) |
 | No dead-letter queue: poison jobs are counted and logged, not kept. | orchestrator | M9 known gaps (fine for missing-record jobs; revisit if M-AI adds failure modes worth inspecting) |
 | Load templates (`deploy/manifests/experiments`) still installed in the cluster: 3 suspended CronJobs and NetworkPolicy `load`. | orchestrator; deletion approved by the owner 2026-12-12 | Next cluster start (start of M-AI): the cluster was Stopped at sign-off |
@@ -395,7 +395,7 @@ Known gaps (from the open rows of the "Carried gaps" table in `docs/m-ai-plan.md
 | Keep-alive fix (`--timeout-keep-alive 75`, #70) has no "0 `UC`" proof. Experiment 5 saw no 5xx at the gateway during its run (verified, `promql-edge-by-class.json`), which is consistent with the fix but not the planned `load-sparse` run. | orchestrator | M9 |
 | Whether ci-apply can purge the soft-deleted OpenAI account on destroy (D-043). | orchestrator | M9 teardown checklist |
 | ~~No M-AI retro yet.~~ **Closed 2026-12-18:** [`docs/retro/m-ai-m6.md`](retro/m-ai-m6.md) (#114), proposals pending owner approval. | orchestrator | Closed |
-| ~~`aks-power` stop runs hours late.~~ **Closed 2026-12-18 (D-052):** a Logic App stops the cluster; a manual run stopped it. The first scheduled run is still to be seen. | orchestrator | Closed |
+| ~~`aks-power` stop runs hours late.~~ **Closed 2026-12-18 (D-052):** a Logic App stops the cluster; a manual run stopped it, and the first scheduled run (2026-12-19 06:17 UTC) succeeded and left the cluster Stopped (orchestrator-observed). | orchestrator | Closed |
 | ~~`evals` is not a required check.~~ **Closed 2026-12-17:** owner approved, 12th required check. | owner decided | Closed |
 
 ### M5 — done, signed off 2026-12-18
@@ -470,7 +470,10 @@ Known gaps:
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). **Accepted by the owner 2026-12-18, in chat (orchestrator-reported)** as a documented gap. | owner (accepted) | Closed; stated in the M9 README |
 | ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |
 
-### M8 — evidence in, not signed off (2026-12-19 UTC)
+### M8 — done, signed off 2026-12-19
+
+Owner signed off in chat on 2026-12-19 ("I sign off, please continue, you and the agents"; orchestrator-reported). The auditor passed the close with notes; the pm put it on its 1-day estimate. Starting or stopping the runner VM and opening or closing its SSH rule are not pre-approved: each future runner session asks first (the owner didn't extend the M8 approval to them). Open gaps below keep their owners and triggers.
+
 Acceptance: "Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044)".
 
 Evidence (design in D-055):
