@@ -1,7 +1,10 @@
 # gyazo-clone: a platform-engineering project on Azure
 
-> **Skeleton.** This README is finished at M9: the demo, the teardown steps and the final
-> cost numbers go in then. Every claim below links to the file it comes from.
+> Built 2026-11-16 to 2026-12-19, milestone by milestone; most claims link to their
+> evidence. **Live now** (the cluster runs only while being worked on); it will be torn down
+> after the write-ups. Evidence is labelled **verified** (a CI run, command output), **design-verified**
+> (read from code or docs) or **untested**; the labels are in [`docs/spec.md`](docs/spec.md)
+> "Milestone status".
 
 ## What and why
 
@@ -12,16 +15,28 @@ it and running the AI step like a production dependency:** Terraform-built Azure
 infrastructure, keyless identity everywhere (workload identity, GitHub OIDC), an SLO with
 burn-rate alerts, written-up failure experiments, and a model call with evals, privacy,
 cost and failure-handling decisions. Scope and goals: [`docs/spec.md`](docs/spec.md).
-Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decisions.md).
+Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decisions.md)
+(D-0xx numbers below point there).
+
+**Highlights**
+
+- **Five failure experiments**, each with a hypothesis, scripted evidence and lessons; two
+  of them changed the design (the SLO moved to the edge; a missing-image check was added to CI).
+- **The AI step has evals that gate CI:** a deliberately bad prompt scored 1 of 30 and its PR
+  was blocked; an early prompt that repeated secrets from screenshots was caught the same way.
+- **GitOps with rollback by `git revert`:** a bad version never got traffic, and the revert was
+  live 5 min 23 s after its merge with 927 of 927 requests answered.
+- **No long-lived secrets:** pods, CI and the AI call all use Entra identities (workload
+  identity, GitHub OIDC); the AI account has keys switched off.
 
 ## Architecture
 
-- A client (web UI or ShareX) calls `POST /upload` with the owner key. Envoy Gateway enforces
+- A client (the web UI, or ShareX, a desktop screenshot tool) calls `POST /upload` with the owner key. Envoy Gateway enforces
   a body cap and a per-IP rate limit on `/upload`, then routes to the api ([D-028](docs/decisions.md)).
 - The api writes the image to Blob Storage, a record to Table Storage and a job to a Storage
   Queue ([D-003](docs/decisions.md)). `GET /i/<id>` redirects (302) to a short-lived
-  user-delegation SAS URL, so image bytes never pass through the api ([D-004](docs/decisions.md)).
-- A queue worker, scaled by the KEDA add-on (1 to 3 replicas), makes the thumbnail, then asks
+  signed link (a user-delegation SAS URL), so image bytes never pass through the api ([D-004](docs/decisions.md)).
+- A queue worker, scaled on queue length by the KEDA add-on (1 to 3 replicas), makes the thumbnail, then asks
   Azure OpenAI (gpt-4.1-mini, Entra-only, no keys) for the overview as a separate step with
   its own status ([D-039](docs/decisions.md), [D-043](docs/decisions.md)).
 - Metrics go to Azure Managed Prometheus with Azure Monitor dashboards with Grafana
@@ -29,6 +44,13 @@ Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decision
   ([D-039](docs/decisions.md), [D-040](docs/decisions.md)).
 - GitHub Actions authenticates with OIDC and runs Terraform plan and apply, with an approval
   gate and a destroy/replace guard ([D-012](docs/decisions.md), [D-016](docs/decisions.md)).
+- Argo CD watches the Helm chart on `main` and deploys every merge; a bad deploy is undone
+  with `git revert` ([D-049](docs/decisions.md), [D-050](docs/decisions.md)).
+- An Azure Logic App stops the cluster every night at 06:17 UTC, with an identity that can
+  only read and stop it ([D-052](docs/decisions.md)).
+- A small VM, configured by Ansible, runs one GitHub Actions job at a time as a locked-down
+  self-hosted runner (M8; [D-044](docs/decisions.md), [D-055](docs/decisions.md)). The two
+  diagrams below predate the Logic App and the runner VM.
 
 ![Runtime architecture: clients through Envoy Gateway to the api and KEDA-scaled worker on AKS, Azure Storage, Azure OpenAI, Key Vault and the managed identities](docs/diagrams/runtime.png)
 
@@ -45,9 +67,101 @@ Editable sources: [`runtime.drawio`](docs/diagrams/runtime.drawio), [`delivery.d
 | [Experiment 3: saturate the queue](experiments/03-saturate-queue/results.md) | After an experiment pause to 0, KEDA scaled the worker 0 → 1 → 2 on an 8-job backlog, but the second pod arrived after the work was done. A poison message failed 4 times, was dropped on its 5th delivery, and raised `WorkerStuckJob`. The run also exposed an orchestrator script bug that left the worker paused for 10 h 45 min. |
 | [CI IAM guardrail test](docs/spec.md) (M1 known gaps, ABAC negative test) | Acting as the CI apply identity ([`abac-check.yml`](.github/workflows/abac-check.yml), run 45751807956): a self-grant and a non-allowlisted role were both denied by the ABAC condition, and an allowlisted grant to a workload identity succeeded. |
 | [SLO and runbook](observability/slo.md) | 99.5 % of edge requests over 30 days, multi-window burn-rate alerts, rules tested with `promtool` in CI. |
+| [Experiment 4: bad deploy and rollback](experiments/04-bad-deploy/results.md) | Argo CD deployed three merges by itself. A version with an image that doesn't exist never got traffic, and its `git revert` was live 5 min 23 s after the merge, most of it Argo CD's sync timeout. 927 of 927 page requests returned 200. A missing image passed every required check, so a CI check for it was added ([D-051](docs/decisions.md)). |
+| [Experiment 5: model endpoint down](experiments/05-model-down/results.md) | With the model unreachable for 8 min, 24 of 24 uploads, 226 of 226 views and 24 of 24 image pages worked; only the descriptions were missing. Nothing alerted, so an alert was added ([D-054](docs/decisions.md)). A slow or hanging model is untested. |
+| [Self-hosted runner guard (M8)](docs/spec.md) | A throwaway PR that tried to run a `pull_request` job on the VM turned the required check red (run 50441956061); a run from a non-`main` branch was skipped; the real job showed a runner user with no extra groups, no sudo and no access to the metadata service (run 50427695586). |
 
-[Experiment 5](experiments/05-model-down/results.md) (model endpoint down) ran in M-AI: uploads and links kept working, only the descriptions were missing (fast failure only; a slow or hanging model is untested).
-[Experiment 4](experiments/04-bad-deploy/results.md) (bad deploy and rollback) ran in M6: a version with a missing image never got traffic, and `git revert` was live 5 min 23 s after its merge, most of it spent waiting for Argo CD's sync timeout.
+## The AI step, run like a production dependency
+
+The worker asks gpt-4.1-mini for a short description of each screenshot. What makes it more
+than an API call ([D-043](docs/decisions.md), [D-046](docs/decisions.md),
+[explainer](docs/learning/m-ai.md)):
+
+- **Evals gate CI.** A 30-case suite (`evals/`) runs on PRs that change the prompt, model or
+  worker AI code and is a required check. Prompt v3 scores 26 of 30 (86.7 %) against an 80 %
+  bar, at $0.00082 per image and 1.7 s mean latency. Prompts 1 and 2 failed it, which is how
+  a prompt that repeated secrets from screenshots was caught. A deliberately bad prompt (PR #79)
+  scored 1 of 30 and was blocked.
+- **Privacy decided before the first call.** No keys (Entra only, `disableLocalAuth: true`), a
+  step that strips secret-looking text, and output rendered as text, never HTML.
+- **Cost watched.** Token and cost counters in Prometheus; $0.53 actual spend for the AI
+  model through 2026-12-18 (Cost Management) against a $2 budget.
+- **Failure handled.** A failed description never blocks the upload or the thumbnail
+  (experiment 5); failures are retried twice and raise an alert.
+
+## Cost notes
+
+Actual spend from Cost Management, 2026-11-16 to 2026-12-18: **about $56**. Virtual machines are
+$43 of it (almost all the AKS node); public IPs $5.50, the container registry $4.50, Azure Monitor $2, the AI model
+$0.53, everything else under $1.
+
+What it costs in each state (estimates from retail prices and the daily Cost Management lines,
+centralus; the switched-off figure is not a measured month):
+
+| State | Rough cost | What bills |
+|---|---|---|
+| Everything switched off (cluster stopped, runner VM deallocated) | about $0.65 a day, **~$20 a month** | 3 public IPs (~$11), container registry Basic (~$5), runner disk (~$2.50), the stopped cluster's disks, Azure Monitor and storage (a few dollars) |
+| Cluster running | + $0.23 an hour (~$5.50 a day) | the Standard_D4s_v6 node |
+| Runner VM running a job | + $0.08 an hour | the Standard_D2als_v7 VM |
+| AI descriptions | ~$0.0008 per new image | gpt-4.1-mini tokens; a re-upload of the same bytes is free (cache) |
+| Torn down | $0 expected | nothing (see below; not yet done) |
+
+- The Logic App stops the cluster at 06:17 UTC every night (first scheduled run seen on
+  2026-12-19), so a forgotten cluster costs at most one day ([D-052](docs/decisions.md)). The runner VM shuts down at 03:00 UTC.
+- The $50 budget only alerts; it never stops spending ([D-017](docs/decisions.md)).
+- The plan is to keep it only for the write-ups, then tear it down (success criterion 7 in
+  [`docs/spec.md`](docs/spec.md)).
+
+## Status
+
+Every milestone is built. M-AI and M6b await the owner's sign-off; M9 (this README and the
+teardown) is in progress. Success criteria: [`docs/spec.md`](docs/spec.md) "Success criteria".
+
+| Milestone | Scope | Status |
+|---|---|---|
+| M0 | Workflow: agents, hooks, CI skeleton | Done 2026-11-16 |
+| M1 | Azure foundation, GitHub OIDC, budget alert | Done with gaps 2026-11-21 |
+| M2 | Local app: api, web, worker, tests | Done 2026-11-23 |
+| M3 | First vertical slice on AKS, metrics, experiment 1 | Done with gaps 2026-12-05 |
+| M4 | Queue + KEDA worker, traces, SLO + alerts, experiments 2–3 | Done with gaps 2026-12-12 |
+| M-AI | AI screenshot overview, evals in CI, experiment 5 | Live since 2026-12-13; sign-off open |
+| M5 | Helm chart replaces the raw manifests | Done 2026-12-18 |
+| M6 | Argo CD GitOps, experiment 4 | Done 2026-12-18 |
+| M6b | History page and delete button | Live since 2026-12-17; sign-off open |
+| M7 | Loki logs | Dropped (D-042) |
+| M8 | Ansible-configured self-hosted runner VM | Done 2026-12-19 |
+| M9 | README, write-ups, teardown | In progress |
+
+Evidence and known gaps per milestone: [`docs/spec.md`](docs/spec.md) "Milestone status".
+Plain-language explainers per milestone: [`docs/learning/`](docs/learning/). Retros:
+[`docs/retro/`](docs/retro/).
+
+## Known gaps worth stating
+
+The full lists, each with an owner and a trigger, are in [`docs/spec.md`](docs/spec.md).
+The ones a reader should know:
+
+- **Upload is three non-atomic writes** (blob, table row, queue message). A failure between
+  them can leave an orphan blob or a record stuck at `pending`; no outbox is built. How it
+  would be caught: a periodic sweep for rows still `pending` after a few minutes, which
+  re-queues the job or deletes the orphan.
+- **A slow or hanging model is untested.** By design estimate it holds a worker for about
+  35 s per image, so later thumbnails could queue up.
+- **Some changes skip the evals:** `uv.lock`, `worker.py`, the chart's worker template and
+  `envs/dev` don't trigger the eval suite (D-046).
+- **Image IDs appear in container logs** (uvicorn and Envoy access logs; D-047). The logs
+  aren't shipped anywhere today.
+- **A cached description can outlive its image** after a worker crash (accepted, D-048).
+- **Alerts are proven only partly in Azure:** the storage burn-rate alert fired for real
+  (experiment 2); the failed-description and failed-sync alerts are tested by replaying
+  samples, not by a live firing.
+- **Defense in depth not done:** egress to any host on 443, no default-deny network policy in
+  the edge namespaces, Argo CD's UI has no login (no public address), the runner VM's
+  outbound traffic is open.
+- **The Ansible evidence** (second run with 0 changes) comes from the orchestrator's
+  machine, not CI.
+- **Success criterion 1 (clean subscription to running system)** is design-verified: the steps are
+  written and each part was built by them, but no full rebuild from empty was run.
 
 ## Tech stack
 
@@ -64,50 +178,9 @@ Editable sources: [`runtime.drawio`](docs/diagrams/runtime.drawio), [`delivery.d
 | Observability | Managed Prometheus, Azure Monitor dashboards with Grafana, App Insights (OpenTelemetry), Prometheus burn-rate alerts | D-031, D-039, D-040 |
 | AI | Azure OpenAI gpt-4.1-mini (GlobalStandard), Entra-only | D-043 |
 | Deployment | Helm chart (`deploy/helm`) | D-049 |
-| Delivery | ArgoCD syncs the Helm chart from `main` (M6) | D-050 |
-| Planned | Ansible-configured self-hosted runner (M8) | D-042, D-044 |
-
-## Cost notes
-
-- Budget: $50/month with a spend alert, created by hand in the portal ([D-017](docs/decisions.md)).
-  A budget only alerts; it never stops spending.
-- The cluster is stopped when not in use (`az aks stop`, run by hand at the end of each working session; the nightly stop workflow is best-effort and often runs hours late;
-  [`docs/spec.md`](docs/spec.md) "Cost control", [D-025](docs/decisions.md)). Stopping saves
-  node compute only; the load balancer, public IPs, disks, ACR and storage keep billing.
-- The node is Standard_D4s_v6 at $0.228/h (retail price, [D-037](docs/decisions.md)).
-- AI overview: about $0.002 per image (researcher estimate, [D-043](docs/decisions.md)),
-  with a $2 operating budget for M-AI that is watched, not enforced in code
-  ([`docs/m-ai-plan.md`](docs/m-ai-plan.md), known gaps).
-- Everything is torn down after the demo (success criterion 7). *M9: actual spend from Cost
-  Management goes here.*
-
-## Status
-
-Target: all required milestones, including the demo and verified teardown, by 2026-12-21
-([`docs/spec.md`](docs/spec.md) "Schedule").
-
-| Milestone | Scope | Status |
-|---|---|---|
-| M0 | Workflow: agents, hooks, CI skeleton | Done 2026-11-16 |
-| M1 | Azure foundation, GitHub OIDC, budget alert | Done with gaps 2026-11-21 |
-| M2 | Local app: api, web, worker, tests | Done 2026-11-23 |
-| M3 | First vertical slice on AKS, metrics, experiment 1 | Done with gaps 2026-12-05 |
-| M4 | Queue + KEDA worker, traces, SLO + alerts, experiments 2–3 | Done with gaps 2026-12-12 |
-| M-AI | AI screenshot overview, evals in CI, experiment 5 | In progress ([plan](docs/m-ai-plan.md)) |
-| M5 | Helm chart replaces the raw manifests | In progress: chart live 2026-12-17, deploys and rollbacks go through Argo CD; sign-off open |
-| M6 | ArgoCD GitOps, experiment 4 | In progress: ArgoCD live 2026-12-17, experiment 4 done |
-| M7 | Loki logs | Dropped (D-042) |
-| M8 | Ansible-configured self-hosted runner VM | Pending |
-| M9 | README, write-ups, demo, teardown | Pending |
-
-Evidence and known gaps per milestone: [`docs/spec.md`](docs/spec.md) "Milestone status".
-
-## Known gaps worth stating
-
-- Upload is three non-atomic writes (blob, table row, queue message). A failure between
-  them can leave an orphan blob or a record stuck at `pending`; no outbox is built. *M9:
-  describe how it would be detected and reconciled (a sweep for rows pending longer than
-  N minutes).* See [`docs/m-ai-plan.md`](docs/m-ai-plan.md).
+| Delivery | Argo CD syncs the Helm chart from `main` | D-050, D-051 |
+| Self-hosted CI runner | Ubuntu VM (Standard_D2als_v7) configured by Ansible; one-job runners; Entra SSH sign-in | D-044, D-055 |
+| Cost control | Logic App nightly AKS stop; $50 budget alert | D-017, D-052 |
 
 ## Repo layout
 
@@ -120,10 +193,25 @@ infra/terraform/  main Terraform (modules/ + envs/dev)
 deploy/           Helm chart for the app, edge install, ArgoCD setup, objects outside the chart
 observability/    dashboards, alert rules, SLO definition
 experiments/      failure experiments: plan + results per experiment
+ansible/          M8 runner VM configuration (playbooks, inventory)
+evals/            AI overview eval suite and results history
 docs/             spec, decisions, runbooks, evidence, retros, explainers
 ```
 
-## Teardown and demo
+## Teardown
 
-*To be written at M9:* the teardown steps (including the order from D-043 for the AI
-account), the verification that no billable resources remain, and the demo.
+Not done yet: the stack stays up for the write-ups, then everything goes, with the owner's
+approval for each step. The full procedure is in
+[`docs/runbooks/teardown.md`](docs/runbooks/teardown.md) ([D-056](docs/decisions.md)). In short:
+
+1. Remove the bootstrap grants that point at resources about to go (the AI eval grant first, D-043).
+   Optionally (runbook step 1b) remove the runner VM through CI first, to test that the
+   destroy guard blocks a deleting plan and a manual `allow_destroy` run lets it through
+   (untested until then).
+2. Destroy the main Terraform root locally as the owner, from a plan that is read first. CI
+   can't do this: its plan is never a destroy plan, and it lacks the subscription-wide right
+   to purge the soft-deleted AI account.
+3. Purge anything Azure keeps soft-deleted (AI account, Key Vault).
+4. Destroy the bootstrap root last, because it holds the Terraform state.
+5. Prove it: `az group list` and `az resource list` across the subscription show only Azure's
+   free `NetworkWatcherRG`, and Cost Management shows no new charges the next day.

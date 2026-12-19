@@ -472,7 +472,7 @@ Known gaps:
 
 ### M8 — done, signed off 2026-12-19
 
-Owner signed off in chat on 2026-12-19 ("I sign off, please continue, you and the agents"; orchestrator-reported). The auditor passed the close with notes; the pm put it on its 1-day estimate. Starting or stopping the runner VM and opening or closing its SSH rule are not pre-approved: each future runner session asks first (the owner didn't extend the M8 approval to them). Open gaps below keep their owners and triggers.
+Owner signed off in chat on 2026-12-19 ("I sign off, please continue, you and the agents"; orchestrator-reported). The auditor passed the close with notes; the pm put it on its 1-day estimate. Starting or stopping the runner VM and opening or closing its SSH rule are not pre-approved: each future runner session asks first, until the owner confirms a standing approval in so many words. Deleting the VM, disk or IP is always asked. Open gaps below keep their owners and triggers.
 
 Acceptance: "Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044)".
 
@@ -489,7 +489,7 @@ Known gaps:
 
 | Gap | Owner | Close by |
 |---|---|---|
-| The 03:00 UTC auto-shutdown can stop the VM while a job waits at the gate. It happened once: the gate was approved at about 03:24 UTC, so the VM was started again and a new runner picked the queued job up. Fix: say in `ansible/README.md` to approve before 03:00 UTC or start a new runner. | orchestrator | M9 README |
+| ~~The 03:00 UTC auto-shutdown can stop the VM while a job waits at the gate.~~ **Closed 2026-12-19:** `ansible/README.md` "Limits" says to approve before 03:00 UTC, or start a new runner. | orchestrator | Closed |
 | Not checked: whether Terraform leaves the hand-made SSH rule alone (the NSG resource has no `security_rule` blocks, so it should). Needs a plan while the rule exists. | orchestrator | Next SSH session, or M9 teardown |
 | The first JIT runner (killed by the shutdown) is still listed as offline. GitHub removes offline ephemeral runners by itself; removing it by hand is a `gh api -X DELETE` (ask list). | orchestrator | Check at M9 |
 | The VM's outbound traffic to the internet is not restricted (D-055); IMDS and WireServer are blocked for the runner user. | orchestrator | M9 known gaps |
