@@ -1,3 +1,4 @@
+# B3 trigger test (M-AI): a change here must start the eval suite. Throwaway, never merged.
 variable "env" {
   description = "Environment name used in resource names (e.g. dev)."
   type        = string
