@@ -93,7 +93,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M-AI | 2–3 d | 2026-12-12 | 2026-12-19 | ~7 |
 | M5 Helm | 1 d | 2026-12-16 | 2026-12-18 | ~2 |
 | M6 ArgoCD + exp 4 | 1–2 d | 2026-12-16 (alongside M5) | 2026-12-18 | ~2 |
-| M6b History + delete (D-048) | 1 d | 2026-12-17 | 2026-12-19 | ~2 |
+| M6b History + delete (D-048) | 1 d | 2026-12-17 (go-live, alongside M5/M6) | 2026-12-19 | ~2 |
 | M8 Ansible | 1 d | 2026-12-18 | 2026-12-19 | ~1 |
 | M9 README, demo, teardown | 1 d | | | |
 
@@ -353,7 +353,7 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | ~~Bootstrap drift (M4 step 0: no clean re-plan since 2026-11-25).~~ Closed 2026-12-09: the bootstrap plan before the M4 ABAC change showed only the one intended in-place change (`ci_apply_rbac_admin`, Monitoring Metrics Publisher added to its GUID lists) and 0 destroys, so there was no other drift. Evidence README, sequence step 1 (verified). | orchestrator | Closed 2026-12-09 |
 
 ### M-AI — done with gaps, signed off 2026-12-19
-Owner signed off in chat on 2026-12-19 ("Moving forward, you have my sign off on anything that has been reviewed and with any of the recommended approaches, long as it has been reviewed."; orchestrator-reported), taking the recommended approach: sign off now and carry the prompt-1 overview check as an M9 known gap. Open gaps below keep their owners and triggers.
+Signed off 2026-12-19 under the owner's standing grant, applied by the orchestrator to this reviewed close-out (D-057). The grant, in chat: ("Moving forward, you have my sign off on anything that has been reviewed and with any of the recommended approaches, long as it has been reviewed."; orchestrator-reported). The orchestrator's recommendation it applies: sign off now and carry the prompt-1 overview check as an M9 known gap. Open gaps below keep their owners and triggers.
 
 Acceptance: "Eval suite green in CI with pass rate, cost/image and latency recorded; a prompt change that drops below threshold fails the build; model-down experiment (5): upload/view still work".
 
@@ -390,7 +390,7 @@ Known gaps (from the open rows of the "Carried gaps" table in `docs/m-ai-plan.md
 | `/security-review` on #70 (and #75) ran through a subagent with the same checklist, not the built-in command, which diffs the main checkout. No findings at 8/10 confidence or higher. | ~~owner acknowledges~~ **Acknowledged by the owner 2026-12-18, in chat (orchestrator-reported)**. Later `app/` PRs run the built-in command on the main checkout. | Closed |
 | ~~The $2 M-AI budget is an operating budget, not enforced in code (D-045).~~ **Recorded 2026-12-18:** Cost Management actual cost for `microsoft.cognitiveservices/accounts` in `rg-gyazo-dev`, 2026-12-13 to 2026-12-18: **$0.42** (query by the orchestrator, re-run by the reviewer: verified; the last hours may lag). The cap is still not enforced in code (D-045); the bounds in `docs/m-ai-plan.md` stand. | orchestrator | Closed; re-check before teardown (M9) |
 | ~~Live cache-hit evidence (B6) and B1 as written.~~ **Verified 2026-12-18, owner's live test** (~21:15–21:50 UTC, web UI with the key): `worker_overview_requests_total` ok 48→50, cache_hit 2→3, failed 0 (Managed Prometheus). That is 3 worker results in the window (ok +2, cache_hit +1): the cache_hit +1 is consistent with the owner's re-upload of the same file, and the second ok is presumably another new upload. The overview showing in the UI is owner-confirmed in chat with a screenshot (orchestrator-reported). | owner; orchestrator | Closed |
-| Overviews stored by prompt 1 (live 2026-12-13 to the #76 repin) are not rewritten and may contain a secret; the removal step in code is unit-tested only, never seen on a live case (D-046). | owner's live re-upload with the key (a synthetic credential screenshot); orchestrator checks the stored overviews | M9 known gaps. Re-targeted at sign-off 2026-12-19: needs the owner's re-upload, which the owner did not do before signing off; the images and overviews are deleted at teardown |
+| Overviews stored by prompt 1 (live 2026-12-13 to the #76 repin) are not rewritten and may contain a secret; the removal step in code is unit-tested only, never seen on a live case (D-046). | owner's live re-upload with the key (a synthetic credential screenshot); orchestrator checks the stored overviews | M9 known gaps (the M9 status section in this file, written at M9 close). Re-targeted at sign-off 2026-12-19: needs the owner's re-upload, which the owner did not do before signing off; the images and overviews are deleted at teardown |
 | ~~B3 model-change trigger runs not recorded.~~ **Verified 2026-12-19:** two throwaway PRs, closed unmerged. #134 changed only a comment in `infra/terraform/modules/ai/variables.tf`: `evals` run 50519016554 said "Evals needed: 1 watched change(s)" and ran the suite, 26/30 (86.7 %), $0.00082 per image. #135 changed only a comment in `templates/configmap-worker-ai.yaml`: run 50519023362 (re-run after the evals queue cancelled it) ran the suite, 26/30, $0.00082 per image. | orchestrator | Closed |
 | ~~B2 read-back not recorded.~~ **Verified 2026-12-18:** `az resource show` on `oai-gyazo-dev` returns `disableLocalAuth: true` (D-043). | orchestrator | Closed |
 | A1 scale-out under live traffic (D-041): not exercised, the HPA stayed at 1 in experiment 5. | orchestrator | M9 known gaps (re-targeted by the pm, 2026-12-13) |
@@ -449,7 +449,7 @@ Known gaps:
 | ~~The milestone explainer `docs/learning/m6.md` is not written.~~ **Closed 2026-12-17.** | tutor | Closed |
 
 ### M6b — done with gaps, signed off 2026-12-19
-Owner signed off in chat on 2026-12-19 (same message as M-AI; orchestrator-reported), taking the recommended approach: sign off now and carry the lifecycle-rule check as an M9 known gap. Open gaps below keep their owners and triggers.
+Signed off 2026-12-19 under the same standing grant as M-AI (D-057; orchestrator-reported). The orchestrator's recommendation it applies: sign off now and carry the lifecycle-rule check as an M9 known gap. Open gaps below keep their owners and triggers.
 
 Acceptance: "Without the key: 401, nothing listed or deleted. With it: all uploads listed, including ShareX; a deleted image's `/i/`, `/v/` and thumbnail are gone".
 
@@ -470,7 +470,7 @@ Known gaps:
 | ~~The new routes have no edge rate limit.~~ **Closed 2026-12-17:** live and verified, including the 429 (D-028 addendum). | orchestrator | Closed |
 | ~~Uploads from before M6b are missing from the history.~~ **Closed 2026-12-17:** backfill run, owner-approved. | orchestrator | Closed |
 | Finishing open deletes before an api rollback is a written rule only. The rollout itself is done, in the planned order. | orchestrator | Before any api rollback |
-| The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. **2026-12-18:** a test image was deleted (row above); the rule (`delete-previous-image-versions`, versions older than 1 day under `images/`, enabled) and versioning are confirmed with `az storage account management-policy show` and `blob-service-properties show`. Listing the deleted blob's versions needs a data-plane read role the orchestrator's login doesn't have (`az storage blob list --include v` → 403); granting one is IAM (ask list). | orchestrator; owner decides (role or portal check) | M9 known gaps. Re-targeted at sign-off 2026-12-19: the rule can't have run yet; check the version is gone after 2026-12-20 (portal), before teardown |
+| The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. **2026-12-18:** a test image was deleted (row above); the rule (`delete-previous-image-versions`, versions older than 1 day under `images/`, enabled) and versioning are confirmed with `az storage account management-policy show` and `blob-service-properties show`. Listing the deleted blob's versions needs a data-plane read role the orchestrator's login doesn't have (`az storage blob list --include v` → 403); granting one is IAM (ask list). | orchestrator; owner decides (role or portal check) | M9 known gaps (the M9 status section in this file). Re-targeted at sign-off 2026-12-19: the rule can't have run yet; check the version is gone after 2026-12-20 (portal), before teardown |
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). **Accepted by the owner 2026-12-18, in chat (orchestrator-reported)** as a documented gap. | owner (accepted) | Closed; stated in the M9 README |
 | ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |
 
