@@ -9,12 +9,17 @@
   gather_facts: false
 
   tasks:
-    # rc 5 = unit not loaded (nothing running), which is fine.
+    # The transient unit only exists while a job runs (--collect unloads it afterwards).
+    # When it's absent the module fails with "Could not find the requested service";
+    # that means nothing is running, which is fine (and reported as not changed).
     - name: Stop the job unit
-      ansible.builtin.command: systemctl stop {{ runner_job_unit }}.service
+      ansible.builtin.systemd_service:
+        name: "{{ runner_job_unit }}.service"
+        state: stopped
       register: runner_stop
-      changed_when: runner_stop.rc == 0
-      failed_when: runner_stop.rc not in [0, 5]
+      failed_when:
+        - runner_stop is failed
+        - "'Could not find the requested service' not in (runner_stop.msg | default(''))"
 
     # rc 1 = no processes matched.
     - name: Kill every process of the runner user
