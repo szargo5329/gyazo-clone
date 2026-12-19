@@ -94,7 +94,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M5 Helm | 1 d | 2026-12-16 | 2026-12-18 | ~2 |
 | M6 ArgoCD + exp 4 | 1–2 d | 2026-12-16 (alongside M5) | 2026-12-18 | ~2 |
 | M6b History + delete (D-048) | 1 d | | | |
-| M8 Ansible | 1 d | | | |
+| M8 Ansible | 1 d | 2026-12-18 | | |
 | M9 README, demo, teardown | 1 d | | | |
 
 Started = the previous milestone's done date (inferred; M0 from the first commit), so Actual includes any gaps between milestones. Done = the milestone status heading or sign-off merge. All are calendar days, not hours worked.
@@ -469,3 +469,28 @@ Known gaps:
 | The lifecycle rule for old versions of deleted images is applied (2026-12-17), but no policy run has been seen. **2026-12-18:** a test image was deleted (row above); the rule (`delete-previous-image-versions`, versions older than 1 day under `images/`, enabled) and versioning are confirmed with `az storage account management-policy show` and `blob-service-properties show`. Listing the deleted blob's versions needs a data-plane read role the orchestrator's login doesn't have (`az storage blob list --include v` → 403); granting one is IAM (ask list). | orchestrator; owner decides (role or portal check) | M6b close: check the version is gone after 2026-12-20 (portal or a granted Blob Data Reader), else M9 known gaps |
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). **Accepted by the owner 2026-12-18, in chat (orchestrator-reported)** as a documented gap. | owner (accepted) | Closed; stated in the M9 README |
 | ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |
+
+### M8 — evidence in, not signed off (2026-12-19)
+Acceptance: "Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044)".
+
+Evidence (design in D-055):
+- **Verified (apply runs):** run 50418913926 created the subnet, NSG, public IP and NIC, then failed on the VM (Basv2 quota 0; the quota request was refused). Run 50423118860 (after #126, size `Standard_D2als_v7`, owner-approved) added the VM, the Entra SSH extension and the 03:00 UTC auto-shutdown, and changed the NIC in place (accelerated networking): 3 added, 1 changed, 0 destroyed. The human "Virtual Machine Administrator Login" grant was a local bootstrap apply (1 added).
+- **Orchestrator-run, 2026-12-19 (Ansible 2.22 in WSL, over Entra SSH; output kept locally, not in CI):** `site.yml` first run ok=19 changed=14 failed=0. Second run changed=1: the runner directory's mode, fixed in #127. After the fix, `reset.yml` (changed=4) and then `site.yml` again: ok=16 **changed=0** failed=0. `ansible-playbook --syntax-check` passes for all three playbooks; `ansible-lint` (production profile) reports 0 failures.
+- **Verified (run 50427695586, `runner.yml` on `main`):** the owner approved the `runner` environment gate. A just-in-time runner started by `run-job.yml` (config passed on stdin, never in argv) picked the job up: "Machine name: 'vm-gyazo-runner-dev'", `uid=1001(runner) groups=1002(runner)`, and the check step printed "no extra groups, no sudo, no IMDS". The runner removed itself after the job (no longer listed by the runners API).
+- **Verified (PR #128, run 50441956061, closed unmerged):** a throwaway `pull_request` workflow targeting `[self-hosted, gyazo-runner]` made the required check **self-hosted runner guard** fail, with three errors: trigger not allowed, no `main`-only guard, no `runner` environment. `python lint / test` failed too (`test_repo_workflows_pass` runs the same check).
+- **Verified (run 50441953674):** `runner.yml` dispatched from a non-`main` branch: the job was skipped.
+- **Verified (`gh api`, 2026-12-18):** "self-hosted runner guard" is the 14th required check on `main`; the `runner` environment requires the owner's review and allows only `main`.
+- **Verified (2026-12-19):** after the session the SSH rule was deleted (the NSG has 0 rules) and the VM was deallocated.
+
+Known gaps:
+
+| Gap | Owner | Close by |
+|---|---|---|
+| The 03:00 UTC auto-shutdown can stop the VM while a job waits at the gate. It happened once: the gate was approved at about 03:24 UTC, so the VM was started again and a new runner picked the queued job up. Fix: say in `ansible/README.md` to approve before 03:00 UTC or start a new runner. | orchestrator | M9 README |
+| Not checked: whether Terraform leaves the hand-made SSH rule alone (the NSG resource has no `security_rule` blocks, so it should). Needs a plan while the rule exists. | orchestrator | Next SSH session, or M9 teardown |
+| The first JIT runner (killed by the shutdown) is still listed as offline. GitHub removes offline ephemeral runners by itself; removing it by hand is a `gh api -X DELETE` (ask list). | orchestrator | Check at M9 |
+| The VM's outbound traffic to the internet is not restricted (D-055); IMDS and WireServer are blocked for the runner user. | orchestrator | M9 known gaps |
+| Low findings from the #124 review not done: `force_handlers` for the iptables save, the stdin `read` fallback, CODEOWNERS for `scripts/` and `ansible/`, a README note on `known_hosts` after a rebuild, the short-job wait race. | orchestrator | M9 |
+| The Ansible runs are evidence from the orchestrator's machine, not CI. | orchestrator (accepted) | Stated in the M9 README |
+| Teardown: the VM, disk, public IP and NIC cost about $6 a month while deallocated. Deleting them is a destroy and needs the owner's yes. | owner | After the LinkedIn posts (M9) |
+| The milestone explainer `docs/learning/m8.md` is not written. | tutor | M8 close |
