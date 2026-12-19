@@ -94,7 +94,7 @@ Cost control: AKS 1 small system node pool (+ autoscaler min 1), stop cluster (`
 | M5 Helm | 1 d | 2026-12-16 | 2026-12-18 | ~2 |
 | M6 ArgoCD + exp 4 | 1–2 d | 2026-12-16 (alongside M5) | 2026-12-18 | ~2 |
 | M6b History + delete (D-048) | 1 d | | | |
-| M8 Ansible | 1 d | 2026-12-18 | | |
+| M8 Ansible | 1 d | 2026-12-18 | 2026-12-19 | ~1 |
 | M9 README, demo, teardown | 1 d | | | |
 
 Started = the previous milestone's done date (inferred; M0 from the first commit), so Actual includes any gaps between milestones. Done = the milestone status heading or sign-off merge. All are calendar days, not hours worked.
@@ -470,7 +470,10 @@ Known gaps:
 | A cached description can outlive its image after a worker crash or an ambiguous backfill match (D-048 build addendum). **Accepted by the owner 2026-12-18, in chat (orchestrator-reported)** as a documented gap. | owner (accepted) | Closed; stated in the M9 README |
 | ~~The milestone explainer is not written.~~ **Closed 2026-12-17:** `docs/learning/m6.md` covers M6 and M6b. | tutor | Closed |
 
-### M8 — evidence in, not signed off (2026-12-19 UTC)
+### M8 — done, signed off 2026-12-19
+
+Owner signed off in chat on 2026-12-19 ("I sign off, please continue, you and the agents"; orchestrator-reported). The auditor passed the close with notes; the pm put it on its 1-day estimate. Starting or stopping the runner VM and opening or closing its SSH rule are not pre-approved: each future runner session asks first (the owner didn't extend the M8 approval to them). Open gaps below keep their owners and triggers.
+
 Acceptance: "Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044)".
 
 Evidence (design in D-055):
