@@ -109,6 +109,12 @@ Watch a job on the VM: `systemctl status gh-runner-job` and `journalctl -u gh-ru
 - Check SSH is closed after a session:
   `az network nsg rule list -g rg-gyazo-dev --nsg-name nsg-gyazo-runner-dev -o table` lists no rules.
 - The job unit stops after `runner_job_max_seconds` (2 h).
+- The VM shuts itself down at 03:00 UTC (DevTest Labs schedule), and the runner on it goes
+  too. Approve the `runner` environment gate before then. If the gate is approved later, the
+  job stays queued: start the VM, renew the SSH certificate and run `run-job.yml` again with a
+  new JIT config, and the queued job is picked up (this happened on 2026-12-19).
+- After the VM is rebuilt its SSH host key changes, so remove the old entry from
+  `known_hosts` before the next session.
 - GitHub stops sending jobs to runners that are too old. Bump `runner_version` and
   `runner_sha256` together from the release notes (the `BEGIN SHA linux-x64` line).
 - The JIT config never appears in a process command line: it goes to `systemd-run` on
