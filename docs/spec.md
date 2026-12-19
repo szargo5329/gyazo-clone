@@ -526,6 +526,7 @@ Known gaps carried to M9. Every row the earlier tables send to "M9" or "M9 known
 | Destroy guard's blocking path never run live (M1) and whether CI can purge the soft-deleted AI account (M-AI) | orchestrator; owner (each step) | Teardown step 1b (guard) and step 3 (purge), D-056 |
 | Whether Terraform leaves the hand-made SSH rule alone (M8) | orchestrator | Next SSH session's plan, else gone at teardown |
 | Overviews stored by prompt 1 may contain a secret (M-AI); live removal is now seen (#139) | orchestrator | Teardown deletes them; stated in the README until then |
+| Alert email delivery untested: action group `ag-gyazo-dev` has 0 receivers (M4) | owner adds an email receiver in the portal; orchestrator checks a fired notification | Before teardown, else accepted as untested (stated in the README) |
 | An install on a new cluster (Helm + Argo CD from empty) is untested (M6); success criterion 1 is design-verified | owner decides whether to rebuild | Before or instead of teardown: a rebuild, else stays design-verified (stated in the README) |
 
 **Gone at teardown** (the resource disappears with the stack):
@@ -537,7 +538,7 @@ Known gaps carried to M9. Every row the earlier tables send to "M9" or "M9 known
 | Dsv6 quota 10 → 16 vCPU (M3): a subscription quota, which outlives the stack | orchestrator | Moot at teardown (nothing left to scale) |
 | KEDA operator ServiceAccount annotation applied by hand (M4) | orchestrator | Teardown |
 | Argo CD egress unrestricted, `default` AppProject permissive, UI without login (M6) | orchestrator | Teardown; partly stated in the README (the UI) |
-| Runner VM outbound traffic not restricted (M8); stale offline JIT runner listed (GitHub removes it by itself; manual delete is on the ask list) | orchestrator | Teardown; stated in the README |
+| Runner VM outbound traffic not restricted (M8); stale offline JIT runner listed (GitHub removes it by itself; manual delete is on the ask list) | orchestrator | Teardown; the outbound traffic is stated in the README |
 | Runner VM, disk, public IP and NIC cost about $6 a month while deallocated (M8) | owner (destroy) | Teardown step 1b or 2 (D-056), after the LinkedIn posts |
 | Images nobody deletes are kept until teardown (M1 retention); two App Insights log rows with an image ID, accepted by the owner (M4) | owner | Teardown (and the 30-day workspace retention for the log rows) |
 
@@ -558,6 +559,7 @@ Known gaps carried to M9. Every row the earlier tables send to "M9" or "M9 known
 | Image IDs in container stdout logs (M-AI, D-047) | orchestrator | Accepted; stated in the README (logs are not shipped anywhere) |
 | The Ansible runs are evidence from the orchestrator's machine, not CI (M8) | orchestrator (accepted) | Stated in the README |
 | Dashboard panels for AI cost/latency, worker replicas, dequeue count, edge availability not built; the metrics are in Prometheus (M4, M-AI) | orchestrator | Accepted |
+| `promtool rules test` is not a required check on `main` (M4) | owner decides (branch protection); not yet answered | Carried until the owner answers; moot at teardown |
 | Low findings from the #124 review (M8): `force_handlers`, the stdin `read` fallback, CODEOWNERS for `scripts/` and `ansible/`, the short-job wait race (the `known_hosts` note is done) | orchestrator | Orchestrator-accepted, owner not asked; the VM is deleted at teardown |
 | CI doesn't open image-bump PRs; the GitHub App was postponed by the owner (M6) | owner | Moved to "Later" (owner's postponement, 2026-12-17) |
 
