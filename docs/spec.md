@@ -340,7 +340,7 @@ Known gaps (M4; each row has an owner and a trigger. The M3 re-targeting table a
 | `promtool rules test` is not a required check on `main` (asked in M4 plan, approval item 3). | owner decides (branch protection) | Owner's next answer; before M-AI changes the rules |
 | Dashboard work item 4 not done: no worker-replica, dequeue-count or edge-availability panels, and the API request-rate axis issue (re-targeted M3 row). The experiments used PromQL range captures instead. | orchestrator | M-AI (with the AI cost/latency panels), else M9 |
 | Envoy → uvicorn keep-alive race (experiment 2, section 4): sporadic `UC` 503s at low traffic. Fix: `uvicorn --timeout-keep-alive` above Envoy's idle timeout. | orchestrator (app change, /security-review) | Before the demo; verified by a `load-sparse` run with 0 `UC` resets |
-| `aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable. Options: Azure-side schedule (Automation runbook or Logic App), or a second, earlier cron. | orchestrator proposes, owner decides (new resource or workflow) | Before M-AI (cost) |
+| ~~`aks-power` stop runs 8–20 h late (GitHub cron is best-effort), so cost control is unreliable.~~ **Closed 2026-12-18 (D-052, Logic App)**; see the M-AI table. | orchestrator | Closed |
 | SLI blind at zero traffic (ratio 0/0); no synthetic probe. | orchestrator | M9 known gaps (documented with risk) |
 | No dead-letter queue: poison jobs are counted and logged, not kept. | orchestrator | M9 known gaps (fine for missing-record jobs; revisit if M-AI adds failure modes worth inspecting) |
 | Load templates (`deploy/manifests/experiments`) still installed in the cluster: 3 suspended CronJobs and NetworkPolicy `load`. | orchestrator; deletion approved by the owner 2026-12-12 | Next cluster start (start of M-AI): the cluster was Stopped at sign-off |
@@ -395,7 +395,7 @@ Known gaps (from the open rows of the "Carried gaps" table in `docs/m-ai-plan.md
 | Keep-alive fix (`--timeout-keep-alive 75`, #70) has no "0 `UC`" proof. Experiment 5 saw no 5xx at the gateway during its run (verified, `promql-edge-by-class.json`), which is consistent with the fix but not the planned `load-sparse` run. | orchestrator | M9 |
 | Whether ci-apply can purge the soft-deleted OpenAI account on destroy (D-043). | orchestrator | M9 teardown checklist |
 | ~~No M-AI retro yet.~~ **Closed 2026-12-18:** [`docs/retro/m-ai-m6.md`](retro/m-ai-m6.md) (#114), proposals pending owner approval. | orchestrator | Closed |
-| ~~`aks-power` stop runs hours late.~~ **Closed 2026-12-18 (D-052):** a Logic App stops the cluster; a manual run stopped it. The first scheduled run is still to be seen. | orchestrator | Closed |
+| ~~`aks-power` stop runs hours late.~~ **Closed 2026-12-18 (D-052):** a Logic App stops the cluster; a manual run stopped it, and the first scheduled run (2026-12-19 06:17 UTC) succeeded and left the cluster Stopped (orchestrator-observed). | orchestrator | Closed |
 | ~~`evals` is not a required check.~~ **Closed 2026-12-17:** owner approved, 12th required check. | owner decided | Closed |
 
 ### M5 — done, signed off 2026-12-18
