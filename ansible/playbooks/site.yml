@@ -127,13 +127,16 @@
         group: root
         mode: "0644"
 
+    # 0755 to match the tarball's top directory: unarchive resets it on the first run, so any
+    # other mode shows as a change on the second run (found live 2026-12-19). The home above
+    # it is 0750, so nobody else can enter it anyway.
     - name: Create the runner directory
       ansible.builtin.file:
         path: "{{ runner_dir }}"
         state: directory
         owner: "{{ runner_user }}"
         group: "{{ runner_user }}"
-        mode: "0750"
+        mode: "0755"
 
     # Owned by the runner user because run.sh writes into its own directory
     # (run-helper.sh, _diag, _work). reset.yml wipes it with the home.
