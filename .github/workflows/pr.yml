@@ -209,6 +209,22 @@ jobs:
         with:
           args: -color
 
+  # D-044/D-055: no pull_request or branch-push workflow may reach the self-hosted runner, and its
+  # job must have the main-only guard and the `runner` environment. Seconds, always on.
+  selfhosted-guard:
+    name: self-hosted runner guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --locked --only-group dev python scripts/check_selfhosted.py .github/workflows
+
   # Alert rules (D-039): observability/rules/slo.yml is the file Terraform deploys
   # (yamldecode in modules/monitoring), so its PromQL is checked and unit-tested here.
   # Always on, no detect/path filter: it becomes a required check on main after its first

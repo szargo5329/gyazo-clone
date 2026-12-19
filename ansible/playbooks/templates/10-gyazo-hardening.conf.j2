@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+# sshd uses the first value it reads for each option, and this drop-in sorts before
+# Ubuntu's 50-cloud-init.conf, so these win. The AADSSHLoginForLinux extension's own
+# settings (certificate auth for Entra users) are not touched.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding no
+PermitTunnel no
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+# The job user never logs in over SSH.
+DenyUsers {{ runner_user }}

@@ -1,0 +1,5 @@
+# Controller tools for the M8 runner playbooks (D-055). Run on Linux, macOS or WSL:
+# ansible-core doesn't support a Windows controller. ansible-core 2.22 needs Python >= 3.13.
+#   uv venv --python 3.13 .venv && uv pip install -r ansible/requirements.txt
+ansible-core==2.22.*
+ansible-lint==26.11.*

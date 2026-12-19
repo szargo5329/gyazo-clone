@@ -1,0 +1,4 @@
+// Managed by Ansible (ansible/playbooks/site.yml). Daily package lists and unattended
+// security upgrades (Ubuntu's default security origins in 50unattended-upgrades).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";

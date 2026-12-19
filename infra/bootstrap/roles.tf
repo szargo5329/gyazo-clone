@@ -168,6 +168,20 @@ resource "azurerm_role_assignment" "human_monitoring_data_reader" {
   description          = "Operator who ran bootstrap: query managed Prometheus metrics in this env resource group (Grafana dashboards)."
 }
 
+# Entra ID SSH to the M8 runner VM (az ssh vm, D-055). Admin Login gives sudo on the VM,
+# which the operator needs to run the Ansible playbook. VM scope, not rg: the narrowest
+# scope, and there is no other VM to log in to. Granted here because ci-apply can't grant
+# to users. The VM is created by the main config, so this is off until it exists; a VM
+# rebuild deletes the assignment with the VM and the next bootstrap apply recreates it.
+resource "azurerm_role_assignment" "human_runner_vm_admin_login" {
+  count = var.runner_login_enabled ? 1 : 0
+
+  scope                = "${azurerm_resource_group.env.id}/providers/Microsoft.Compute/virtualMachines/vm-gyazo-runner-${var.env}"
+  role_definition_name = "Virtual Machine Administrator Login"
+  principal_id         = data.azurerm_client_config.current.object_id
+  description          = "Operator who ran bootstrap: Entra ID SSH with sudo to the M8 runner VM only (D-055)."
+}
+
 # ---------------------------------------------------------------------------
 # ci-plan: read-only. Runs on PR code (D-012), so the worst it can do is read.
 # ---------------------------------------------------------------------------

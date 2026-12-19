@@ -1,0 +1,28 @@
+---
+# GitHub Actions runner release. Checksum from the official v2.339.1 release notes
+# (<!-- BEGIN SHA linux-x64 -->) and the release asset digest, both read 2026-12-18.
+# Bump both together; GitHub stops sending jobs to runners that are too far behind.
+runner_version: "2.339.1"
+runner_sha256: "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
+runner_tarball: "actions-runner-linux-x64-{{ runner_version }}.tar.gz"
+runner_url: "https://github.com/actions/runner/releases/download/v{{ runner_version }}/{{ runner_tarball }}"
+
+# Unprivileged user that runs jobs: no sudo, no docker group, home wiped by reset.yml.
+runner_user: runner
+runner_home: "/home/{{ runner_user }}"
+runner_dir: "{{ runner_home }}/actions-runner"
+# Root-owned download cache, so a reset doesn't re-download and a job can't swap the tarball.
+runner_dist_dir: /opt/actions-runner-dist
+
+# Transient systemd unit that runs one JIT job (run-job.yml, reset.yml).
+runner_job_unit: gh-runner-job
+# Hard cap on one job's run time; systemd stops the unit after this.
+runner_job_max_seconds: 7200
+
+# Azure endpoints a job must not reach as the runner user (D-044): IMDS hands out tokens
+# for the VM's managed identity; WireServer (ports 80 and 32526) serves extension
+# settings. DNS to 168.63.129.16:53 is not blocked (systemd-resolved, not the runner
+# user, sends it).
+runner_imds_ip: 169.254.169.254
+runner_wireserver_ip: 168.63.129.16
+runner_wireserver_ports: ["80", "32526"]

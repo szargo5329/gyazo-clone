@@ -22,9 +22,10 @@ resource "azurerm_subnet" "aks" {
   default_outbound_access_enabled = false
 }
 
-# Reserved for private endpoints (deferred for cost) or the M8 runner VM. Unused now.
+# Reserved for private endpoints (deferred for cost). Unused now; the M8 runner VM has
+# its own subnet with an NSG (snet-runner, modules/runner, D-055).
 resource "azurerm_subnet" "pe" {
-  #checkov:skip=CKV2_AZURE_31:Empty reserved subnet; an NSG is added with its first workload (M8 runner) if any.
+  #checkov:skip=CKV2_AZURE_31:Empty reserved subnet; an NSG is added with its first workload, if any.
   name                 = "snet-pe"
   resource_group_name  = var.resource_group_name
   virtual_network_name = azurerm_virtual_network.this.name

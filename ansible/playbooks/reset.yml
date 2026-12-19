@@ -1,0 +1,47 @@
+---
+# Reset the runner between jobs (D-044). A job can persist things in the runner user's
+# home (shell profile, ~/.ssh, caches, user systemd units), so the whole home is deleted,
+# not just the work directory, and site.yml then rebuilds it from the cached tarball.
+# Treat the VM as disposable: if in doubt, rebuild it from Terraform and site.yml.
+- name: Wipe the runner user's state
+  hosts: runners
+  become: true
+  gather_facts: false
+
+  tasks:
+    # rc 5 = unit not loaded (nothing running), which is fine.
+    - name: Stop the job unit
+      ansible.builtin.command: systemctl stop {{ runner_job_unit }}.service
+      register: runner_stop
+      changed_when: runner_stop.rc == 0
+      failed_when: runner_stop.rc not in [0, 5]
+
+    # rc 1 = no processes matched.
+    - name: Kill every process of the runner user
+      ansible.builtin.command: pkill -KILL -u {{ runner_user }}
+      register: runner_pkill
+      changed_when: runner_pkill.rc == 0
+      failed_when: runner_pkill.rc not in [0, 1]
+
+    - name: Remove persistence outside the home
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/var/spool/cron/crontabs/{{ runner_user }}"
+        - "/var/lib/systemd/linger/{{ runner_user }}"
+
+    # The job unit has a private /tmp, but other shared writable places remain.
+    - name: Remove runner-owned files from shared temp directories
+      ansible.builtin.command: find /tmp /var/tmp /dev/shm -xdev -user {{ runner_user }} -delete
+      register: runner_tmp_wipe
+      changed_when: false
+      failed_when: runner_tmp_wipe.rc != 0
+
+    - name: Delete the runner home
+      ansible.builtin.file:
+        path: "{{ runner_home }}"
+        state: absent
+
+- name: Rebuild the runner
+  ansible.builtin.import_playbook: site.yml

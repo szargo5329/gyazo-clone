@@ -1,0 +1,86 @@
+---
+# Start ONE just-in-time (JIT) runner on the VM (D-044). The JIT config is minted by the
+# operator's own `gh` session (README.md) and passed in RUNNER_JITCONFIG on the
+# controller. It is a single-use registration: the runner takes one job, then GitHub
+# removes it. Nothing long-lived (PAT, app key, cloud credential) ever reaches the VM.
+#
+# How the config is kept off disk: pipelining (ansible.cfg) sends the module arguments
+# over SSH stdin, every task that sees the value has no_log, and the runner reads it from
+# the ACTIONS_RUNNER_INPUT_JITCONFIG environment variable rather than its command line
+# (a process's command line is readable by every local user; its environment is not).
+# systemd keeps the transient unit, environment included, in /run (tmpfs, memory only)
+# until the unit ends; --collect removes it then.
+#
+# The job runs in a transient systemd unit as the runner user, with no new privileges,
+# a private /tmp and a read-only system except the runner home, which reset.yml wipes.
+- name: Start one JIT runner job
+  hosts: runners
+  become: true
+  gather_facts: false
+
+  vars:
+    runner_jitconfig: "{{ lookup('ansible.builtin.env', 'RUNNER_JITCONFIG') }}"
+
+  tasks:
+    - name: Check a JIT config was provided
+      ansible.builtin.assert:
+        that:
+          - runner_jitconfig | length > 0
+        fail_msg: "Set RUNNER_JITCONFIG on the controller (README.md: Run one job)."
+        quiet: true
+      no_log: true
+
+    - name: Check the runner is installed
+      ansible.builtin.stat:
+        path: "{{ runner_dir }}/run.sh"
+      register: runner_run_sh
+
+    - name: Fail if the runner is missing
+      ansible.builtin.assert:
+        that:
+          - runner_run_sh.stat.exists
+        fail_msg: "{{ runner_dir }}/run.sh is missing; run playbooks/site.yml (or reset.yml) first."
+        quiet: true
+
+    - name: Read the job unit state
+      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service
+      register: runner_unit_state
+      changed_when: false
+      failed_when: false
+
+    # One job per VM, and a used home must be reset before the next job.
+    - name: Fail if a job is already running
+      ansible.builtin.assert:
+        that:
+          - runner_unit_state.stdout not in ['active', 'activating', 'deactivating', 'reloading']
+        fail_msg: "{{ runner_job_unit }} is {{ runner_unit_state.stdout }}; wait for it or run reset.yml."
+        quiet: true
+
+    - name: Start the runner in a transient unit
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - "--unit={{ runner_job_unit }}"
+          - "--uid={{ runner_user }}"
+          - "--gid={{ runner_user }}"
+          - "--working-directory={{ runner_dir }}"
+          - --collect
+          - "--property=RuntimeMaxSec={{ runner_job_max_seconds }}"
+          - --property=NoNewPrivileges=yes
+          - --property=PrivateTmp=yes
+          - --property=ProtectSystem=strict
+          - "--property=ReadWritePaths={{ runner_home }}"
+          - "--setenv=ACTIONS_RUNNER_INPUT_JITCONFIG={{ runner_jitconfig }}"
+          - "{{ runner_dir }}/run.sh"
+      changed_when: true
+      no_log: true
+
+    # Bounded wait (10 x 3 s): the unit should be running within seconds.
+    - name: Wait for the job unit to be active
+      ansible.builtin.command: systemctl is-active {{ runner_job_unit }}.service
+      register: runner_started
+      until: runner_started.stdout == 'active'
+      retries: 10
+      delay: 3
+      changed_when: false
+      failed_when: runner_started.stdout != 'active'

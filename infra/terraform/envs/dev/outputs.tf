@@ -98,3 +98,18 @@ output "gateway_fqdn" {
   description = "Public hostname of the app (Gateway listener / cert-manager HTTP-01, D-011)."
   value       = module.network.gateway_fqdn
 }
+
+output "runner_vm_name" {
+  description = "Runner VM name (az ssh vm -n), or null when runner_enabled is false."
+  value       = one(module.runner[*].vm_name)
+}
+
+output "runner_vm_id" {
+  description = "Runner VM resource ID (scope of the operator login role in infra/bootstrap), or null when runner_enabled is false."
+  value       = one(module.runner[*].vm_id)
+}
+
+output "runner_public_ip_address" {
+  description = "Runner VM public IPv4 address (not secret), or null when runner_enabled is false."
+  value       = one(module.runner[*].public_ip_address)
+}
