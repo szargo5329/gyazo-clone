@@ -1,0 +1,4 @@
+# actionlint: custom label of the M8 self-hosted runner (D-055), so runs-on checks pass.
+self-hosted-runner:
+  labels:
+    - gyazo-runner
