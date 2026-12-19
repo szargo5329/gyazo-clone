@@ -1,4 +1,5 @@
 {{- /* AI overview settings for the worker (D-043). Non-secret: the account is Entra-only. */ -}}
+{{- /* B3 trigger test (M-AI): a change here must start the eval suite. Throwaway, never merged. */ -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
