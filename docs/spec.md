@@ -472,7 +472,7 @@ Known gaps:
 
 ### M8 — done, signed off 2026-12-19
 
-Owner signed off in chat on 2026-12-19 ("I sign off, please continue, you and the agents"; orchestrator-reported). The auditor passed the close with notes; the pm put it on its 1-day estimate. Starting or stopping the runner VM and opening or closing its SSH rule are not pre-approved: each future runner session asks first, until the owner confirms a standing approval in so many words. Deleting the VM, disk or IP is always asked. Open gaps below keep their owners and triggers.
+Owner signed off in chat on 2026-12-19 ("I sign off, please continue, you and the agents"; orchestrator-reported). The auditor passed the close with notes; the pm put it on its 1-day estimate. **Standing approval (owner, 2026-12-19, in chat: "Yes, pre-approve it"; orchestrator-reported):** starting or deallocating the runner VM, and opening the per-session SSH rule for the owner's IP and deleting it when the session ends, need no further ask. Deleting the VM, disk or IP is always asked. Open gaps below keep their owners and triggers.
 
 Acceptance: "Playbook idempotent (2nd run = 0 changes); runner picks up a job; CI check proves no job triggered by `pull_request`, `pull_request_target` or a non-main push targets the self-hosted label, and the self-hosted job has a `main`-only guard (D-044)".
 
