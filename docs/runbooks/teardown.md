@@ -11,14 +11,28 @@ soft-deleted AI account needs that right at subscription scope (Microsoft Learn,
 "Recover or purge deleted Foundry resources"). So the main destroy runs locally, signed in
 as the owner, from a plan that is read before it is applied. `terraform destroy` itself is
 blocked in this repo's permissions; `plan -destroy` then `apply <plan>` is used instead.
+The deny list also matches `terraform * -destroy`, so **the owner runs the two `plan -destroy`
+commands (steps 2 and 5) in their own terminal**. The orchestrator then reads the saved plan
+with `terraform show <plan>` and summarises it, and the owner approves the `apply <plan>` prompt.
 
 The destroy guard (D-016) can be tested on the way, by removing only the runner VM through
 CI first (step 1b, optional).
 
+## Pre-check, 2026-12-20 (nothing deleted)
+
+| Check | Result | Label |
+|---|---|---|
+| What exists | 48 resources in 5 resource groups: `rg-gyazo-dev` (32 resources, plus the runner's OS disk, which Azure lists under the group name in capitals), `rg-gyazo-platform` (6), the AKS group `MC_*` (6 across two casings), the Azure Monitor group `MA_*` (2), `NetworkWatcherRG` (1). Every one is in the runbook below, or is Azure-made and goes with its parent (`MC_*`, `MA_*`), or is a step 4 leftover (Failure Anomalies rule, Smart Detection action group) | verified (`az resource list`, names and types only) |
+| Step 1 plan | `Plan: 0 to add, 0 to change, 2 to destroy`: `ci_eval_openai_user` and `human_runner_vm_admin_login`, as expected. The plan file was deleted unapplied | verified (local `terraform plan`, no apply) |
+| Files steps 1, 2 and 5 need | `infra/bootstrap/terraform.tfstate` and `envs/dev/backend.hcl` exist locally and are git-ignored | verified (`ls`, `git check-ignore`; neither file read) |
+| Runner OS disk | Deleted with the VM: the provider's `delete_os_disk_on_deletion` default is true, and `envs/dev/versions.tf` doesn't override it. Step 4 would show it if not | design-verified |
+| Portal-added alert email receiver | Goes with `ag-gyazo-dev` in step 2 | design-verified |
+
 ## 0. Before starting
 
-- Take every screenshot and export you want (dashboards, App Insights, the site). Deletion
-  is permanent: AKS, its disks and the image data can't be restored.
+- Take every screenshot, export and recording you want: the site, the Grafana dashboard,
+  the Argo CD UI, an App Insights trace, the demo video. Deletion is permanent: AKS, its disks and
+  every uploaded image can't be restored.
 - Note the date for the Cost Management check afterwards.
 - `infra/bootstrap/terraform.tfstate` (local state) must exist on this machine. If it is
   lost, step 5 becomes a manual delete of `rg-gyazo-dev` and `rg-gyazo-platform`.
