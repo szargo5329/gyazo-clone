@@ -1,7 +1,10 @@
-# gyazo-clone: a platform-engineering project on Azure
+# Snaps: a platform-engineering project on Azure
+
+**Snaps** is a screenshot tool that uploads to Azure and uses AI to explain what's in your
+screenshots. The repo and the Azure resources keep the project's working name, `gyazo-clone`.
 
 > Built 2026-11-16 to 2026-12-19, milestone by milestone; most claims link to their
-> evidence. **Live now** (the cluster runs only while being worked on); it will be torn down
+> evidence. **The live site is usually off** (the cluster runs only while being worked on); it will be torn down
 > after the write-ups. Evidence is labelled **verified** (a CI run, command output), **design-verified**
 > (read from code or docs) or **untested**; the labels are in [`docs/spec.md`](docs/spec.md)
 > "Milestone status".
