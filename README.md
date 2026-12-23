@@ -49,8 +49,7 @@ Every non-trivial choice, with alternatives: [`docs/decisions.md`](docs/decision
 - An Azure Logic App stops the cluster every night at 06:17 UTC, with an identity that can
   only read and stop it ([D-052](docs/decisions.md)).
 - A small VM, configured by Ansible, runs one GitHub Actions job at a time as a locked-down
-  self-hosted runner (M8; [D-044](docs/decisions.md), [D-055](docs/decisions.md)). The two
-  diagrams below predate the Logic App and the runner VM.
+  self-hosted runner (M8; [D-044](docs/decisions.md), [D-055](docs/decisions.md)).
 
 ![Runtime architecture: clients through Envoy Gateway to the api and KEDA-scaled worker on AKS, Azure Storage, Azure OpenAI, Key Vault and the managed identities](docs/diagrams/runtime.png)
 
