@@ -3,6 +3,8 @@
 **Snaps** is a screenshot tool that uploads to Azure and uses AI to explain what's in your
 screenshots. The repo and the Azure resources keep the project's working name, `gyazo-clone`.
 
+![The Snaps web app: an uploaded photo of the Dome of the Rock with an AI-generated description beside it, and buttons to copy the link, open the image or delete it](docs/images/snaps-app.png)
+
 > Built 2026-11-16 to 2026-12-19, milestone by milestone; most claims link to their
 > evidence. **The live site is usually off** (the cluster runs only while being worked on); it will be torn down
 > after the write-ups. Evidence is labelled **verified** (a CI run, command output), **design-verified**
