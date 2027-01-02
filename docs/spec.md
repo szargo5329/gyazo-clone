@@ -48,7 +48,12 @@ Core scope (owner decision, 2026-11-25): the project shows cloud infrastructure 
   - A failure experiment: the model endpoint is unavailable, and uploads and views still succeed.
 
 ## Later (only after the required milestones, each optional)
-- Semantic search / RAG / agents over overviews (one model call per image is not RAG).
+- Semantic search / RAG / agents over overviews (one model call per image is not RAG). The owner's idea (2026-12-30), planned as "Snaps v2" after the live demo: ask in plain words for a past upload and get the matching images back. In three steps, each useful by itself:
+  1. **Semantic search:** the worker also stores an embedding of each overview; a search box on the History page finds images by meaning.
+  2. **RAG chat:** the model answers questions from the top matches, with links to the images.
+  3. **Agent:** the model chooses between read-only tools (search, filter by date, open one image). No delete or other write tools at first.
+
+  To settle before building: retrieval evals in CI (question → expected image), prompt injection through text in screenshots that ends up in overviews, access only with the owner key (like History, D-048), embeddings deleted together with their image (D-048), privacy of the questions sent to the model (D-043), and cost. Step 3 gives the model tools, so the "no tools or credentials" premise in the AI overview's security requirements has to be revisited first. It needs an embedding model deployment and a model role for the API identity (both owner approval), and the Azure environment, so it conflicts with teardown.
 - Loki logs correlated with traces (was M7; dropped by D-042). App-log export is also off for privacy (D-040), so it would first need a log-content decision.
 - Private endpoints for storage/Key Vault (cost vs. security trade-off, see decisions). The M-AI privacy decision may pull this forward.
 - CI-opened image-bump PRs through a GitHub App (postponed by the owner 2026-12-17; until then digests are bumped by hand in reviewed PRs, D-050).
